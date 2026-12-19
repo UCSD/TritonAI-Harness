@@ -901,6 +901,12 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
+      {isElectron ? (
+        <SettingsSection title={gt("Computer use")} data-getting-started-target="computer-use">
+          <ComputerUseSetting />
+        </SettingsSection>
+      ) : null}
+
       <SettingsSection id="sidebar" title={gt("Sidebar")}>
         <SettingsRow
           {...setting("project-grouping")}
@@ -2519,11 +2525,6 @@ export function MaintenanceSettingsPanel() {
         />
       </SettingsSection>
 
-      <SettingsSection id="computer-use" title={gt("Computer use")}>
-        <div data-getting-started-target="computer-use">
-          <ComputerUseSetting />
-        </div>
-      </SettingsSection>
       <MemorySettingsSection />
 
       <StorageCleanupSections />
