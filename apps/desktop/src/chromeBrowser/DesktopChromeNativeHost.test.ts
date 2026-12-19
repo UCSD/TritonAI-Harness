@@ -244,7 +244,7 @@ describe("DesktopChromeNativeHost", () => {
       const stateDir = NodePath.join(tempRoot, "state");
       const homeDir = NodePath.join(tempRoot, "home");
       const xdgConfig = NodePath.join(homeDir, ".config");
-      await NodeFSP.mkdir(NodePath.join(xdgConfig, "google-chrome"), { recursive: true });
+      // Only Brave exists initially; registration still includes Google Chrome alongside Brave.
       await NodeFSP.mkdir(NodePath.join(xdgConfig, "BraveSoftware", "Brave-Browser"), {
         recursive: true,
       });
@@ -261,6 +261,7 @@ describe("DesktopChromeNativeHost", () => {
       assert.isTrue(linuxReg.registered);
       assert.isNull(linuxReg.error);
       assert.equal(linuxReg.manifestPaths.length, 2);
+      assert.include(linuxReg.manifestPaths[0]!, "google-chrome");
 
       const manifestJson = JSON.parse(
         await NodeFSP.readFile(linuxReg.manifestPaths[0]!, "utf8"),
@@ -338,7 +339,7 @@ describe("DesktopChromeNativeHost", () => {
       });
       assert.equal(skippedDeletes.length, 0);
 
-      // Windows unregister deletes keys owned by this installation.
+      // Windows unregister deletes keys owned by this installation, including localized reg output.
       const deleteCalls: Array<readonly string[]> = [];
       await unregisterNativeMessagingHost({
         stateDir,
@@ -347,7 +348,7 @@ describe("DesktopChromeNativeHost", () => {
         homeDir,
         runReg: async (args) => {
           if (args[0] === "query") {
-            return `\r\n${args[1]}\r\n    (Default)    REG_SZ    ${winReg.manifestPaths[0]}\r\n`;
+            return `\r\n${args[1]}\r\n    (Standard)    REG_SZ    ${winReg.manifestPaths[0]}\r\n`;
           }
           deleteCalls.push(args);
           return "";

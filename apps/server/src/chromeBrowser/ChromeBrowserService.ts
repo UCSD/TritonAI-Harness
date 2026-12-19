@@ -236,14 +236,44 @@ function callBridgeHttp(
       },
       (response) => {
         const chunks: Buffer[] = [];
+        let settled = false;
+        const finish = (effect: Effect.Effect<unknown, ChromeBrowserToolError>) => {
+          if (settled) return;
+          settled = true;
+          resume(effect);
+        };
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("error", () => {
+          finish(
+            Effect.fail(
+              new ChromeBrowserToolError({
+                code: "BRIDGE_UNREACHABLE",
+                message:
+                  "The local Chrome bridge connection closed before completing the response.",
+              }),
+            ),
+          );
+        });
+        response.on("close", () => {
+          if (!response.complete) {
+            finish(
+              Effect.fail(
+                new ChromeBrowserToolError({
+                  code: "BRIDGE_UNREACHABLE",
+                  message:
+                    "The local Chrome bridge connection closed before completing the response.",
+                }),
+              ),
+            );
+          }
+        });
         response.on("end", () => {
           const text = Buffer.concat(chunks).toString("utf8");
           let parsed: unknown = null;
           try {
             parsed = text ? JSON.parse(text) : null;
           } catch {
-            resume(
+            finish(
               Effect.fail(
                 new ChromeBrowserToolError({
                   code: "INVALID_RESPONSE",
@@ -261,10 +291,10 @@ function callBridgeHttp(
               typeof errorObj?.message === "string"
                 ? errorObj.message
                 : `Chrome bridge request failed (${statusCode}).`;
-            resume(Effect.fail(formatBridgeError(code, message)));
+            finish(Effect.fail(formatBridgeError(code, message)));
             return;
           }
-          resume(Effect.succeed(isRecord(parsed) && "result" in parsed ? parsed.result : parsed));
+          finish(Effect.succeed(isRecord(parsed) && "result" in parsed ? parsed.result : parsed));
         });
       },
     );
@@ -452,11 +482,7 @@ const make = Effect.gen(function* () {
   const markSessionStopped = (threadId: ThreadId, expectedSessionId?: string) =>
     Ref.update(sessionsRef, (sessions) => {
       const existing = sessions.get(threadId);
-      if (
-        expectedSessionId !== undefined &&
-        existing !== undefined &&
-        existing.sessionId !== expectedSessionId
-      ) {
+      if (expectedSessionId !== undefined && existing?.sessionId !== expectedSessionId) {
         return sessions;
       }
       const next = new Map(sessions);

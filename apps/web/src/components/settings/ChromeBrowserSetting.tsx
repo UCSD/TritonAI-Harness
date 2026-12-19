@@ -218,10 +218,22 @@ export function ChromeBrowserSetting() {
 
         {state?.enabled && !state.connected && isStoreDistribution && (
           <p className="mt-2 text-xs text-muted-foreground">
-            <T>
-              Install <strong className="text-foreground">TritonAI Browser</strong> in Chrome. It
-              connects automatically once installed. No pairing code needed.
-            </T>
+            {state.nativeHostRegistered ? (
+              <T>
+                Install <strong className="text-foreground">TritonAI Browser</strong> in Chrome. It
+                connects automatically once installed. No pairing code needed.
+              </T>
+            ) : (
+              <T>
+                Open the <strong className="text-foreground">TritonAI Browser</strong> extension
+                popup, enter Port{" "}
+                <span className="font-mono font-medium text-foreground">
+                  <Var>{state.port ?? "..."}</Var>
+                </span>
+                , paste your connection code, and click{" "}
+                <strong className="text-foreground">Connect</strong>.
+              </T>
+            )}
           </p>
         )}
 

@@ -1141,27 +1141,31 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const existing = yield* Ref.getAndSet(runningRef, undefined);
         yield* removeRuntimePointer;
-        yield* Effect.tryPromise({
-          try: () =>
-            unregisterNativeMessagingHost({
-              stateDir: environment.stateDir,
-              hostName: extensionIdentity.nativeHostName,
-              platform: environment.platform,
-              homeDir: nativeHostHomeDir,
-              ...(nativeHostXdgConfigHome !== undefined
-                ? { xdgConfigHome: nativeHostXdgConfigHome }
-                : {}),
-            }),
-          catch: () => undefined,
-        }).pipe(Effect.ignore);
-        yield* Ref.set(nativeHostRegisteredRef, false);
-        yield* Ref.set(nativeHostErrorRef, null);
-        if (existing !== undefined) {
+        const cleanupNativeHost = Effect.gen(function* () {
           yield* Effect.tryPromise({
-            try: () => existing.close(),
-            catch: (cause) => new DesktopChromeBridgeError({ operation: "stop", cause }),
-          });
-        }
+            try: () =>
+              unregisterNativeMessagingHost({
+                stateDir: environment.stateDir,
+                hostName: extensionIdentity.nativeHostName,
+                platform: environment.platform,
+                homeDir: nativeHostHomeDir,
+                ...(nativeHostXdgConfigHome !== undefined
+                  ? { xdgConfigHome: nativeHostXdgConfigHome }
+                  : {}),
+              }),
+            catch: () => undefined,
+          }).pipe(Effect.ignore);
+          yield* Ref.set(nativeHostRegisteredRef, false);
+          yield* Ref.set(nativeHostErrorRef, null);
+        });
+        yield* (
+          existing !== undefined
+            ? Effect.tryPromise({
+                try: () => existing.close(),
+                catch: (cause) => new DesktopChromeBridgeError({ operation: "stop", cause }),
+              })
+            : Effect.void
+        ).pipe(Effect.ensuring(cleanupNativeHost));
         yield* Ref.set(lastErrorRef, null);
       }),
     )

@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Loopback HTTP test helper for Chrome bridge.
 import * as NodePathService from "@effect/platform-node/NodePath";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -233,7 +232,8 @@ describe("DesktopChromeBridge", () => {
               }),
               NodePathService.layer,
             ),
-            platform: yield* HostProcess.Platform,
+            // Keep lifecycle test isolated to POSIX manifests inside tempRoot (never touch host Windows HKCU).
+            platform: "linux",
             homeDirectory: tempRoot,
             isPackaged: true,
             resourcesPath: resourcesDir,

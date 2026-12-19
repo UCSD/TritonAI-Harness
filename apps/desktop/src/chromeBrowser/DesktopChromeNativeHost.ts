@@ -375,7 +375,7 @@ function resolvePosixNativeMessagingManifestPaths(input: {
     return candidates.map((root) => NodePath.join(root, "NativeMessagingHosts", filename));
   }
   const existing = candidates.filter((root) => exists(root));
-  const selected = existing.length > 0 ? existing : [candidates[0]!];
+  const selected = Array.from(new Set([candidates[0]!, ...existing]));
   return selected.map((root) => NodePath.join(root, "NativeMessagingHosts", filename));
 }
 
@@ -402,7 +402,7 @@ function runWindowsReg(args: readonly string[]): Promise<string> {
     NodeChildProcess.execFile(
       regExe,
       [...args],
-      { windowsHide: true, encoding: "utf8" },
+      { windowsHide: true, encoding: "utf8", timeout: 5_000 },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(typeof stdout === "string" ? stdout : "");
@@ -413,7 +413,9 @@ function runWindowsReg(args: readonly string[]): Promise<string> {
 
 function parseWindowsRegDefaultValue(output: string): string | null {
   for (const line of output.split(/\r?\n/u)) {
-    const match = /^\s*\(Default\)\s+REG_(?:SZ|EXPAND_SZ)\s+(.*)$/iu.exec(line);
+    // `reg query <key> /ve` returns only the default value, whose display label is localized
+    // (e.g. `(Default)`, `(Standard)`, `(Predeterminado)`).
+    const match = /^\s*\S.*?\s+REG_(?:SZ|EXPAND_SZ)\s+(.*)$/iu.exec(line);
     if (match?.[1] !== undefined) {
       return match[1].trim();
     }

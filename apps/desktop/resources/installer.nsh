@@ -181,9 +181,11 @@ FunctionEnd
 
 !macro customUnInstall
   ${ifNot} ${isUpdated}
-    DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\edu.ucsd.tritonai.browser"
-    DeleteRegKey HKCU "Software\Chromium\NativeMessagingHosts\edu.ucsd.tritonai.browser"
-    DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\edu.ucsd.tritonai.browser"
-    DeleteRegKey HKCU "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\edu.ucsd.tritonai.browser"
+    System::Call 'Kernel32::SetEnvironmentVariable(t, t)i ("TRITONAI_NSIS_INSTDIR", "$INSTDIR").r1'
+    ${if} $1 != 0
+      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$instDir = [Environment]::GetEnvironmentVariable('TRITONAI_NSIS_INSTDIR', 'Process'); if ([string]::IsNullOrEmpty($$instDir)) { exit 0 }; foreach ($$r in @('HKCU:\Software\Google\Chrome\NativeMessagingHosts\edu.ucsd.tritonai.browser','HKCU:\Software\Chromium\NativeMessagingHosts\edu.ucsd.tritonai.browser','HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\edu.ucsd.tritonai.browser','HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\edu.ucsd.tritonai.browser')) { try { $$m = (Get-ItemProperty -LiteralPath $$r -Name '(default)' -ErrorAction Stop).'(default)'; if ([string]::IsNullOrEmpty($$m)) { continue }; $$l = Join-Path (Split-Path $$m -Parent) 'tritonai-browser-host.cmd'; $$content = if (Test-Path -LiteralPath $$l) { Get-Content -LiteralPath $$l -Raw -ErrorAction SilentlyContinue } else { '' }; if ((!(Test-Path -LiteralPath $$l)) -or ($$content.IndexOf($$instDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) { Remove-Item -LiteralPath $$r -Force -ErrorAction SilentlyContinue } } catch {} }"`
+      Pop $0
+      System::Call 'Kernel32::SetEnvironmentVariable(t, t)i ("TRITONAI_NSIS_INSTDIR", "").r1'
+    ${endif}
   ${endif}
 !macroend

@@ -93,7 +93,7 @@ export const openChromeBrowserStore = makeIpcMethod({
       catch: () => false,
     }).pipe(Effect.orElseSucceed(() => false));
     if (openedInChrome) return true;
-    return yield* shell.openExternal(storeUrl).pipe(Effect.as(true));
+    return yield* shell.openExternal(storeUrl);
   }),
 });
 
