@@ -195,7 +195,7 @@ function formatBridgeError(code: string, message: string): ChromeBrowserToolErro
   if (code === "SITE_ACCESS_REQUIRED") {
     return new ChromeBrowserToolError({
       code,
-      message: `${message} Keep this Chrome task alive (do NOT call chrome_finish yet), ask the user to click Allow in the TritonAI Browser Chrome extension popup, and retry once they approve.`,
+      message: `${message} Harness keeps this Chrome task alive across turns until chrome_finish or thread archive/delete. Do NOT call chrome_finish yet; ask the user to click Allow in the TritonAI Browser popup and retry once they approve.`,
     });
   }
   if (code === "EXTENSION_DISCONNECTED") {
@@ -947,6 +947,9 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  // Called only on thread archive/delete teardown (never between turns), so active Chrome
+  // sessions, pending site-access requests, and "Allow for this task" grants stay alive across
+  // user round-trips until the agent calls chrome_finish or the thread is archived/deleted.
   const cleanupThread: ChromeBrowserService["Service"]["cleanupThread"] = Effect.fn(
     "ChromeBrowserService.cleanupThread",
   )(function* (threadId) {

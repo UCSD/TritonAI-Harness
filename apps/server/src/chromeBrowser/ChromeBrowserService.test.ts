@@ -508,12 +508,23 @@ it.effect(
             operation: "tabs.open",
             args: { url: "https://example.com", background: true },
           });
-          // Turn cleanup must retain acknowledgments for stopped tombstones Chrome still holds so
-          // a subsequent continuation does not re-arm an already-acknowledged Stop.
+          // Thread archive/delete cleanup (not per-turn) must retain acknowledgments for stopped
+          // tombstones Chrome still holds so a subsequent continuation does not re-arm an
+          // already-acknowledged Stop.
           yield* service.cleanupThread(THREAD_ID);
           yield* service.execute({
             threadId: THREAD_ID,
-            threadTitle: "Continuation after cleanup must not re-arm old stop",
+            threadTitle: "Continuation after archive/delete cleanup must not re-arm old stop",
+            operation: "tabs.open",
+            args: { url: "https://example.com", background: true },
+          });
+          // Starting a follow-up user turn (`clearUserStop`) while a Chrome session is still
+          // active (e.g., after the user clicks Allow on a SITE_ACCESS_REQUIRED popup) must keep
+          // the same active session alive without issuing a new session.start.
+          yield* service.clearUserStop(THREAD_ID);
+          yield* service.execute({
+            threadId: THREAD_ID,
+            threadTitle: "Retry after user site approval in same session",
             operation: "tabs.open",
             args: { url: "https://example.com", background: true },
           });
