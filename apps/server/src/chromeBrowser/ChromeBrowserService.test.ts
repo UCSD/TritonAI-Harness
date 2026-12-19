@@ -67,6 +67,22 @@ async function startFakeBridge() {
           );
           return;
         }
+        if (body.operation === "tabs.list") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              result: {
+                tabs: [
+                  { tabId: 10, url: "https://example.com", ownerSessionId: body.sessionId },
+                  { tabId: 99, url: "https://other.test", ownerSessionId: "other-session" },
+                ],
+                total: 2,
+                truncated: true,
+              },
+            }),
+          );
+          return;
+        }
         if (body.operation === "page.screenshot") {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(
@@ -159,6 +175,20 @@ it.effect(
           const statusWithoutTabs = yield* service.status(THREAD_ID, { includeTabs: false });
           assert.equal((statusWithoutTabs as { ownedTabs?: unknown }).ownedTabs, undefined);
 
+          // Default status queries extension-side ownedOnly filtering so owned tabs are never
+          // dropped behind >100 unrelated user tabs, and surfaces truncation if the byte cap hits.
+          const statusWithTabs = (yield* service.status(THREAD_ID)) as {
+            ownedTabs?: Array<{ tabId: number }>;
+            ownedTabsTruncated?: boolean;
+          };
+          assert.deepEqual(
+            statusWithTabs.ownedTabs?.map((tab) => tab.tabId),
+            [10],
+          );
+          assert.equal(statusWithTabs.ownedTabsTruncated, true);
+          const tabsListCall = bridge.received.find((entry) => entry.operation === "tabs.list");
+          assert.deepEqual(tabsListCall?.args, { limit: 100, ownedOnly: true });
+
           const stoppedExit = yield* Effect.exit(
             service.execute({
               threadId: THREAD_ID,
@@ -214,7 +244,7 @@ it.effect(
         assert.deepEqual(starts[0]?.args, { name: "Check orders" });
         assert.notEqual(starts[0]?.sessionId, starts[1]?.sessionId);
         assert.isTrue(bridge.received.some((entry) => entry.operation === "tabs.open"));
-        assert.isFalse(bridge.received.some((entry) => entry.operation === "tabs.list"));
+        assert.equal(bridge.received.filter((entry) => entry.operation === "tabs.list").length, 1);
         assert.equal(bridge.received.at(-1)?.operation, "session.end");
       } finally {
         yield* Effect.promise(() => bridge.close());

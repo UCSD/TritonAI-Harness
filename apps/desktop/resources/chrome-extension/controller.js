@@ -267,11 +267,13 @@ export class BrowserController {
     }
     return openedTabs.length ? { ...result, openedTabs } : result;
   }
-  async listTabs(args = {}) {
+  async listTabs(args = {}, sessionId) {
     const tabs = await this.chrome.tabs.query({});
     if (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 1000)) fail('INVALID_ARGUMENT', 'query must be a string under 1000 characters.');
+    if (args.ownedOnly !== undefined && typeof args.ownedOnly !== 'boolean') fail('INVALID_ARGUMENT', 'ownedOnly must be a boolean.');
     const query = args.query?.toLowerCase() || ''; const limit = Math.min(500, Math.max(1, Number(args.limit) || 100));
-    const matching = tabs.filter(tab => !tab.incognito && (/^https?:\/\//.test(tab.pendingUrl || tab.url || '') || ((tab.pendingUrl || tab.url) === 'about:blank' && this.state.tabs[tab.id]?.popup)) && (!query || `${tab.title} ${tab.pendingUrl || tab.url}`.toLowerCase().includes(query)));
+    const ownedOnly = args.ownedOnly === true;
+    const matching = tabs.filter(tab => !tab.incognito && (!ownedOnly || this.state.tabs[tab.id]?.sessionId === sessionId) && (/^https?:\/\//.test(tab.pendingUrl || tab.url || '') || ((tab.pendingUrl || tab.url) === 'about:blank' && this.state.tabs[tab.id]?.popup)) && (!query || `${tab.title} ${tab.pendingUrl || tab.url}`.toLowerCase().includes(query)));
     const result = []; let bytes = 0;
     for (const tab of matching) {
       const item = this.describe(tab); item.title = item.title.slice(0, 300); item.url = item.url.slice(0, 8192);
@@ -322,7 +324,7 @@ export class BrowserController {
     if (operation === 'session.end') return this.end(id);
     const assertCurrent = () => { this.current(generation); this.deadline(deadlineMs); return this.session(id); };
     assertCurrent();
-    if (operation === 'tabs.list') return this.listTabs(args);
+    if (operation === 'tabs.list') return this.listTabs(args, id);
     if (operation === 'tabs.open') return this.mutateBrowser(async () => {
       assertCurrent();
       if (Object.values(this.state.tabs).filter(tab => tab.sessionId === id).length >= 100) fail('TAB_LIMIT', 'This task already owns 100 tabs. Release or close tabs before opening more.');

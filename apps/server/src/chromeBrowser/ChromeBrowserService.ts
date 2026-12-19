@@ -792,7 +792,13 @@ const make = Effect.gen(function* () {
     const includeTabs = options?.includeTabs !== false;
     const allTabs =
       includeTabs && session?.started && !stoppedByUser
-        ? yield* runCommand(connection, session.sessionId, "tabs.list", { limit: 100 }, 5_000).pipe(
+        ? yield* runCommand(
+            connection,
+            session.sessionId,
+            "tabs.list",
+            { limit: 100, ownedOnly: true },
+            5_000,
+          ).pipe(
             Effect.tapError((error) => {
               if (error.code === "SESSION_STOPPED") {
                 stoppedByUser = true;
@@ -807,6 +813,7 @@ const make = Effect.gen(function* () {
       isRecord(allTabs) && Array.isArray(allTabs.tabs)
         ? allTabs.tabs.filter((tab) => isRecord(tab) && tab.ownerSessionId === session?.sessionId)
         : [];
+    const ownedTabsTruncated = isRecord(allTabs) && allTabs.truncated === true;
     return {
       enabled: true,
       connected: true,
@@ -817,6 +824,7 @@ const make = Effect.gen(function* () {
       taskActive: session?.started === true && !stoppedByUser,
       ...(stoppedByUser ? { taskStoppedByUser: true } : {}),
       ...(includeTabs ? { ownedTabs } : {}),
+      ...(includeTabs && ownedTabsTruncated ? { ownedTabsTruncated: true } : {}),
       ...(access !== null ? { access } : {}),
     };
   });
