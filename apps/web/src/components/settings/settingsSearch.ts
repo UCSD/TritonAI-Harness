@@ -275,7 +275,8 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "computer-use",
     title: msg("Computer use"),
-    to: "/settings/maintenance",
+    to: "/settings/general",
+    desktopOnly: true,
   },
   {
     id: "memory",
@@ -1631,6 +1632,7 @@ const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
 };
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
+  "/settings/maintenance",
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",

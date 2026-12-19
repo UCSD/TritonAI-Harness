@@ -3926,7 +3926,7 @@ export default function ChatView(props: ChatViewProps) {
                           size="xs"
                           variant="outline"
                           onClick={() =>
-                            void navigate({ to: "/settings/maintenance", hash: "computer-use" })
+                            void navigate({ to: "/settings/general", hash: "computer-use" })
                           }
                         >
                           <T>Computer use settings</T>
