@@ -16,6 +16,7 @@ import { getComputerUseState, setComputerUseEnabled } from "./methods/computerUs
 import {
   getChromeBrowserPairingDetails,
   getChromeBrowserState,
+  openChromeBrowserStore,
   revealChromeBrowserExtension,
   setChromeBrowserEnabled,
   stopChromeBrowserTasks,
@@ -183,6 +184,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setChromeBrowserEnabled);
   yield* ipc.handle(getChromeBrowserPairingDetails);
   yield* ipc.handle(revealChromeBrowserExtension);
+  yield* ipc.handle(openChromeBrowserStore);
   yield* ipc.handle(stopChromeBrowserTasks);
   yield* ipc.handle(testChromeBrowserConnection);
 

@@ -178,3 +178,12 @@ Function .onInstFailed
   restoreComplete:
 FunctionEnd
 !endif
+
+!macro customUnInstall
+  ${ifNot} ${isUpdated}
+    DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\edu.ucsd.tritonai.browser"
+    DeleteRegKey HKCU "Software\Chromium\NativeMessagingHosts\edu.ucsd.tritonai.browser"
+    DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\edu.ucsd.tritonai.browser"
+    DeleteRegKey HKCU "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\edu.ucsd.tritonai.browser"
+  ${endif}
+!macroend

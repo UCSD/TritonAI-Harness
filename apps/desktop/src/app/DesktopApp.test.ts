@@ -104,6 +104,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           stop: Effect.void,
           runtimeBridgeFilePath: "/isolated/userdata/runtime/chrome-browser-bridge.json",
           getExtensionPath: Effect.succeed(null),
+          getStoreUrl: Effect.succeed(null),
           getState: () => Effect.die("unexpected chrome-browser state"),
           getPairingDetails: Effect.succeed(null),
           stopAllTasks: () => Effect.die("unexpected chrome-browser stop"),

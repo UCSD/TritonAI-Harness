@@ -8229,18 +8229,22 @@
   "7adba77ba6b4ca7d": "Impossible de copier le chemin du dossier d'extension.",
   "c40f4f64cd4d2110": "Impossible d'ouvrir le dossier d'extension TritonAI Browser.",
   "c89c7d13daef04f7": "Impossible d'ouvrir le dossier d'extension.",
+  "ad6fcfb645a65a5b": "Impossible d’ouvrir la fiche Chrome Web Store.",
   "1a3b926e089887bf": "Échec du test de connexion Chrome.",
   "22138ab5e2422011": "Impossible d'arrêter les tâches du navigateur Chrome.",
   "048b187e6c53e5c5": "Mise à jour du pont Chrome…",
   "521da74dec1490b2": "Vérification de l'état…",
   "90a258fff61fd77e": "Désactivé",
+  "0cee8d5a4d708b4e": "Connecté à {browser} · automatique",
   "69d96b835de031c8": "Connecté à {browser}",
+  "b6a3b42180d3476c": "En attente de TritonAI Browser dans Chrome (connexion automatique)",
   "8445d6e9effe3503": "En attente de l'extension Chrome sur le port {port}",
   "0e1021f1cc9b5e8d": "Pont non démarré",
   "81e6484a8dc7b9ae": "Permet aux agents de travailler discrètement dans des onglets en arrière-plan dans votre Chrome connecté sans prendre le contrôle de votre écran ou onglet actif. Fonctionne avec tous les fournisseurs.",
   "551c318bdc4f482f": "Navigateur Chrome en arrière-plan",
   "ad2959492887bf33": "{count} active(s)",
   "5311c78c61f0cf7e": "{count} autorisation de site en attente dans Chrome",
+  "f89258009b82ce86": "Ajouter TritonAI Browser à Chrome",
   "c7ba9f1e0878cbe4": "Ouvrir le dossier d'extension",
   "10e7eda01c119acc": "Chemin copié",
   "e80d4bf3e5752965": "Copier le chemin de l'extension",
@@ -8249,6 +8253,17 @@
   "ab6b806a25a8c6bf": "Test en cours…",
   "572af69aabb3da72": "Tester la connexion",
   "972ff8b30b63409e": "Arrêter toutes les tâches",
+  "a2d30c07300fe0ae": "Avancé : Appairage manuel",
+  "70636cd52a707604": "Appairage automatique Chrome indisponible ({reason}). L’appairage manuel fonctionne toujours.",
+  "df935c706b62736f": [
+    "Installez ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    " dans Chrome. La connexion est automatique après l’installation. Aucun code requis."
+  ],
   "533458271df1c2a4": [
     "Ouvrez ",
     {
@@ -8279,6 +8294,16 @@
     },
     "."
   ],
+  "bab5f47f9b726f08": [
+    "Une fois chargée, ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    " ",
+    "se connecte automatiquement. Rien à copier."
+  ],
   "aaed2783128272f6": [
     "Ouvrez la fenêtre contextuelle de l'extension ",
     {
@@ -8305,6 +8330,21 @@
     "."
   ],
   "f97909f3e48a5008": "Les agents utiliseront d'abord des onglets Chrome en arrière-plan pour les tâches web interactives et authentifiées, sans perturber votre onglet actif. L'accès aux sites démarre en mode demande préalable dans l'extension Chrome.",
+  "d73da926636492a0": [
+    "L’appairage automatique est actif. Utilisez l’appairage manuel sur le port",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "uniquement pour les navigateurs isolés (comme Chrome Flatpak ou Snap) qui ne peuvent pas atteindre les hôtes de messagerie native utilisateur."
+  ],
   "d0e747ae0c4f68a5": "Impossible d’installer t3",
   "ba3ac338f36cba74": "Impossible de supprimer t3",
   "9c942b53b58119b8": "Impossible d’ajouter t3 au PATH",

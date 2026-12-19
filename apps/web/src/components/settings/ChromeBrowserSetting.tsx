@@ -1,6 +1,13 @@
 import type { DesktopChromeBrowserState, DesktopChromeBrowserTestResult } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { CheckIcon, CircleAlertIcon, CopyIcon, FolderOpenIcon, GlobeIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "../ui/button";
@@ -113,6 +120,21 @@ export function ChromeBrowserSetting() {
     }
   };
 
+  const openStoreListing = async () => {
+    if (!bridge.openChromeBrowserStore) return;
+    setError(null);
+    try {
+      const opened = await bridge.openChromeBrowserStore();
+      if (!opened) {
+        setError(gt("Could not open the Chrome Web Store listing."));
+      }
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : gt("Could not open the Chrome Web Store listing."),
+      );
+    }
+  };
+
   const runTest = async () => {
     if (!bridge.testChromeBrowserConnection) return;
     setTesting(true);
@@ -135,6 +157,8 @@ export function ChromeBrowserSetting() {
     }
   };
 
+  const isStoreDistribution = state?.distribution === "store" && Boolean(state.storeUrl);
+
   const statusLabel = pending
     ? gt("Updating Chrome bridge…")
     : !state
@@ -142,11 +166,15 @@ export function ChromeBrowserSetting() {
       : !state.enabled
         ? gt("Off")
         : state.connected
-          ? gt("Connected to {browser}", { browser: state.browser ?? "Chrome" })
+          ? state.pairingMode === "automatic"
+            ? gt("Connected to {browser} · automatic", { browser: state.browser ?? "Chrome" })
+            : gt("Connected to {browser}", { browser: state.browser ?? "Chrome" })
           : state.running
-            ? gt("Waiting for Chrome extension on port {port}", {
-                port: String(state.port ?? ""),
-              })
+            ? state.nativeHostRegistered
+              ? gt("Waiting for TritonAI Browser in Chrome (connects automatically)")
+              : gt("Waiting for Chrome extension on port {port}", {
+                  port: String(state.port ?? ""),
+                })
             : gt("Bridge not running");
 
   return (
@@ -188,7 +216,16 @@ export function ChromeBrowserSetting() {
           )}
         </div>
 
-        {state?.enabled && !state.connected && (
+        {state?.enabled && !state.connected && isStoreDistribution && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            <T>
+              Install <strong className="text-foreground">TritonAI Browser</strong> in Chrome. It
+              connects automatically once installed. No pairing code needed.
+            </T>
+          </p>
+        )}
+
+        {state?.enabled && !state.connected && !isStoreDistribution && (
           <ol className="mt-3 list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
             <li>
               <T>
@@ -207,17 +244,26 @@ export function ChromeBrowserSetting() {
                 </div>
               )}
             </li>
-            <li>
-              <T>
-                Open the <strong className="text-foreground">TritonAI Browser</strong> extension
-                popup, enter Port{" "}
-                <span className="font-mono font-medium text-foreground">
-                  <Var>{state.port ?? "..."}</Var>
-                </span>
-                , paste your connection code, and click{" "}
-                <strong className="text-foreground">Connect</strong>.
-              </T>
-            </li>
+            {state.nativeHostRegistered ? (
+              <li>
+                <T>
+                  Once loaded, <strong className="text-foreground">TritonAI Browser</strong>{" "}
+                  connects automatically. Nothing to copy.
+                </T>
+              </li>
+            ) : (
+              <li>
+                <T>
+                  Open the <strong className="text-foreground">TritonAI Browser</strong> extension
+                  popup, enter Port{" "}
+                  <span className="font-mono font-medium text-foreground">
+                    <Var>{state.port ?? "..."}</Var>
+                  </span>
+                  , paste your connection code, and click{" "}
+                  <strong className="text-foreground">Connect</strong>.
+                </T>
+              </li>
+            )}
           </ol>
         )}
 
@@ -233,19 +279,25 @@ export function ChromeBrowserSetting() {
 
         {state?.enabled && (
           <div className="mt-3 flex flex-wrap gap-2">
-            {state.extensionAvailable && (
+            {isStoreDistribution && !state.connected && bridge.openChromeBrowserStore && (
+              <Button size="xs" onClick={() => void openStoreListing()}>
+                <ExternalLinkIcon className="mr-1.5 size-3.5" aria-hidden />
+                {gt("Add TritonAI Browser to Chrome")}
+              </Button>
+            )}
+            {!isStoreDistribution && state.extensionAvailable && (
               <Button size="xs" variant="outline" onClick={() => void revealExtension()}>
                 <FolderOpenIcon className="mr-1.5 size-3.5" aria-hidden />
                 {gt("Open extension folder")}
               </Button>
             )}
-            {state.extensionPath && (
+            {!isStoreDistribution && state.extensionPath && (
               <Button size="xs" variant="outline" onClick={() => void copyExtensionPath()}>
                 <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
                 {copiedKind === "path" ? gt("Path copied") : gt("Copy extension path")}
               </Button>
             )}
-            {state.running && (
+            {state.running && !state.nativeHostRegistered && (
               <Button size="xs" variant="outline" onClick={() => void copyConnectionCode()}>
                 <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
                 {copiedKind === "code" ? gt("Code copied") : gt("Copy connection code")}
@@ -264,6 +316,37 @@ export function ChromeBrowserSetting() {
           </div>
         )}
 
+        {state?.enabled && state.running && state.nativeHostRegistered && (
+          <details className="mt-3 text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none font-medium hover:text-foreground">
+              {gt("Advanced: Manual pairing")}
+            </summary>
+            <div className="mt-2 space-y-2 pl-2">
+              <p>
+                <T>
+                  Automatic pairing is active. Use manual pairing on port{" "}
+                  <span className="font-mono font-medium text-foreground">
+                    <Var>{state.port ?? "..."}</Var>
+                  </span>{" "}
+                  only for sandboxed browsers (such as Flatpak or Snap Chrome) that cannot reach
+                  user-level native messaging hosts.
+                </T>
+              </p>
+              <Button size="xs" variant="outline" onClick={() => void copyConnectionCode()}>
+                <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
+                {copiedKind === "code" ? gt("Code copied") : gt("Copy connection code")}
+              </Button>
+            </div>
+          </details>
+        )}
+
+        {state?.nativeHostError && (
+          <p className="mt-2 text-xs text-warning-foreground">
+            {gt("Automatic Chrome pairing unavailable ({reason}). Manual pairing still works.", {
+              reason: state.nativeHostError,
+            })}
+          </p>
+        )}
         {testResult && (
           <p
             className={`mt-2 text-xs ${testResult.ok ? "text-success" : "text-warning-foreground"}`}

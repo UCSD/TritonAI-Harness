@@ -11,7 +11,8 @@
     "storage",
     "alarms",
     "downloads",
-    "webNavigation"
+    "webNavigation",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"
@@ -21,23 +22,18 @@
     "type": "module"
   },
   "icons": {
-    "16": "icons/icon16.png",
-    "32": "icons/icon32.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
+    "128": "brand-icon.png"
   },
   "action": {
     "default_title": "TritonAI Browser",
     "default_popup": "popup.html",
     "default_icon": {
-      "16": "icons/icon16.png",
-      "32": "icons/icon32.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
+      "128": "brand-icon.png"
     }
   },
   "options_page": "options.html",
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:*"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAw2vJ5I1+X4ZbYp9YI3/eztrPv27O+MTvUCidKgzFtU1mZ0axDOubb7vhOrHmp55ri9QFu0xj0zUdzKZd44J7/L8qr7LinpDFO4qj42WNeeq1Soe9sV+StrDc6jywjEeseZJ1XL849KSN+G6ielVygg97nAkg8AfY4fxld00FQjvIS3MdfopP0HmST8pNR2jpQOBov/MNGWdfDlGfQAyvRpKTsqUwf/ZBD9IZUvNeYsfXZv9mkO72I8iT0YwzDgZMXGn5AsTtHgbfSFmpsQitGlyrt4vGLJMWikVhtW95V0BkwBdh3yCn8PwqWs6LJntQiB85D3XpoH5j360Th+FjVwIDAQAB"
 }

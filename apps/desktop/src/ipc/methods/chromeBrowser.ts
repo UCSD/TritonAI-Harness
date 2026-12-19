@@ -6,7 +6,9 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopChromeBridge from "../../chromeBrowser/DesktopChromeBridge.ts";
+import { tryOpenUrlInChrome } from "../../chromeBrowser/DesktopChromeNativeHost.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as IpcChannels from "../channels.ts";
@@ -73,6 +75,25 @@ export const revealChromeBrowserExtension = makeIpcMethod({
     const extensionPath = yield* chromeBridge.getExtensionPath;
     if (extensionPath === null) return false;
     return yield* shell.openPath(extensionPath);
+  }),
+});
+
+export const openChromeBrowserStore = makeIpcMethod({
+  channel: IpcChannels.OPEN_CHROME_BROWSER_STORE_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.chromeBrowser.openStore")(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const chromeBridge = yield* DesktopChromeBridge.DesktopChromeBridge;
+    const shell = yield* ElectronShell.ElectronShell;
+    const storeUrl = yield* chromeBridge.getStoreUrl;
+    if (storeUrl === null) return false;
+    const openedInChrome = yield* Effect.tryPromise({
+      try: () => tryOpenUrlInChrome(storeUrl, environment.platform),
+      catch: () => false,
+    }).pipe(Effect.orElseSucceed(() => false));
+    if (openedInChrome) return true;
+    return yield* shell.openExternal(storeUrl).pipe(Effect.as(true));
   }),
 });
 

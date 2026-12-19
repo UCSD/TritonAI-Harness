@@ -8230,18 +8230,22 @@
   "7adba77ba6b4ca7d": "Não foi possível copiar o caminho da pasta da extensão.",
   "c40f4f64cd4d2110": "Não foi possível abrir a pasta da extensão TritonAI Browser.",
   "c89c7d13daef04f7": "Não foi possível abrir a pasta da extensão.",
+  "ad6fcfb645a65a5b": "Não foi possível abrir a página da Chrome Web Store.",
   "1a3b926e089887bf": "Falha no teste de conexão do Chrome.",
   "22138ab5e2422011": "Não foi possível interromper as tarefas do navegador Chrome.",
   "048b187e6c53e5c5": "Atualizando ponte do Chrome…",
   "521da74dec1490b2": "Verificando status…",
   "90a258fff61fd77e": "Desativado",
+  "0cee8d5a4d708b4e": "Conectado ao {browser} · automático",
   "69d96b835de031c8": "Conectado ao {browser}",
+  "b6a3b42180d3476c": "Aguardando o TritonAI Browser no Chrome (conecta automaticamente)",
   "8445d6e9effe3503": "Aguardando extensão do Chrome na porta {port}",
   "0e1021f1cc9b5e8d": "Ponte não está em execução",
   "81e6484a8dc7b9ae": "Permite que agentes trabalhem discretamente em guias em segundo plano no seu Chrome autenticado sem tomar sua tela ou guia ativa. Funciona com todos os provedores.",
   "551c318bdc4f482f": "Navegador Chrome em segundo plano",
   "ad2959492887bf33": "{count} ativa(s)",
   "5311c78c61f0cf7e": "{count} aprovação de site aguardando no Chrome",
+  "f89258009b82ce86": "Adicionar TritonAI Browser ao Chrome",
   "c7ba9f1e0878cbe4": "Abrir pasta da extensão",
   "10e7eda01c119acc": "Caminho copiado",
   "e80d4bf3e5752965": "Copiar caminho da extensão",
@@ -8250,6 +8254,17 @@
   "ab6b806a25a8c6bf": "Testando…",
   "572af69aabb3da72": "Testar conexão",
   "972ff8b30b63409e": "Parar todas as tarefas",
+  "a2d30c07300fe0ae": "Avançado: Pareamento manual",
+  "70636cd52a707604": "Pareamento automático com o Chrome indisponível ({reason}). O pareamento manual continua funcionando.",
+  "df935c706b62736f": [
+    "Instale o ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    " no Chrome. Ele se conecta automaticamente após a instalação. Não precisa de código de pareamento."
+  ],
   "533458271df1c2a4": [
     "Abra ",
     {
@@ -8280,6 +8295,16 @@
     },
     "."
   ],
+  "bab5f47f9b726f08": [
+    "Após carregar, o ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    " ",
+    "conecta-se automaticamente. Nada para copiar."
+  ],
   "aaed2783128272f6": [
     "Abra o pop-up da extensão ",
     {
@@ -8306,6 +8331,21 @@
     "."
   ],
   "f97909f3e48a5008": "Os agentes usarão primeiro guias em segundo plano do Chrome para tarefas web interativas e autenticadas, deixando sua guia ativa intacta. O acesso a sites começa no modo perguntar antes no pop-up da extensão do Chrome.",
+  "d73da926636492a0": [
+    "O pareamento automático está ativo. Use o pareamento manual na porta",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "apenas para navegadores em sandbox (como Chrome Flatpak ou Snap) que não conseguem acessar hosts de mensagens nativas do usuário."
+  ],
   "d0e747ae0c4f68a5": "Não foi possível instalar o t3",
   "ba3ac338f36cba74": "Não foi possível remover o t3",
   "9c942b53b58119b8": "Não foi possível adicionar o t3 ao PATH",

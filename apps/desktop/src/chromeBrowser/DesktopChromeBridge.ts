@@ -15,16 +15,26 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type * as NodeStream from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import {
+  registerNativeMessagingHost,
+  resolveChromeExtensionIdentity,
+  unregisterNativeMessagingHost,
+} from "./DesktopChromeNativeHost.ts";
 
 const DEFAULT_CHROME_BRIDGE_PORT = 43188;
 export const CHROME_BRIDGE_PROTOCOL_VERSION = 1;
 const MAX_MESSAGE_BYTES = 12 * 1024 * 1024;
 const MAX_PENDING_COMMANDS = 128;
+const MAX_STOPPED_SESSIONS = 4096;
+const MAX_ACTIVE_PAIRING_TICKETS = 16;
+const PAIRING_TICKET_TTL_MS = 30_000;
+const WS_CLOSE_CONFLICT = 4409;
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 const EXTENSION_ORIGIN_PATTERN = /^(chrome|edge)-extension:\/\/[a-p]{32}$/u;
 const CHROME_EXTENSION_DIR_ENV = "TRITONAI_CHROME_EXTENSION_PATH";
@@ -112,8 +122,15 @@ interface ExtensionHello {
 
 interface ExtensionConnection {
   readonly socket: WebSocket;
+  readonly origin: string;
+  authMode: "automatic" | "manual";
   hello?: ExtensionHello;
   readonly helloTimer: ReturnType<typeof setTimeout>;
+}
+
+interface PairingTicketRecord {
+  readonly origin: string;
+  readonly expiresAt: number;
 }
 
 interface PendingCommand {
@@ -140,6 +157,7 @@ export interface RunningChromeBridge {
     readonly connected: boolean;
     readonly browser: string | null;
     readonly profile: string | null;
+    readonly pairingMode: "automatic" | "manual" | null;
   };
   readonly execute: (input: {
     readonly sessionId: string;
@@ -322,6 +340,8 @@ export async function startChromeBridgeServer(
     readonly token?: string;
     readonly requestTimeoutMs?: number;
     readonly fallbackToEphemeralPort?: boolean;
+    readonly allowedOrigins?: ReadonlySet<string>;
+    readonly requirePinnedOrigin?: boolean;
   } = {},
 ): Promise<RunningChromeBridge> {
   const requestedPort = options.port ?? DEFAULT_CHROME_BRIDGE_PORT;
@@ -340,8 +360,20 @@ export async function startChromeBridgeServer(
     return supplied.length === secret.length && NodeCrypto.timingSafeEqual(supplied, secret);
   };
 
+  const allowedOrigins = options.allowedOrigins;
+  const requirePinnedOrigin = options.requirePinnedOrigin === true;
+  const isAllowedOrigin = (origin: string): boolean => {
+    if (!EXTENSION_ORIGIN_PATTERN.test(origin)) return false;
+    if (allowedOrigins && allowedOrigins.size > 0) {
+      return allowedOrigins.has(origin);
+    }
+    return !requirePinnedOrigin;
+  };
+
   const pending = new Map<string, PendingCommand>();
   const stoppedSessions = new Set<string>();
+  let stoppedSessionsOverflowed = false;
+  const pairingTickets = new Map<string, PairingTicketRecord>();
   const handshakingConnections = new Set<ExtensionConnection>();
   let extension: ExtensionConnection | undefined;
   let closing = false;
@@ -349,6 +381,40 @@ export async function startChromeBridgeServer(
   const validHost = (request: NodeHttp.IncomingMessage): boolean =>
     request.headers.host === `127.0.0.1:${boundPort}` ||
     request.headers.host === `localhost:${boundPort}`;
+
+  function pruneExpiredTickets(now: number): void {
+    for (const [ticket, record] of pairingTickets) {
+      if (record.expiresAt <= now) pairingTickets.delete(ticket);
+    }
+  }
+
+  function mintPairingTicket(origin: string): {
+    readonly ticket: string;
+    readonly expiresInMs: number;
+  } {
+    const now = Date.now();
+    pruneExpiredTickets(now);
+    if (pairingTickets.size >= MAX_ACTIVE_PAIRING_TICKETS) {
+      const oldest = pairingTickets.keys().next().value;
+      if (oldest !== undefined) pairingTickets.delete(oldest);
+    }
+    const ticket = NodeCrypto.randomBytes(32).toString("base64url");
+    pairingTickets.set(ticket, { origin, expiresAt: now + PAIRING_TICKET_TTL_MS });
+    return { ticket, expiresInMs: PAIRING_TICKET_TTL_MS };
+  }
+
+  function consumePairingTicket(candidate: unknown, origin: string): boolean {
+    if (typeof candidate !== "string" || !validToken(candidate)) return false;
+    const now = Date.now();
+    pruneExpiredTickets(now);
+    const record = pairingTickets.get(candidate);
+    if (!record) return false;
+    pairingTickets.delete(candidate);
+    if (record.expiresAt <= now) return false;
+    if (record.origin !== origin) return false;
+    if (allowedOrigins && allowedOrigins.size > 0 && !allowedOrigins.has(origin)) return false;
+    return true;
+  }
 
   function dropConnection(connection: ExtensionConnection, code: string, message: string): void {
     clearTimeout(connection.helloTimer);
@@ -364,9 +430,11 @@ export async function startChromeBridgeServer(
 
   function rememberStopped(sessionId: string): void {
     if (DESKTOP_INTERNAL_SESSION_IDS.has(sessionId)) return;
-    if (stoppedSessions.size >= 256) {
-      const oldest = stoppedSessions.values().next().value;
-      if (oldest !== undefined) stoppedSessions.delete(oldest);
+    if (stoppedSessions.has(sessionId)) return;
+    if (stoppedSessions.size >= MAX_STOPPED_SESSIONS) {
+      // Fail closed rather than silently evicting a stopped session ID.
+      stoppedSessionsOverflowed = true;
+      return;
     }
     stoppedSessions.add(sessionId);
   }
@@ -377,12 +445,14 @@ export async function startChromeBridgeServer(
       command.operation !== "session.stop" &&
       command.operation !== "session.list" &&
       command.operation !== "status" &&
-      stoppedSessions.has(command.sessionId)
+      (stoppedSessionsOverflowed || stoppedSessions.has(command.sessionId))
     ) {
       return Promise.reject(
         bridgeProtocolError(
           "SESSION_STOPPED",
-          "The user stopped this Chrome browser task. Ask the user before resuming.",
+          stoppedSessionsOverflowed
+            ? "Too many stopped Chrome browser tasks have accumulated. Toggle Chrome background browser off and on in Settings to reset."
+            : "The user stopped this Chrome browser task. Ask the user before resuming.",
         ),
       );
     }
@@ -474,6 +544,43 @@ export async function startChromeBridgeServer(
           },
         });
       }
+      if (request.method === "POST" && request.url === "/native/ticket") {
+        if (request.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") {
+          return sendError(
+            response,
+            415,
+            "INVALID_CONTENT_TYPE",
+            "Pairing ticket requests require application/json.",
+          );
+        }
+        const payload = await readJson(request);
+        const requestedOrigin =
+          isRecord(payload) && typeof payload.origin === "string" ? payload.origin : "";
+        if (!isAllowedOrigin(requestedOrigin)) {
+          return sendError(
+            response,
+            403,
+            "INVALID_ORIGIN",
+            "This extension origin is not permitted for automatic pairing.",
+          );
+        }
+        if (extension?.hello) {
+          return sendError(
+            response,
+            409,
+            "EXTENSION_BUSY",
+            "Another Chrome profile is already connected.",
+          );
+        }
+        const minted = mintPairingTicket(requestedOrigin);
+        return sendJson(response, 200, {
+          result: {
+            port: boundPort,
+            ticket: minted.ticket,
+            expiresInMs: minted.expiresInMs,
+          },
+        });
+      }
       if (request.method !== "POST" || request.url !== "/command") {
         return sendError(response, 404, "NOT_FOUND", "Unknown browser bridge endpoint.");
       }
@@ -531,7 +638,11 @@ export async function startChromeBridgeServer(
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => undefined);
     if (closing || !validHost(request)) return rejectUpgrade(socket, 403, "Forbidden");
-    if (!request.headers.origin || !EXTENSION_ORIGIN_PATTERN.test(request.headers.origin)) {
+    const requestOrigin = request.headers.origin;
+    if (!requestOrigin || !EXTENSION_ORIGIN_PATTERN.test(requestOrigin)) {
+      return rejectUpgrade(socket, 403, "Forbidden");
+    }
+    if (requirePinnedOrigin && !isAllowedOrigin(requestOrigin)) {
       return rejectUpgrade(socket, 403, "Forbidden");
     }
     let url: URL;
@@ -552,12 +663,15 @@ export async function startChromeBridgeServer(
     if (queryTokens.length > 0 && !authenticatedOnUpgrade) {
       return rejectUpgrade(socket, 401, "Unauthorized");
     }
-    if (extension || handshakingConnections.size >= 8)
+    if (handshakingConnections.size >= 8) {
       return rejectUpgrade(socket, 409, "Conflict");
+    }
 
     sockets.handleUpgrade(request, socket, head, (websocket) => {
       const connection: ExtensionConnection = {
         socket: websocket,
+        origin: requestOrigin,
+        authMode: "manual",
         helloTimer: setTimeout(() => {
           dropConnection(
             connection,
@@ -620,20 +734,21 @@ export async function startChromeBridgeServer(
             return invalidMessage();
           }
           if (!isAuthenticated) {
-            if (!authorized(value.token)) {
+            if (consumePairingTicket(value.ticket, connection.origin)) {
+              isAuthenticated = true;
+              connection.authMode = "automatic";
+            } else if (authorized(value.token)) {
+              isAuthenticated = true;
+              connection.authMode = "manual";
+            } else {
               dropConnection(connection, "UNAUTHORIZED", "Invalid extension authentication token.");
               websocket.close(1008, "Unauthorized");
               return;
             }
-            isAuthenticated = true;
           }
           if (extension && extension !== connection) {
-            dropConnection(
-              connection,
-              "CONFLICT",
-              "Another extension connection is already active.",
-            );
-            websocket.close(1008, "Conflict");
+            dropConnection(connection, "CONFLICT", "Another Chrome profile is already connected.");
+            websocket.close(WS_CLOSE_CONFLICT, "Connected in another Chrome profile");
             return;
           }
           handshakingConnections.delete(connection);
@@ -645,6 +760,14 @@ export async function startChromeBridgeServer(
             ...(typeof value.profile === "string" ? { profile: value.profile } : {}),
           };
           clearTimeout(connection.helloTimer);
+          if (websocket.readyState === WebSocket.OPEN) {
+            websocket.send(
+              JSON.stringify({
+                type: "hello_ack",
+                version: CHROME_BRIDGE_PROTOCOL_VERSION,
+              }),
+            );
+          }
           return;
         }
 
@@ -724,6 +847,7 @@ export async function startChromeBridgeServer(
       connected: Boolean(extension?.hello),
       browser: extension?.hello?.browser ?? null,
       profile: extension?.hello?.profile ?? null,
+      pairingMode: extension?.hello ? extension.authMode : null,
     }),
     execute: (input) =>
       executeCommand(
@@ -773,7 +897,7 @@ export async function startChromeBridgeServer(
           id: NodeCrypto.randomUUID(),
           sessionId: "harness-desktop-control",
           operation: "session.stop",
-          args: {},
+          args: { all: true },
           deadlineMs: Date.now() + 20_000,
         });
       } catch {
@@ -926,6 +1050,7 @@ export class DesktopChromeBridge extends Context.Service<
     readonly stop: Effect.Effect<void, DesktopChromeBridgeError>;
     readonly runtimeBridgeFilePath: string;
     readonly getExtensionPath: Effect.Effect<string | null>;
+    readonly getStoreUrl: Effect.Effect<string | null>;
     readonly getState: (
       enabled: boolean,
     ) => Effect.Effect<DesktopChromeBrowserState, DesktopChromeBridgeError>;
@@ -947,8 +1072,11 @@ const isDesktopChromeBridgeError = Schema.is(DesktopChromeBridgeError);
 
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const extensionIdentity = resolveChromeExtensionIdentity(environment.isPackaged);
   const runningRef = yield* Ref.make<RunningChromeBridge | undefined>(undefined);
   const lastErrorRef = yield* Ref.make<string | null>(null);
+  const nativeHostRegisteredRef = yield* Ref.make(false);
+  const nativeHostErrorRef = yield* Ref.make<string | null>(null);
   const syncedExtensionPathRef = yield* Ref.make<string | null | undefined>(undefined);
   const lifecycleSemaphore = yield* Semaphore.make(1);
   const extensionSyncSemaphore = yield* Semaphore.make(1);
@@ -960,6 +1088,11 @@ const make = Effect.gen(function* () {
   const runtimeBridgeFilePath = resolveChromeBridgeRuntimeFile(environment);
   const bundledExtensionDirectory = resolveChromeExtensionDirectory(environment);
   const stableExtensionDirectory = resolveStableChromeExtensionDirectory(environment);
+  const nativeHostHomeDir = environment.homeDirectory || NodeOS.homedir();
+  const nativeHostXdgConfigHome =
+    nativeHostHomeDir !== NodeOS.homedir()
+      ? NodePath.join(nativeHostHomeDir, ".config")
+      : undefined;
 
   const getExtensionPath = extensionSyncSemaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -1008,6 +1141,21 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const existing = yield* Ref.getAndSet(runningRef, undefined);
         yield* removeRuntimePointer;
+        yield* Effect.tryPromise({
+          try: () =>
+            unregisterNativeMessagingHost({
+              stateDir: environment.stateDir,
+              hostName: extensionIdentity.nativeHostName,
+              platform: environment.platform,
+              homeDir: nativeHostHomeDir,
+              ...(nativeHostXdgConfigHome !== undefined
+                ? { xdgConfigHome: nativeHostXdgConfigHome }
+                : {}),
+            }),
+          catch: () => undefined,
+        }).pipe(Effect.ignore);
+        yield* Ref.set(nativeHostRegisteredRef, false);
+        yield* Ref.set(nativeHostErrorRef, null);
         if (existing !== undefined) {
           yield* Effect.tryPromise({
             try: () => existing.close(),
@@ -1030,9 +1178,11 @@ const make = Effect.gen(function* () {
               try: async () => {
                 const previous = await readPrivateJsonFile(persistedFile, environment.platform);
                 return startChromeBridgeServer({
-                  port: previous?.port ?? DEFAULT_CHROME_BRIDGE_PORT,
+                  port: previous?.port ?? extensionIdentity.defaultPort,
                   ...(previous?.token !== undefined ? { token: previous.token } : {}),
                   fallbackToEphemeralPort: true,
+                  allowedOrigins: extensionIdentity.allowedOrigins,
+                  requirePinnedOrigin: extensionIdentity.requirePinnedOrigin,
                 });
               },
               catch: (cause) => new DesktopChromeBridgeError({ operation: "start", cause }),
@@ -1090,6 +1240,29 @@ const make = Effect.gen(function* () {
               );
             }),
           );
+          const nativeHostResult = yield* Effect.tryPromise({
+            try: () =>
+              registerNativeMessagingHost({
+                stateDir: environment.stateDir,
+                bridgeFilePath: runtimeBridgeFilePath,
+                execPath: process.execPath,
+                identity: extensionIdentity,
+                platform: environment.platform,
+                homeDir: nativeHostHomeDir,
+                ...(nativeHostXdgConfigHome !== undefined
+                  ? { xdgConfigHome: nativeHostXdgConfigHome }
+                  : {}),
+              }),
+            catch: (cause) => ({
+              registered: false,
+              hostDir: "",
+              launcherPath: "",
+              manifestPaths: [],
+              error: cause instanceof Error ? cause.message : String(cause),
+            }),
+          }).pipe(Effect.catch((fallback) => Effect.succeed(fallback)));
+          yield* Ref.set(nativeHostRegisteredRef, nativeHostResult.registered);
+          yield* Ref.set(nativeHostErrorRef, nativeHostResult.error);
           yield* Ref.set(runningRef, started);
           yield* Ref.set(lastErrorRef, null);
         }),
@@ -1156,6 +1329,8 @@ const make = Effect.gen(function* () {
     const bridge = yield* Ref.get(runningRef);
     const extensionPath = yield* getExtensionPath;
     const error = yield* Ref.get(lastErrorRef);
+    const nativeHostRegistered = yield* Ref.get(nativeHostRegisteredRef);
+    const nativeHostError = yield* Ref.get(nativeHostErrorRef);
     const status = bridge?.getStatus();
     const metrics =
       bridge && status?.connected
@@ -1170,6 +1345,11 @@ const make = Effect.gen(function* () {
       port: bridge?.port ?? null,
       extensionAvailable: extensionPath !== null,
       extensionPath,
+      distribution: extensionIdentity.distribution,
+      storeUrl: extensionIdentity.storeUrl,
+      pairingMode: status?.pairingMode ?? null,
+      nativeHostRegistered,
+      nativeHostError,
       activeSessionCount: metrics.activeSessionCount,
       pendingAccessCount: metrics.pendingAccessCount,
       error,
@@ -1289,6 +1469,7 @@ const make = Effect.gen(function* () {
     stop,
     runtimeBridgeFilePath,
     getExtensionPath,
+    getStoreUrl: Effect.succeed(extensionIdentity.storeUrl),
     getState,
     getPairingDetails,
     stopAllTasks,

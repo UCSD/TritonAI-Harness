@@ -234,6 +234,7 @@ describe("DesktopChromeBridge", () => {
               NodePathService.layer,
             ),
             platform: yield* HostProcess.Platform,
+            homeDirectory: tempRoot,
             isPackaged: true,
             resourcesPath: resourcesDir,
             appRoot: tempRoot,
@@ -256,6 +257,9 @@ describe("DesktopChromeBridge", () => {
               assert.isTrue(state.running);
               assert.isNotNull(state.port);
               assert.equal(state.extensionPath, NodePath.join(stateDir, "chrome-extension"));
+              assert.equal(state.distribution, "unpacked");
+              assert.isTrue(state.nativeHostRegistered);
+              assert.isNull(state.nativeHostError);
 
               // Stale files were pruned and bundled files were mirrored into stateDir.
               const obsoleteExists = yield* Effect.promise(() =>
@@ -282,6 +286,7 @@ describe("DesktopChromeBridge", () => {
               yield* bridge.stop;
               const stoppedState = yield* bridge.getState(false);
               assert.isFalse(stoppedState.running);
+              assert.isFalse(stoppedState.nativeHostRegistered);
             }).pipe(Effect.provide(bridgeLayer)),
           );
         } finally {
@@ -289,4 +294,81 @@ describe("DesktopChromeBridge", () => {
         }
       }),
   );
+
+  it("enforces pinned origins, closes conflicting Chrome profiles with 4409, and stops all sessions with explicit all:true", async () => {
+    const allowedOrigin = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const rogueOrigin = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const bridge = await startChromeBridgeServer({
+      port: 0,
+      allowedOrigins: new Set([allowedOrigin]),
+      requirePinnedOrigin: true,
+    });
+
+    try {
+      // Rogue origin is rejected at WebSocket upgrade when pinned origins are required.
+      const rogueWs = new WebSocket(
+        `ws://127.0.0.1:${bridge.port}/extension?token=${encodeURIComponent(bridge.token)}`,
+        { origin: rogueOrigin },
+      );
+      await expect(
+        new Promise<void>((resolve, reject) => {
+          rogueWs.once("open", () => resolve());
+          rogueWs.once("error", reject);
+        }),
+      ).rejects.toThrow("403");
+
+      // Connect first allowed profile.
+      const first = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, {
+        origin: allowedOrigin,
+      });
+      await new Promise<void>((resolve, reject) => {
+        first.once("open", () => resolve());
+        first.once("error", reject);
+      });
+      const stopArgs: Array<Record<string, unknown>> = [];
+      first.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString()) as {
+          type: string;
+          id?: string;
+          operation?: string;
+          args?: Record<string, unknown>;
+        };
+        if (msg.type === "command" && msg.id) {
+          if (msg.operation === "session.list") {
+            first.send(JSON.stringify({ type: "result", id: msg.id, result: [] }));
+          } else if (msg.operation === "session.stop") {
+            stopArgs.push(msg.args ?? {});
+            first.send(JSON.stringify({ type: "result", id: msg.id, result: { stopped: true } }));
+          }
+        }
+      });
+      first.send(
+        JSON.stringify({ type: "hello", version: 1, browser: "Chrome", token: bridge.token }),
+      );
+      await expect.poll(() => bridge.getStatus().connected).toBe(true);
+
+      // Second profile receives dedicated 4409 close code so it backs off cleanly.
+      const second = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, {
+        origin: allowedOrigin,
+      });
+      const secondClosed = new Promise<number>((resolve) => {
+        second.once("close", (code) => resolve(code));
+      });
+      await new Promise<void>((resolve, reject) => {
+        second.once("open", () => resolve());
+        second.once("error", reject);
+      });
+      second.send(
+        JSON.stringify({ type: "hello", version: 1, browser: "Chrome", token: bridge.token }),
+      );
+      assert.equal(await secondClosed, 4409);
+
+      // stopAllSessions passes explicit { all: true }.
+      await bridge.stopAllSessions();
+      assert.deepEqual(stopArgs, [{ all: true }]);
+      first.close();
+    } finally {
+      await bridge.close();
+    }
+  });
 });

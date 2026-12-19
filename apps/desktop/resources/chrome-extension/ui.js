@@ -66,10 +66,33 @@ function renderAccess(state) {
     actions.append(actionButton('Revoke access', { type: 'access.revoke', origin }, 'danger')); $('temporary-sites').append(card);
   }
 }
+function formatStatus(state) {
+  if (state.state === 'connected') {
+    return state.mode === 'auto' ? `Connected · automatic (localhost:${state.port})` : `Connected · localhost:${state.port}`;
+  }
+  if (state.state === 'connecting') return state.detail || 'Connecting to local bridge…';
+  if (state.state === 'waiting') return state.detail || 'Waiting for the desktop app…';
+  if (state.state === 'busy') return state.detail || 'Connected in another Chrome profile.';
+  return 'Bridge disconnected';
+}
+function renderConnectionControls(state) {
+  const autoBox = $('auto-connection');
+  const manualDetails = $('manual-connection');
+  if (!autoBox || !manualDetails) return;
+  if (state.nativePairing) {
+    autoBox.hidden = false;
+    $('auto-connect').textContent = state.mode === 'auto' && state.state !== 'disconnected' ? 'Retry connection' : 'Connect automatically';
+    $('auto-disconnect').disabled = state.mode === 'off' && state.state === 'disconnected';
+  } else {
+    autoBox.hidden = true;
+    manualDetails.open = true;
+  }
+}
 function render(state) {
-  $('status').textContent = state.state === 'connected' ? `Connected · localhost:${state.port}` : state.state === 'connecting' ? 'Connecting to local bridge…' : 'Bridge disconnected';
+  $('status').textContent = formatStatus(state);
   if (state.error) error(state.error);
   $('stop-all').disabled = !state.sessions.length;
+  renderConnectionControls(state);
   renderAccess(state);
   const next = JSON.stringify(state.sessions); if (next === lastRender) return; lastRender = next;
   $('sessions').replaceChildren();
@@ -88,6 +111,8 @@ function render(state) {
   }
 }
 async function perform(message) { try { error(''); render(await request(message)); } catch (failure) { error(failure.message); } }
+$('auto-connect')?.addEventListener('click', () => perform({ type: 'connect.auto' }));
+$('auto-disconnect')?.addEventListener('click', () => perform({ type: 'disconnect' }));
 $('connect-form').addEventListener('submit', async event => {
   event.preventDefault(); await perform({ type: 'connect', port: Number($('port').value), token: $('token').value }); $('token').value = '';
 });
@@ -100,6 +125,7 @@ $('block-origin').addEventListener('click', () => perform({ type: 'access.block'
 $('allow-all-sites').addEventListener('change', () => perform({ type: 'access.allowAll', enabled: $('allow-all-sites').checked }));
 try {
   const settings = await request({ type: 'settings' }); $('port').value = settings.port;
+  if ($('manual-connection')) $('manual-connection').open = !settings.nativePairing || settings.mode === 'manual';
   if (settings.paired) { $('token').placeholder = 'Saved · leave blank to reuse'; $('token-hint').textContent = 'A pairing token is saved on this computer.'; }
   render(await request({ type: 'status' }));
 } catch (failure) { error(failure.message); }

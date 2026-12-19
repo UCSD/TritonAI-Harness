@@ -2,8 +2,10 @@ import { BrowserController, BrowserFault } from './controller.js';
 import { PageAdapter } from './pages.js';
 import { WebsiteAccess, trustedAccessSender } from './access.js';
 import { installAccessControl } from './access-control.js';
+import { BRAND_COLOR, DEFAULT_PORT, NATIVE_HOST_NAME } from './build-config.js';
 
 const STATE_KEY = 'browserState'; const SETTINGS_KEY = 'bridgeSettings'; const ACCESS_KEY = 'websiteAccess';
+const CREDENTIAL_PATTERN = /^[\x21-\x7e]{32,256}$/;
 const pages = new PageAdapter(chrome);
 const controller = new BrowserController(chrome, pages, state => chrome.storage.session.set({ [STATE_KEY]: state }));
 const access = new WebsiteAccess({
@@ -16,41 +18,177 @@ const ready = Promise.all([
   chrome.storage.session.get(STATE_KEY).then(saved => controller.restore(saved[STATE_KEY])),
   chrome.storage.local.get(ACCESS_KEY).then(saved => access.restore(saved[ACCESS_KEY])),
 ]);
-let socket; let reconnectTimer; let heartbeat; let connectionState = 'disconnected'; let lastError = ''; let configuredPort = 43188; let connectionGeneration = 0;
+let socket; let reconnectTimer; let heartbeat; let connectionState = 'disconnected'; let lastError = ''; let statusDetail = '';
+let configuredPort = DEFAULT_PORT; let connectionGeneration = 0; let activeMode = NATIVE_HOST_NAME ? 'auto' : 'off';
+let retryDelayMs = 5000; let settingsTail = Promise.resolve();
+
+function normalizeSettings(raw) {
+  const port = Number.isInteger(raw?.port) && raw.port >= 1024 && raw.port <= 65535 ? raw.port : DEFAULT_PORT;
+  const token = typeof raw?.token === 'string' ? raw.token : '';
+  if (!raw) {
+    return NATIVE_HOST_NAME
+      ? { mode: 'auto', enabled: true, port: DEFAULT_PORT, token: '' }
+      : { mode: 'off', enabled: false, port: DEFAULT_PORT, token: '' };
+  }
+  if (raw.enabled === false || raw.mode === 'off') return { mode: 'off', enabled: false, port, token };
+  if (raw.mode === 'auto' && NATIVE_HOST_NAME) return { mode: 'auto', enabled: true, port, token };
+  if (raw.enabled && token) return { mode: 'manual', enabled: true, port, token };
+  return NATIVE_HOST_NAME && raw.enabled !== false
+    ? { mode: 'auto', enabled: true, port, token }
+    : { mode: 'off', enabled: false, port, token };
+}
+
+function serializeSettings(task) {
+  const run = settingsTail.then(task);
+  settingsTail = run.catch(() => {});
+  return run;
+}
 
 function connectionInfo() {
-  return { state: connectionState, port: configuredPort, error: lastError, access: access.snapshot(), sessions: Object.entries(controller.state.sessions).filter(([, session]) => !session.ended).map(([sessionId, session]) => ({ sessionId, name: session.name, stopped: !!session.stopped, tabs: Object.entries(controller.state.tabs).filter(([, tab]) => tab.sessionId === sessionId).map(([tabId, tab]) => ({ tabId: Number(tabId), created: tab.created, disposition: tab.disposition })) })) };
+  return {
+    state: connectionState,
+    port: configuredPort,
+    error: lastError,
+    detail: statusDetail,
+    mode: activeMode,
+    nativePairing: Boolean(NATIVE_HOST_NAME),
+    access: access.snapshot(),
+    sessions: Object.entries(controller.state.sessions).filter(([, session]) => !session.ended).map(([sessionId, session]) => ({
+      sessionId,
+      name: session.name,
+      stopped: !!session.stopped,
+      tabs: Object.entries(controller.state.tabs).filter(([, tab]) => tab.sessionId === sessionId).map(([tabId, tab]) => ({ tabId: Number(tabId), created: tab.created, disposition: tab.disposition })),
+    })),
+  };
 }
+
 async function badge() {
   const count = connectionInfo().sessions.length;
   const requests = access.pending.size;
   await chrome.action.setBadgeText({ text: connectionState === 'connected' ? (requests ? '?' : count ? String(count) : 'ON') : '' });
-  await chrome.action.setBadgeBackgroundColor({ color: requests ? '#996000' : '#00629b' });
+  await chrome.action.setBadgeBackgroundColor({ color: requests ? '#996000' : BRAND_COLOR });
 }
-function scheduleReconnect() { clearTimeout(reconnectTimer); reconnectTimer = setTimeout(() => { void connect(); }, 5000); }
+
+function scheduleReconnect(delayMs = 5000) {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => { void connect(); }, delayMs);
+}
+
+function nextRetryDelay() {
+  const delay = retryDelayMs;
+  retryDelayMs = Math.min(30000, retryDelayMs * 2);
+  return delay;
+}
+
+async function requestNativePairing() {
+  if (!NATIVE_HOST_NAME || typeof chrome.runtime?.sendNativeMessage !== 'function') {
+    return { status: 'waiting', detail: 'Waiting for the desktop app.' };
+  }
+  let response;
+  try {
+    response = await chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { version: 1, type: 'pair' });
+  } catch {
+    return { status: 'waiting', detail: 'Waiting for the desktop app.' };
+  }
+  if (!response || typeof response !== 'object') {
+    return { status: 'waiting', detail: 'Waiting for the desktop app.' };
+  }
+  if (response.status === 'ready') {
+    const port = Number(response.port);
+    const ticket = typeof response.ticket === 'string' && CREDENTIAL_PATTERN.test(response.ticket) ? response.ticket : undefined;
+    const token = typeof response.token === 'string' && CREDENTIAL_PATTERN.test(response.token) ? response.token : undefined;
+    if (Number.isInteger(port) && port >= 1024 && port <= 65535 && (ticket || token)) {
+      return { status: 'ready', port, ticket, token };
+    }
+    return { status: 'waiting', detail: 'Waiting for the desktop app.' };
+  }
+  if (response.status === 'disabled') {
+    return { status: 'waiting', detail: 'Browser automation is disabled in the desktop app.' };
+  }
+  if (response.status === 'busy') {
+    return { status: 'busy', detail: 'Connected in another Chrome profile.' };
+  }
+  return { status: 'waiting', detail: 'Waiting for the desktop app.' };
+}
+
 async function connect() {
   const generation = connectionGeneration;
   await ready;
   if (generation !== connectionGeneration || (socket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(socket.readyState))) return;
-  const { bridgeSettings: settings } = await chrome.storage.local.get(SETTINGS_KEY);
+  const saved = await chrome.storage.local.get(SETTINGS_KEY);
   if (generation !== connectionGeneration || (socket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(socket.readyState))) return;
-  if (!settings?.enabled || !settings.token) { connectionState = 'disconnected'; return; }
-  configuredPort = settings.port || 43188; connectionState = 'connecting';
-  const candidate = new WebSocket(`ws://127.0.0.1:${configuredPort}/extension?token=${encodeURIComponent(settings.token)}`);
+  const settings = normalizeSettings(saved[SETTINGS_KEY]);
+  activeMode = settings.mode;
+  if (!settings.enabled || settings.mode === 'off') {
+    connectionState = 'disconnected'; statusDetail = ''; lastError = '';
+    void badge();
+    return;
+  }
+
+  let port = settings.port;
+  let ticket;
+  let token;
+  if (settings.mode === 'auto') {
+    connectionState = 'connecting'; statusDetail = 'Connecting to desktop app…'; lastError = '';
+    const paired = await requestNativePairing();
+    if (generation !== connectionGeneration || (socket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(socket.readyState))) return;
+    if (paired.status !== 'ready') {
+      connectionState = paired.status;
+      statusDetail = paired.detail;
+      lastError = '';
+      void badge();
+      if (paired.status === 'waiting') scheduleReconnect(nextRetryDelay());
+      return;
+    }
+    port = paired.port;
+    ticket = paired.ticket;
+    token = paired.token;
+  } else {
+    if (!settings.token) { connectionState = 'disconnected'; statusDetail = ''; return; }
+    token = settings.token;
+  }
+
+  configuredPort = port;
+  connectionState = 'connecting';
+  statusDetail = '';
+  const url = ticket
+    ? `ws://127.0.0.1:${configuredPort}/extension`
+    : `ws://127.0.0.1:${configuredPort}/extension?token=${encodeURIComponent(token)}`;
+  const candidate = new WebSocket(url);
   socket = candidate;
-  candidate.onopen = () => {
-    if (socket !== candidate) { candidate.close(); return; }
-    connectionState = 'connected'; lastError = ''; controller.paused = false;
-    candidate.send(JSON.stringify({ type: 'hello', version: 1, browser: 'Chrome' }));
+  let authenticated = !ticket;
+
+  const markConnected = () => {
+    authenticated = true;
+    connectionState = 'connected';
+    lastError = '';
+    statusDetail = '';
+    retryDelayMs = 5000;
+    controller.paused = false;
     clearInterval(heartbeat);
     heartbeat = setInterval(() => { if (candidate.readyState === WebSocket.OPEN) candidate.send(JSON.stringify({ type: 'ping' })); }, 20000);
-    void controller.refreshIndicators(); void badge();
+    void controller.refreshIndicators();
+    void badge();
+  };
+
+  candidate.onopen = () => {
+    if (socket !== candidate) { candidate.close(); return; }
+    const hello = ticket
+      ? { type: 'hello', version: 1, browser: 'Chrome', ticket }
+      : { type: 'hello', version: 1, browser: 'Chrome' };
+    candidate.send(JSON.stringify(hello));
+    if (!ticket) markConnected();
   };
   candidate.onmessage = async event => {
     if (candidate !== socket || typeof event.data !== 'string' || event.data.length > 1000000) return;
     let command;
     try {
       command = JSON.parse(event.data);
+      if (command.type === 'hello_ack') {
+        if (!authenticated) markConnected();
+        return;
+      }
+      if (!authenticated) return;
       if (command.type === 'ping') { candidate.send(JSON.stringify({ type: 'pong' })); return; }
       if (command.type === 'pong') return;
       const result = await controller.execute(command);
@@ -62,25 +200,57 @@ async function connect() {
     }
     void badge();
   };
-  candidate.onerror = () => { lastError = 'Cannot reach the local bridge. Check that it is running and the pairing token matches.'; };
-  candidate.onclose = () => {
+  candidate.onerror = () => {
+    if (activeMode === 'manual') {
+      lastError = 'Cannot reach the local bridge. Check that it is running and the pairing token matches.';
+    }
+  };
+  candidate.onclose = event => {
     if (candidate !== socket) return;
-    clearInterval(heartbeat); socket = undefined; connectionState = 'disconnected'; controller.suspend();
-    void pages.disconnect(); void badge(); scheduleReconnect();
+    clearInterval(heartbeat); socket = undefined; controller.suspend();
+    void pages.disconnect();
+    if (event?.code === 4409) {
+      connectionState = 'busy';
+      statusDetail = 'Connected in another Chrome profile.';
+      lastError = '';
+      void badge();
+      return;
+    }
+    if (activeMode === 'auto') {
+      connectionState = 'waiting';
+      statusDetail = 'Waiting for the desktop app.';
+      void badge();
+      scheduleReconnect(nextRetryDelay());
+      return;
+    }
+    connectionState = 'disconnected';
+    statusDetail = '';
+    void badge();
+    scheduleReconnect();
   };
 }
+
 async function disconnect() {
   connectionGeneration++;
   clearTimeout(reconnectTimer); clearInterval(heartbeat); controller.suspend();
   const old = socket; socket = undefined; old?.close(); connectionState = 'disconnected';
+  statusDetail = '';
   await pages.disconnect(); await badge();
 }
+
 async function handleMessage(message) {
   await ready;
   if (message?.type === 'status') return connectionInfo();
   if (message?.type === 'settings') {
-    const { bridgeSettings: settings } = await chrome.storage.local.get(SETTINGS_KEY);
-    return { port: settings?.port || 43188, enabled: !!settings?.enabled, paired: !!settings?.token };
+    const saved = await chrome.storage.local.get(SETTINGS_KEY);
+    const settings = normalizeSettings(saved[SETTINGS_KEY]);
+    return {
+      port: settings.port,
+      enabled: settings.enabled,
+      paired: Boolean(settings.token),
+      mode: settings.mode,
+      nativePairing: Boolean(NATIVE_HOST_NAME),
+    };
   }
   if (message?.type === 'access.grant') {
     if (message.scope === 'once') {
@@ -94,19 +264,50 @@ async function handleMessage(message) {
   if (message?.type === 'access.block') { await access.block(message.origin, message.capability); await badge(); return connectionInfo(); }
   if (message?.type === 'access.revoke') { await access.revoke(message.origin, message.capability); await badge(); return connectionInfo(); }
   if (message?.type === 'access.allowAll') { await access.setAllowAll(message.enabled); await badge(); return connectionInfo(); }
+  if (message?.type === 'connect.auto') {
+    if (!NATIVE_HOST_NAME) throw new Error('Automatic pairing is not configured in this build.');
+    return serializeSettings(async () => {
+      const { bridgeSettings: old } = await chrome.storage.local.get(SETTINGS_KEY);
+      retryDelayMs = 5000;
+      await disconnect();
+      await chrome.storage.local.set({ [SETTINGS_KEY]: { ...old, mode: 'auto', enabled: true, port: DEFAULT_PORT } });
+      await connect();
+      return connectionInfo();
+    });
+  }
   if (message?.type === 'connect') {
-    const port = Number(message.port);
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Use a port between 1024 and 65535.');
-    const { bridgeSettings: old } = await chrome.storage.local.get(SETTINGS_KEY);
-    const token = typeof message.token === 'string' && message.token.trim() ? message.token.trim() : old?.token;
-    if (typeof token !== 'string' || !/^[\x21-\x7e]{32,256}$/.test(token)) throw new Error('Paste the pairing token printed by the local bridge.');
-    await disconnect(); await chrome.storage.local.set({ [SETTINGS_KEY]: { port, token, enabled: true } });
-    await connect(); return connectionInfo();
+    return serializeSettings(async () => {
+      const port = Number(message.port);
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Use a port between 1024 and 65535.');
+      const { bridgeSettings: old } = await chrome.storage.local.get(SETTINGS_KEY);
+      const token = typeof message.token === 'string' && message.token.trim() ? message.token.trim() : old?.token;
+      if (typeof token !== 'string' || !CREDENTIAL_PATTERN.test(token)) {
+        if (NATIVE_HOST_NAME && !(typeof message.token === 'string' && message.token.trim())) {
+          retryDelayMs = 5000;
+          await disconnect();
+          await chrome.storage.local.set({ [SETTINGS_KEY]: { ...old, mode: 'auto', enabled: true, port: DEFAULT_PORT } });
+          await connect();
+          return connectionInfo();
+        }
+        throw new Error('Paste the pairing token printed by the local bridge.');
+      }
+      retryDelayMs = 5000;
+      await disconnect();
+      await chrome.storage.local.set({ [SETTINGS_KEY]: { mode: 'manual', port, token, enabled: true } });
+      await connect();
+      return connectionInfo();
+    });
   }
   if (message?.type === 'disconnect') {
-    const { bridgeSettings: settings } = await chrome.storage.local.get(SETTINGS_KEY);
-    await chrome.storage.local.set({ [SETTINGS_KEY]: { ...settings, enabled: false } });
-    await disconnect(); await controller.stop(); return connectionInfo();
+    return serializeSettings(async () => {
+      const { bridgeSettings: settings } = await chrome.storage.local.get(SETTINGS_KEY);
+      activeMode = 'off';
+      lastError = '';
+      await chrome.storage.local.set({ [SETTINGS_KEY]: { ...settings, mode: 'off', enabled: false } });
+      await disconnect();
+      await controller.stop();
+      return connectionInfo();
+    });
   }
   if (message?.type === 'stop') { await controller.stop(message.sessionId); await badge(); return connectionInfo(); }
   if (message?.type === 'show') {
@@ -120,6 +321,7 @@ async function handleMessage(message) {
   }
   throw new Error('Unsupported extension request.');
 }
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!trustedAccessSender(sender, chrome.runtime)) {
     respond({ ok: false, error: 'Open the extension popup or connection screen to change browser settings.' });
@@ -129,7 +331,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'bridge-reconnect') void connect(); });
-chrome.runtime.onInstalled.addListener(() => { void chrome.alarms.create('bridge-reconnect', { periodInMinutes: 0.5 }); });
+chrome.runtime.onInstalled.addListener(() => { void chrome.alarms.create('bridge-reconnect', { periodInMinutes: 0.5 }); void connect(); });
 chrome.runtime.onStartup.addListener(() => { void chrome.alarms.create('bridge-reconnect', { periodInMinutes: 0.5 }); void connect(); });
 chrome.tabs.onCreated.addListener(tab => controller.created(tab));
 chrome.tabs.onRemoved.addListener(tabId => { void ready.then(() => controller.removed(tabId)); });
