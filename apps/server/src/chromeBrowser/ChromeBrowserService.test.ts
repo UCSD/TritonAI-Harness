@@ -508,14 +508,23 @@ it.effect(
             operation: "tabs.open",
             args: { url: "https://example.com", background: true },
           });
+          // Turn cleanup must retain acknowledgments for stopped tombstones Chrome still holds so
+          // a subsequent continuation does not re-arm an already-acknowledged Stop.
+          yield* service.cleanupThread(THREAD_ID);
+          yield* service.execute({
+            threadId: THREAD_ID,
+            threadTitle: "Continuation after cleanup must not re-arm old stop",
+            operation: "tabs.open",
+            args: { url: "https://example.com", background: true },
+          });
           yield* service.cleanupThread(THREAD_ID);
         }).pipe(Effect.provide(makeLayer()));
 
         const startIds = received
           .filter((entry) => entry.operation === "session.start")
           .map((entry) => entry.sessionId);
-        assert.equal(startIds.length, 7);
-        assert.equal(new Set(startIds).size, 7);
+        assert.equal(startIds.length, 8);
+        assert.equal(new Set(startIds).size, 8);
       } finally {
         yield* Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve())));
         yield* Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }));

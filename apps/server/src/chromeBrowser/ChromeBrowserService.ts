@@ -953,16 +953,25 @@ const make = Effect.gen(function* () {
     const sessions = yield* Ref.get(sessionsRef);
     const session = sessions.get(threadId);
     const connection = yield* readConnection;
-    const clearPersistedStopAcks = Effect.fn("ChromeBrowserService.clearPersistedStopAcks")(
-      function* (targetThreadId: ThreadId) {
-        const removedPersisted = yield* Ref.modify(acknowledgedStopsRef, (acknowledgedByThread) => {
+    const prunePersistedStopAcks = Effect.fn("ChromeBrowserService.prunePersistedStopAcks")(
+      function* (targetThreadId: ThreadId, activeTombstones: ReadonlySet<string>) {
+        const changed = yield* Ref.modify(acknowledgedStopsRef, (acknowledgedByThread) => {
           const existing = acknowledgedByThread.get(targetThreadId);
           if (!existing) return [false, acknowledgedByThread] as const;
+          const retained = new Set<string>();
+          for (const id of existing) {
+            if (activeTombstones.has(id)) retained.add(id);
+          }
+          if (retained.size === existing.size) return [false, acknowledgedByThread] as const;
           const next = new Map(acknowledgedByThread);
-          next.delete(targetThreadId);
-          return [existing.size > 0, next] as const;
+          if (retained.size === 0) {
+            next.delete(targetThreadId);
+          } else {
+            next.set(targetThreadId, retained);
+          }
+          return [true, next] as const;
         });
-        if (removedPersisted) {
+        if (changed) {
           yield* persistStopAcks;
         }
       },
@@ -973,17 +982,16 @@ const make = Effect.gen(function* () {
         yield* enqueuePendingCleanup(session.sessionId);
       }
       yield* resetSession(threadId);
-      yield* clearPersistedStopAcks(threadId);
       return;
     }
+    const threadSessions = yield* inspectThreadSessions(connection, threadId);
     const idsToEnd = new Set<string>();
     if (session?.started) {
       idsToEnd.add(session.sessionId);
-    } else {
-      // Recover and end any orphaned session left active in Chrome across a prior server restart.
-      for (const activeId of (yield* inspectThreadSessions(connection, threadId)).activeIds) {
-        idsToEnd.add(activeId);
-      }
+    }
+    // Also recover and end any orphaned session left active in Chrome across a prior server restart.
+    for (const activeId of threadSessions.activeIds) {
+      idsToEnd.add(activeId);
     }
     for (const sessionId of idsToEnd) {
       const outcome = yield* Effect.exit(
@@ -1003,7 +1011,9 @@ const make = Effect.gen(function* () {
       }
     }
     yield* resetSession(threadId);
-    yield* clearPersistedStopAcks(threadId);
+    if (threadSessions.listed) {
+      yield* prunePersistedStopAcks(threadId, new Set(threadSessions.stoppedIds));
+    }
   });
 
   return ChromeBrowserService.of({
