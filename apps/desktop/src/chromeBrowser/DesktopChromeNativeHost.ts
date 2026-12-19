@@ -395,15 +395,34 @@ async function writeFileAtomic(
   await NodeFSP.rename(tempPath, filePath);
 }
 
-function runWindowsReg(args: readonly string[]): Promise<void> {
+function runWindowsReg(args: readonly string[]): Promise<string> {
   const systemRoot = process.env.SystemRoot || "C:\\Windows";
   const regExe = NodePath.join(systemRoot, "System32", "reg.exe");
   return new Promise((resolve, reject) => {
-    NodeChildProcess.execFile(regExe, [...args], { windowsHide: true }, (error) => {
-      if (error) reject(error);
-      else resolve();
-    });
+    NodeChildProcess.execFile(
+      regExe,
+      [...args],
+      { windowsHide: true, encoding: "utf8" },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(typeof stdout === "string" ? stdout : "");
+      },
+    );
   });
+}
+
+function parseWindowsRegDefaultValue(output: string): string | null {
+  for (const line of output.split(/\r?\n/u)) {
+    const match = /^\s*\(Default\)\s+REG_(?:SZ|EXPAND_SZ)\s+(.*)$/iu.exec(line);
+    if (match?.[1] !== undefined) {
+      return match[1].trim();
+    }
+  }
+  return null;
+}
+
+function normalizeWindowsPath(filePath: string): string {
+  return NodePath.win32.normalize(filePath).toLowerCase();
 }
 
 export async function registerNativeMessagingHost(input: {
@@ -414,7 +433,7 @@ export async function registerNativeMessagingHost(input: {
   readonly platform: NodeJS.Platform;
   readonly homeDir?: string;
   readonly xdgConfigHome?: string;
-  readonly runReg?: (args: readonly string[]) => Promise<void>;
+  readonly runReg?: (args: readonly string[]) => Promise<string | void>;
 }): Promise<NativeHostRegistrationResult> {
   const platform = input.platform;
   const homeDir = input.homeDir ?? NodeOS.homedir();
@@ -506,19 +525,28 @@ export async function unregisterNativeMessagingHost(input: {
   readonly platform: NodeJS.Platform;
   readonly homeDir?: string;
   readonly xdgConfigHome?: string;
-  readonly runReg?: (args: readonly string[]) => Promise<void>;
+  readonly runReg?: (args: readonly string[]) => Promise<string | void>;
 }): Promise<void> {
   const platform = input.platform;
   const homeDir = input.homeDir ?? NodeOS.homedir();
   const hostDir = NodePath.join(input.stateDir, "chrome-browser", "native");
 
   if (platform === "win32") {
+    const expectedManifestPath = NodePath.join(hostDir, `${input.hostName}.json`);
+    const normalizedExpected = normalizeWindowsPath(expectedManifestPath);
     const execReg = input.runReg ?? runWindowsReg;
     for (const root of WINDOWS_NATIVE_HOST_REGISTRY_ROOTS) {
       const key = `${root}\\${input.hostName}`;
+      const queryOutput = await execReg(["query", key, "/ve"]).catch(() => null);
+      if (typeof queryOutput !== "string") continue;
+      const currentValue = parseWindowsRegDefaultValue(queryOutput);
+      if (currentValue === null || normalizeWindowsPath(currentValue) !== normalizedExpected) {
+        continue;
+      }
       await execReg(["delete", key, "/f"]).catch(() => undefined);
     }
   } else {
+    const expectedLauncherPath = NodePath.join(hostDir, "tritonai-browser-host.sh");
     const manifestPaths = resolvePosixNativeMessagingManifestPaths({
       platform,
       homeDir,
@@ -531,6 +559,16 @@ export async function unregisterNativeMessagingHost(input: {
       includeAll: true,
     });
     for (const manifestPath of manifestPaths) {
+      let ownedByThisInstall = false;
+      try {
+        const parsed = JSON.parse(await NodeFSP.readFile(manifestPath, "utf8")) as {
+          readonly path?: unknown;
+        };
+        ownedByThisInstall = parsed.path === expectedLauncherPath;
+      } catch {
+        ownedByThisInstall = false;
+      }
+      if (!ownedByThisInstall) continue;
       await NodeFSP.rm(manifestPath, { force: true }).catch(() => undefined);
     }
   }

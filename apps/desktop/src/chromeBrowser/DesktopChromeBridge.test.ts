@@ -366,6 +366,21 @@ describe("DesktopChromeBridge", () => {
       // stopAllSessions passes explicit { all: true }.
       await bridge.stopAllSessions();
       assert.deepEqual(stopArgs, [{ all: true }]);
+
+      // Result frames where the extension omitted `result` (e.g. undefined dialog race) resolve to null without dropping the socket.
+      first.once("message", (raw) => {
+        const msg = JSON.parse(raw.toString()) as { type: string; id?: string };
+        if (msg.type === "command" && msg.id) {
+          first.send(JSON.stringify({ type: "result", id: msg.id }));
+        }
+      });
+      const nullResult = await bridge.execute({
+        sessionId: "dialog-race",
+        operation: "page.read",
+        args: { tabId: 1 },
+      });
+      assert.isNull(nullResult);
+      assert.isTrue(bridge.getStatus().connected);
       first.close();
     } finally {
       await bridge.close();

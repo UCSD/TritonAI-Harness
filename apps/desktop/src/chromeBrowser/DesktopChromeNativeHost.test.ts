@@ -271,6 +271,23 @@ describe("DesktopChromeNativeHost", () => {
         `chrome-extension://${identity.devExtensionId}/`,
       ]);
 
+      // Unregistering a different install (e.g. Nightly/dev with another stateDir) leaves Stable's registration intact.
+      const otherStateDir = NodePath.join(tempRoot, "other-state");
+      await unregisterNativeMessagingHost({
+        stateDir: otherStateDir,
+        hostName: identity.nativeHostName,
+        platform: "linux",
+        homeDir,
+        xdgConfigHome: xdgConfig,
+      });
+      for (const manifestPath of linuxReg.manifestPaths) {
+        const stillExists = await NodeFSP.stat(manifestPath)
+          .then(() => true)
+          .catch(() => false);
+        assert.isTrue(stillExists);
+      }
+
+      // Unregistering the owning install removes its manifest.
       await unregisterNativeMessagingHost({
         stateDir,
         hostName: identity.nativeHostName,
@@ -304,6 +321,24 @@ describe("DesktopChromeNativeHost", () => {
       assert.include(regCalls[0]![1], identity.nativeHostName);
       assert.equal(regCalls[0]![6], winReg.manifestPaths[0]);
 
+      // Windows unregister skips keys owned by a different installation.
+      const skippedDeletes: Array<readonly string[]> = [];
+      await unregisterNativeMessagingHost({
+        stateDir: otherStateDir,
+        hostName: identity.nativeHostName,
+        platform: "win32",
+        homeDir,
+        runReg: async (args) => {
+          if (args[0] === "query") {
+            return `\r\n${args[1]}\r\n    (Default)    REG_SZ    ${winReg.manifestPaths[0]}\r\n`;
+          }
+          skippedDeletes.push(args);
+          return "";
+        },
+      });
+      assert.equal(skippedDeletes.length, 0);
+
+      // Windows unregister deletes keys owned by this installation.
       const deleteCalls: Array<readonly string[]> = [];
       await unregisterNativeMessagingHost({
         stateDir,
@@ -311,7 +346,11 @@ describe("DesktopChromeNativeHost", () => {
         platform: "win32",
         homeDir,
         runReg: async (args) => {
+          if (args[0] === "query") {
+            return `\r\n${args[1]}\r\n    (Default)    REG_SZ    ${winReg.manifestPaths[0]}\r\n`;
+          }
           deleteCalls.push(args);
+          return "";
         },
       });
       assert.equal(deleteCalls.length, WINDOWS_NATIVE_HOST_REGISTRY_ROOTS.length);

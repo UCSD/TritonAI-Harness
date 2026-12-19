@@ -786,7 +786,7 @@ export async function startChromeBridgeServer(
               value.error.code.length > 128 ||
               typeof value.error.message !== "string" ||
               value.error.message.length > 8192)) ||
-          "result" in value === "error" in value
+          ("result" in value && "error" in value)
         ) {
           return invalidMessage();
         }

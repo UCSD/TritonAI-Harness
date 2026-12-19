@@ -52,17 +52,6 @@ export class BrowserController {
       if (!session.ended || session.stopped || busy.has(id)) continue;
       delete this.state.sessions[id]; retired.add(id);
     }
-    const keys = Object.keys(this.state.sessions);
-    if (keys.length >= 256) {
-      const evictableStopped = keys
-        .filter(id => this.state.sessions[id]?.stopped && !busy.has(id))
-        .sort((a, b) => (this.state.sessions[a]?.startedAt || 0) - (this.state.sessions[b]?.startedAt || 0));
-      let remaining = keys.length;
-      for (const id of evictableStopped) {
-        if (remaining < 256) break;
-        delete this.state.sessions[id]; retired.add(id); remaining--;
-      }
-    }
     for (const [id, record] of Object.entries(this.state.downloads)) if (retired.has(record.sessionId)) delete this.state.downloads[id];
   }
   session(id) {
@@ -325,7 +314,8 @@ export class BrowserController {
       const old = this.storedSession(id);
       if (old?.stopped) fail('SESSION_STOPPED', 'The user stopped this session. Start a new session with a new ID.');
       if (Object.values(this.state.sessions).filter(s => !s.ended).length >= 32 && (!old || old.ended)) fail('SESSION_LIMIT', 'Too many active browser sessions.');
-      if (Object.keys(this.state.sessions).length >= 256 && !old) fail('SESSION_LIMIT', 'This browser connection has reached its retained session limit. Retry unfinished cleanup or restart Chrome to clear stopped sessions.');
+      if (Object.values(this.state.sessions).filter(s => !s.stopped).length >= 256 && !old) fail('SESSION_LIMIT', 'This browser connection has reached its retained session limit. Retry unfinished cleanup before starting another session.');
+      if (Object.keys(this.state.sessions).length >= 4096 && !old) fail('SESSION_LIMIT', 'This browser connection has reached its stopped session limit. Restart Chrome to clear stopped sessions.');
       this.state.sessions[id] = old && !old.ended ? { ...old, name: title(args.name) } : { name: title(args.name), startedAt: Date.now(), groups: {} };
       await this.persist(); return { sessionId: id, ...this.state.sessions[id] };
     }

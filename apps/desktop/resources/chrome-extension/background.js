@@ -192,7 +192,7 @@ async function connect() {
       if (command.type === 'ping') { candidate.send(JSON.stringify({ type: 'pong' })); return; }
       if (command.type === 'pong') return;
       const result = await controller.execute(command);
-      if (candidate === socket && candidate.readyState === WebSocket.OPEN) candidate.send(JSON.stringify({ type: 'result', id: command.id, result }));
+      if (candidate === socket && candidate.readyState === WebSocket.OPEN) candidate.send(JSON.stringify({ type: 'result', id: command.id, result: result === undefined ? null : result }));
     } catch (error) {
       if (command && typeof command.id === 'string' && candidate === socket && candidate.readyState === WebSocket.OPEN) {
         candidate.send(JSON.stringify({ type: 'result', id: command.id, error: { code: error instanceof BrowserFault ? error.code : 'BROWSER_ERROR', message: String(error.message || error).slice(0, 1000) } }));
