@@ -5,7 +5,7 @@
   "brand": {
     "displayName": "TritonAI Browser",
     "brandColor": "#00629b",
-    "privacyUrl": "https://tritonai.ucsd.edu/privacy",
+    "privacyUrl": "https://tritonai.ucsd.edu/about/trust-architecture.html",
     "iconPath": "apps/desktop/branding/chrome-extension-icon-128.png"
   },
   "defaultPort": 43188,
