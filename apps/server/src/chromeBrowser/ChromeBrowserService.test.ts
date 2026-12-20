@@ -450,16 +450,22 @@ it.effect(
           ).length;
           assert.equal(startsBeforeUserResume, 1);
 
-          // A turn submitted before Stop can reach the provider after Stop.
-          yield* service.clearUserStop(THREAD_ID, Effect.succeed(199));
-          const stale = yield* Effect.result(
-            service.execute({
-              threadId: THREAD_ID,
-              operation: "tabs.list",
-            }),
+          // Only input strictly after cancellation can resume. Queued input may arrive late.
+          for (const submittedAt of [199, 200]) {
+            yield* service.clearUserStop(THREAD_ID, Effect.succeed(submittedAt));
+            const stale = yield* Effect.result(
+              service.execute({
+                threadId: THREAD_ID,
+                operation: "tabs.list",
+              }),
+            );
+            assert(Result.isFailure(stale));
+            assert.equal(stale.failure.code, "SESSION_STOPPED");
+          }
+          assert.equal(
+            received.filter((entry) => entry.operation === "session.start").length,
+            startsBeforeUserResume,
           );
-          assert(Result.isFailure(stale));
-          assert.equal(stale.failure.code, "SESSION_STOPPED");
 
           // Only a later message may acknowledge that Stop.
           yield* service.clearUserStop(THREAD_ID, Effect.succeed(201));

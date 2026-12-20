@@ -426,9 +426,13 @@ export class BrowserController {
   stop(id) {
     const scheduledIds = this.scheduler.sessionIds();
     const ids = id ? [id] : [...new Set([...Object.keys(this.state.sessions), ...scheduledIds])];
+    // Capture the cancellation before async cleanup, including Chrome's debugger banner.
+    // A later Stop all must not move the original decision for an already stopped task.
+    const stoppedAt = Date.now();
     for (const key of ids) {
-      if (!this.storedSession(key) && scheduledIds.has(key)) this.state.sessions[key] = { name: 'Stopped task', startedAt: Date.now(), ended: true, groups: {} };
-      if (this.storedSession(key)) this.state.sessions[key].stopped = true;
+      if (!this.storedSession(key) && scheduledIds.has(key)) this.state.sessions[key] = { name: 'Stopped task', startedAt: stoppedAt, ended: true, groups: {} };
+      const session = this.storedSession(key);
+      if (session && !session.stopped) { session.stopped = true; session.stoppedAt = stoppedAt; }
     }
     this.scheduler.cancel(job => ids.includes(job.sessionId), new BrowserFault('SESSION_STOPPED', 'The user stopped this session. Start a new session with a new ID.'));
     // Detach immediately to interrupt blocked page scripts or modal dialogs.

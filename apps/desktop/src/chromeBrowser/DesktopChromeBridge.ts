@@ -397,9 +397,9 @@ export async function startChromeBridgeServer(
   const pending = new Map<string, PendingCommand>();
   const stoppedSessions = new Set<string>();
   let stoppedSessionsOverflowed = false;
-  // The branded extension accepts user Stops only from this desktop. Stops
-  // inherited at startup predate this bridge, even if the server restarts.
-  let lastStopAt = Date.now();
+  // Older extensions and restored tasks may lack the time of a Chrome-side Stop.
+  // First observation is a conservative upper bound, stable across later polls.
+  const legacyStopTimes = new Map<string, number>();
   let pendingStop: symbol | undefined;
   const pairingTickets = new Map<string, PairingTicketRecord>();
   const handshakingConnections = new Set<ExtensionConnection>();
@@ -470,6 +470,25 @@ export async function startChromeBridgeServer(
     stoppedSessions.add(sessionId);
   }
 
+  function withStopTime(entry: unknown, observedAt: number): unknown {
+    if (!isRecord(entry) || entry.stopped !== true || !validIdentity(entry.sessionId)) return entry;
+    const { stoppedAt, startedAt, sessionId } = entry;
+    if (
+      typeof stoppedAt === "number" &&
+      Number.isSafeInteger(stoppedAt) &&
+      stoppedAt > 0 &&
+      stoppedAt <= observedAt &&
+      !(typeof startedAt === "number" && stoppedAt < startedAt)
+    ) {
+      return entry;
+    }
+    if (!legacyStopTimes.has(sessionId) && legacyStopTimes.size < MAX_STOPPED_SESSIONS) {
+      legacyStopTimes.set(sessionId, observedAt);
+    }
+    // A missing time fails closed in clearUserStop if the cache is full.
+    return { ...entry, stoppedAt: legacyStopTimes.get(sessionId) };
+  }
+
   function executeCommand(command: ChromeBridgeCommand): Promise<unknown> {
     if (
       command.type === "command" &&
@@ -528,13 +547,8 @@ export async function startChromeBridgeServer(
         timer,
         resolve: (value) => {
           if (command.operation !== "session.list" || !Array.isArray(value)) return resolve(value);
-          resolve(
-            value.map((entry) =>
-              isRecord(entry) && entry.stopped === true
-                ? { ...entry, stoppedAt: lastStopAt }
-                : entry,
-            ),
-          );
+          const observedAt = Date.now();
+          resolve(value.map((entry) => withStopTime(entry, observedAt)));
         },
         reject,
       });
@@ -1001,7 +1015,6 @@ export async function startChromeBridgeServer(
     stopAllSessions: async () => {
       const request = Symbol();
       pendingStop = request;
-      lastStopAt = Date.now();
       // Immediately reject any in-flight agent commands in the bridge and mark their sessions stopped.
       // Exclude desktop-internal observation requests so Settings status polling keeps working.
       for (const [id, command] of pending) {

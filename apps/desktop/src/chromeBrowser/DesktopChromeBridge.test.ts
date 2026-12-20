@@ -8,6 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { vi } from "vite-plus/test";
 import { WebSocket } from "ws";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import {
@@ -401,6 +402,53 @@ describe("DesktopChromeBridge", () => {
         }
       }),
   );
+
+  it("preserves Chrome cancellation times and dates legacy Stops only once", async () => {
+    const bridge = await startChromeBridgeServer({ port: 0 });
+    const socket = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, {
+      origin: EXTENSION_ORIGIN,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      });
+      const sessions = [
+        { sessionId: "banner", stopped: true, stoppedAt: 2_000 },
+        { sessionId: "other", stopped: true, stoppedAt: 3_000 },
+        { sessionId: "legacy", stopped: true },
+        { sessionId: "invalid", stopped: true, stoppedAt: -1 },
+        { sessionId: "active" },
+      ];
+      socket.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type !== "command") return;
+        const result = msg.operation === "session.list" ? sessions : { stopped: true };
+        socket.send(JSON.stringify({ type: "result", id: msg.id, result }));
+      });
+      socket.send(
+        JSON.stringify({ type: "hello", version: 1, browser: "Chrome", token: bridge.token }),
+      );
+      await expect.poll(() => bridge.getStatus().connected).toBe(true);
+      const list = () =>
+        bridge.execute({ sessionId: "harness-server-inspect", operation: "session.list" });
+      using clock = vi.spyOn(Date, "now").mockReturnValue(4_000);
+      const first = await list();
+      expect(first).toEqual([
+        sessions[0],
+        sessions[1],
+        { sessionId: "legacy", stopped: true, stoppedAt: 4_000 },
+        { sessionId: "invalid", stopped: true, stoppedAt: 4_000 },
+        sessions[4],
+      ]);
+      clock.mockReturnValue(5_000);
+      await bridge.stopAllSessions();
+      expect(await list()).toEqual(first);
+    } finally {
+      socket.terminate();
+      await bridge.close();
+    }
+  });
 
   it("holds commands after an unconfirmed Stop and reapplies Stop before reconnecting tasks", async () => {
     const bridge = await startChromeBridgeServer({ port: 0, requestTimeoutMs: 2_000 });
