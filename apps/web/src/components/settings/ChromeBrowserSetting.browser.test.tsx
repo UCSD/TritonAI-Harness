@@ -116,6 +116,11 @@ it("does not steal focus when returning to Settings and keeps setup available af
   await expect.element(screen.getByRole("switch", toggle)).toBeChecked();
   expect(bridge.open).not.toHaveBeenCalled();
   expect(bridge.reveal).not.toHaveBeenCalled();
+  const manual = screen.getByText("Use Load unpacked instead");
+  await manual.click();
+  await expect.element(screen.getByText("Developer mode", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Load unpacked", { exact: true })).toBeVisible();
+  await manual.click();
   await screen.getByRole("button", { name: "Set up in Chrome" }).click();
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await screen.getByRole("button", { name: "Copy address" }).click();

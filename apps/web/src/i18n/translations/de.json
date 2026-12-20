@@ -8354,17 +8354,24 @@
     "."
   ],
   "bb9bb49a562abca6": "Agenten nutzen Chrome-Tabs im Hintergrund. Harness fragt dich, bevor es den Zugriff auf eine neue Website erlaubt.",
-  "78114f9109411b0e": [
-    "Klicke unter ",
+  "b8cff4d108504f19": [
+    "Aktiviere unter ",
     {
       "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    " auf ",
+    " den ",
     {
       "t": "strong",
       "i": 2,
+      "c": "Entwicklermodus"
+    },
+    ", klicke auf",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
       "c": "Entpackte Erweiterung laden"
     },
     " und wähle diesen Ordner aus."

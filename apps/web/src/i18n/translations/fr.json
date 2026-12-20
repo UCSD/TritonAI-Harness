@@ -8354,17 +8354,24 @@
     "."
   ],
   "bb9bb49a562abca6": "Les agents utilisent des onglets Chrome en arrière-plan. Harness vous demande votre accord avant d’autoriser l’accès à un nouveau site.",
-  "78114f9109411b0e": [
+  "b8cff4d108504f19": [
     "Dans ",
     {
       "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    ", cliquez sur ",
+    ", activez le ",
     {
       "t": "strong",
       "i": 2,
+      "c": "Mode développeur"
+    },
+    ", cliquez sur",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
       "c": "Charger l’extension non empaquetée"
     },
     " et sélectionnez ce dossier."

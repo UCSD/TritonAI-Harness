@@ -8359,17 +8359,24 @@
     "."
   ],
   "bb9bb49a562abca6": "Agents use background Chrome tabs. Harness asks you before allowing access to a new website.",
-  "78114f9109411b0e": [
+  "b8cff4d108504f19": [
     "In ",
     {
       "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    ", click ",
+    ", turn on ",
     {
       "t": "strong",
       "i": 2,
+      "c": "Developer mode"
+    },
+    ", click",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
       "c": "Load unpacked"
     },
     " and select this folder."

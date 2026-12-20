@@ -8353,17 +8353,24 @@
     "."
   ],
   "bb9bb49a562abca6": "Los agentes usan pestañas de Chrome en segundo plano. Harness te pregunta antes de permitir el acceso a un sitio nuevo.",
-  "78114f9109411b0e": [
+  "b8cff4d108504f19": [
     "En ",
     {
       "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    ", haz clic en ",
+    ", activa el ",
     {
       "t": "strong",
       "i": 2,
+      "c": "Modo de desarrollador"
+    },
+    ", haz clic en",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
       "c": "Cargar descomprimida"
     },
     " y selecciona esta carpeta."

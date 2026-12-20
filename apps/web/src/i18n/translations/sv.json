@@ -8360,17 +8360,24 @@
     "."
   ],
   "bb9bb49a562abca6": "Agenter använder bakgrundsflikar i Chrome. Harness frågar dig innan en ny webbplats får användas.",
-  "78114f9109411b0e": [
+  "b8cff4d108504f19": [
     "På ",
     {
       "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    " klickar du på ",
+    " aktiverar du ",
     {
       "t": "strong",
       "i": 2,
+      "c": "Utvecklarläge"
+    },
+    ", klickar på",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
       "c": "Läs in okomprimerat tillägg"
     },
     " och väljer den här mappen."

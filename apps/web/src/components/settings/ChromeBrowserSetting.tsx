@@ -342,8 +342,8 @@ export function ChromeBrowserSetting() {
             </summary>
             <div className="mt-2 space-y-2">
               <T>
-                In <code>chrome://extensions</code>, click <strong>Load unpacked</strong> and select
-                this folder.
+                In <code>chrome://extensions</code>, turn on <strong>Developer mode</strong>, click{" "}
+                <strong>Load unpacked</strong> and select this folder.
               </T>
               <div className="font-mono break-all">{state.extensionPath}</div>
               <Button size="xs" variant="outline" onClick={() => void copyText("path")}>

@@ -8355,17 +8355,24 @@
     "."
   ],
   "bb9bb49a562abca6": "Os agentes usam abas do Chrome em segundo plano. O Harness pede sua autorização antes de permitir o acesso a um novo site.",
-  "78114f9109411b0e": [
+  "b8cff4d108504f19": [
     "Em ",
     {
       "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    ", clique em ",
+    ", ative o ",
     {
       "t": "strong",
       "i": 2,
+      "c": "Modo do desenvolvedor"
+    },
+    ", clique em",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
       "c": "Carregar sem compactação"
     },
     " e selecione esta pasta."
