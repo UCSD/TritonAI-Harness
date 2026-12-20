@@ -52,6 +52,7 @@ it("opens the drag helper once on enable without launching Finder or overwriting
   await expect.element(control).toBeEnabled();
   expect(bridge.open).toHaveBeenCalledTimes(1);
   expect(write).not.toHaveBeenCalled();
+  await expect.element(screen.getByText(/from the Harness panel/)).toBeVisible();
   await expect.element(screen.getByText(unpacked.extensionPath!)).not.toBeVisible();
   await control.click();
   await expect.element(control).not.toBeChecked();
@@ -86,6 +87,8 @@ it("does not steal focus when returning to Settings and keeps setup available af
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await screen.getByRole("button", { name: "Copy address" }).click();
   expect(write).toHaveBeenCalledWith("chrome://extensions");
+  await expect.element(screen.getByText(/If the folder is hidden/)).toBeVisible();
+  await expect.element(screen.getByText(/from the Harness panel/)).not.toBeInTheDocument();
   expect(bridge.reveal).toHaveBeenCalledTimes(1);
 });
 

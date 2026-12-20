@@ -8301,20 +8301,43 @@
     },
     "."
   ],
-  "b0b2fb8aa35b7bad": [
+  "f3e64643b881fe54": [
     "Ative o ",
     {
       "t": "strong",
       "i": 1,
       "c": "Modo do desenvolvedor"
     },
-    " e arraste a pasta selecionada ",
+    " e arraste",
+    " ",
     {
       "t": "strong",
       "i": 2,
       "c": "chrome-extension"
     },
-    " para a página de extensões."
+    " do painel do Harness para a página de extensões."
+  ],
+  "9131eb8e21464d0e": [
+    "Ative o ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Modo do desenvolvedor"
+    },
+    " e arraste a pasta ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " para a página de extensões. Se a pasta não estiver visível, clique em",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Mostrar pasta da extensão"
+    },
+    "."
   ],
   "9e6d5661da86ff0c": [
     "Na janela do TritonAI Browser, informe a porta ",

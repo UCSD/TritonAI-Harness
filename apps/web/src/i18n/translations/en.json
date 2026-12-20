@@ -8305,20 +8305,43 @@
     },
     "."
   ],
-  "b0b2fb8aa35b7bad": [
+  "f3e64643b881fe54": [
     "Turn on ",
     {
       "t": "strong",
       "i": 1,
       "c": "Developer mode"
     },
-    ", then drag the selected ",
+    ", then drag",
+    " ",
     {
       "t": "strong",
       "i": 2,
       "c": "chrome-extension"
     },
-    " folder onto the Extensions page."
+    " from the Harness panel onto the Extensions page."
+  ],
+  "9131eb8e21464d0e": [
+    "Turn on ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Developer mode"
+    },
+    ", then drag the ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " folder onto the Extensions page. If the folder is hidden, click",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Show extension folder"
+    },
+    "."
   ],
   "9e6d5661da86ff0c": [
     "In the TritonAI Browser popup, enter port ",

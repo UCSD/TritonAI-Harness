@@ -8300,20 +8300,43 @@
     },
     "."
   ],
-  "b0b2fb8aa35b7bad": [
+  "f3e64643b881fe54": [
     "Aktiviere den ",
     {
       "t": "strong",
       "i": 1,
       "c": "Entwicklermodus"
     },
-    " und ziehe den ausgewählten Ordner ",
+    " und ziehe",
+    " ",
     {
       "t": "strong",
       "i": 2,
       "c": "chrome-extension"
     },
-    " auf die Seite „Erweiterungen“."
+    " aus dem Harness-Fenster auf die Seite „Erweiterungen“."
+  ],
+  "9131eb8e21464d0e": [
+    "Aktiviere den ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Entwicklermodus"
+    },
+    " und ziehe den Ordner ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " auf die Seite „Erweiterungen“. Falls du ihn nicht siehst, klicke auf",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Erweiterungsordner anzeigen"
+    },
+    "."
   ],
   "9e6d5661da86ff0c": [
     "Gib im Popup von TritonAI Browser den Port ",

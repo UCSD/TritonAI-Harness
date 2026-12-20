@@ -8300,20 +8300,43 @@
     },
     "."
   ],
-  "b0b2fb8aa35b7bad": [
+  "f3e64643b881fe54": [
     "Activez le ",
     {
       "t": "strong",
       "i": 1,
       "c": "Mode développeur"
     },
-    ", puis faites glisser le dossier sélectionné ",
+    ", puis faites glisser",
+    " ",
     {
       "t": "strong",
       "i": 2,
       "c": "chrome-extension"
     },
-    " sur la page Extensions."
+    " du panneau Harness vers la page Extensions."
+  ],
+  "9131eb8e21464d0e": [
+    "Activez le ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Mode développeur"
+    },
+    ", puis faites glisser le dossier ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " sur la page Extensions. Si le dossier est masqué, cliquez sur",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Afficher le dossier de l’extension"
+    },
+    "."
   ],
   "9e6d5661da86ff0c": [
     "Dans la fenêtre de TritonAI Browser, saisissez le port ",

@@ -8306,20 +8306,43 @@
     },
     " i Chrome."
   ],
-  "b0b2fb8aa35b7bad": [
+  "f3e64643b881fe54": [
     "Aktivera ",
     {
       "t": "strong",
       "i": 1,
       "c": "Utvecklarläge"
     },
-    " och dra sedan den markerade mappen ",
+    " och dra",
+    " ",
     {
       "t": "strong",
       "i": 2,
       "c": "chrome-extension"
     },
-    " till sidan Tillägg."
+    " från Harness-panelen till sidan Tillägg."
+  ],
+  "9131eb8e21464d0e": [
+    "Aktivera ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Utvecklarläge"
+    },
+    " och dra mappen ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " till sidan Tillägg. Om mappen inte syns klickar du på",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Visa tilläggsmappen"
+    },
+    "."
   ],
   "9e6d5661da86ff0c": [
     "Ange port ",

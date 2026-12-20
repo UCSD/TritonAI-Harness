@@ -241,13 +241,24 @@ export function ChromeBrowserSetting() {
                   </Button>
                 </div>
               )}
-              <p>
-                <T>
-                  Turn on <strong className="text-foreground">Developer mode</strong>, then drag the
-                  selected <strong className="text-foreground">chrome-extension</strong> folder onto
-                  the Extensions page.
-                </T>
-              </p>
+              {pageOpened ? (
+                <p>
+                  <T>
+                    Turn on <strong className="text-foreground">Developer mode</strong>, then drag{" "}
+                    <strong className="text-foreground">chrome-extension</strong> from the Harness
+                    panel onto the Extensions page.
+                  </T>
+                </p>
+              ) : pageOpened === false || !bridge.openChromeBrowserSetup ? (
+                <p>
+                  <T>
+                    Turn on <strong className="text-foreground">Developer mode</strong>, then drag
+                    the <strong className="text-foreground">chrome-extension</strong> folder onto
+                    the Extensions page. If the folder is hidden, click{" "}
+                    <strong>Show extension folder</strong>.
+                  </T>
+                </p>
+              ) : null}
             </div>
           ) : (
             <p className="mt-2 text-xs text-destructive">

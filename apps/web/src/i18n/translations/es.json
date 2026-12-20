@@ -8299,20 +8299,43 @@
     },
     "."
   ],
-  "b0b2fb8aa35b7bad": [
+  "f3e64643b881fe54": [
     "Activa el ",
     {
       "t": "strong",
       "i": 1,
       "c": "Modo de desarrollador"
     },
-    " y arrastra la carpeta seleccionada ",
+    " y arrastra",
+    " ",
     {
       "t": "strong",
       "i": 2,
       "c": "chrome-extension"
     },
-    " a la página Extensiones."
+    " desde el panel de Harness a la página Extensiones."
+  ],
+  "9131eb8e21464d0e": [
+    "Activa el ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Modo de desarrollador"
+    },
+    " y arrastra la carpeta ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " a la página Extensiones. Si no ves la carpeta, haz clic en",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Mostrar carpeta de la extensión"
+    },
+    "."
   ],
   "9e6d5661da86ff0c": [
     "En la ventana emergente de TritonAI Browser, introduce el puerto ",
