@@ -6522,6 +6522,71 @@ describe("IntegrationRegistry tool availability reasons", () => {
     );
   });
 
+  // regression: #521 A restriction on one tool must not shadow a valid sibling.
+  it("allows an unrestricted tool named constructor", async () => {
+    const state = connectedState(["records.read", "events.read"]);
+    state.status = { ...state.status, unavailableTools: { "test.events.list": "paused" } };
+    const rename = <T extends { name: string }>(tool: T) =>
+      tool.name === "test.records.list" ? { ...tool, name: "constructor" } : tool;
+    const implementation = provider("test-connected-provider", state);
+    await withRegistry(
+      "tritonai-tool-own-name-",
+      [
+        packaged(
+          { ...connectedManifest, tools: connectedManifest.tools.map(rename) },
+          { ...implementation, tools: implementation.tools.map(rename) },
+        ),
+      ],
+      async (registry) => {
+        await registry.install(connectedManifest.id);
+        expect(registry.isToolAvailableSync("constructor")).toBe(true);
+        await expect(registry.invokeTool("constructor", {})).resolves.toMatchObject({
+          toolName: "constructor",
+        });
+        expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set(["test.events.list"]));
+      },
+    );
+  });
+
+  // regression: #521 A failed check cannot restore a tool, and a retry needs no Settings visit.
+  it("keeps restrictions through a status failure and rechecks them once per retry", async () => {
+    const state = connectedState(["records.read", "events.read"]);
+    const connected = state.status;
+    const name = "test.records.list";
+    const implementation = provider("test-connected-provider", state);
+    const status = vi.spyOn(implementation, "status");
+    await withRegistry(
+      "tritonai-tool-retry-",
+      [packaged(connectedManifest, implementation)],
+      async (registry) => {
+        await registry.install(connectedManifest.id);
+        for (const reason of ["paused", "not_offered"] as const) {
+          state.status = { ...connected, unavailableTools: { [name]: reason } };
+          await registry.list();
+          status.mockClear();
+          await expect(registry.awaitToolAvailability(name)).resolves.toMatchObject({
+            available: false,
+            reason,
+          });
+          expect(status).toHaveBeenCalledTimes(1);
+          status.mockRejectedValueOnce(new Error("status unavailable"));
+          expect((await registry.list()).integrations[0]?.connectionState).toBe("error");
+          expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set([name]));
+          expect(registry.isToolDisclosableSync(name)).toBe(false);
+          state.status = connected;
+          status.mockClear();
+          const retry = () => registry.awaitToolAvailability(name);
+          await expect(Promise.all([retry(), retry()])).resolves.toEqual([
+            { available: true },
+            { available: true },
+          ]);
+          expect(status).toHaveBeenCalledTimes(1);
+          expect(registry.getServiceRestrictedToolNamesSync().size).toBe(0);
+        }
+      },
+    );
+  });
+
   // regression: #521 Discovery must honor service restrictions independently of local access.
   it("keeps service restrictions when a capability is off or ungranted", async () => {
     const state = connectedState(["records.read"]);

@@ -15,6 +15,7 @@ import { makePluginToolBrowser } from "./CodexPluginToolDiscovery.ts";
 const plugins = vi.hoisted(() => ({
   draftsEnabled: false,
   jiraPaused: false,
+  jiraRestored: false,
   jiraCreateSchema: {
     type: "object",
     additionalProperties: false,
@@ -57,6 +58,9 @@ vi.mock("../integrations/IntegrationRegistry.ts", async (importOriginal) => ({
         openWorld: true,
       },
     ],
+    refreshServiceRestrictions: async () => {
+      if (plugins.jiraRestored) plugins.jiraPaused = false;
+    },
     getServiceRestrictedToolNamesSync: () =>
       new Set(plugins.jiraPaused ? ["jira.changes.prepare_create_issue"] : []),
     isToolAvailableSync: () => plugins.draftsEnabled,
@@ -245,9 +249,21 @@ describe("deferred plugin catalog", () => {
           plugins.draftsEnabled = true;
           expect(yield* browse()).toMatchObject({ total: 0 });
           plugins.draftsEnabled = false;
-          plugins.jiraPaused = false;
+          plugins.jiraRestored = true;
           expect(yield* browse()).toMatchObject({ total: 1 });
+
+          // Codex freezes direct tools at creation. A new thread can register restored tools.
+          const resumed = yield* makeCodexFlatToolCatalog({
+            threadId,
+            instanceId,
+            disclosedToolNames: direct.names,
+          });
+          expect(resumed.names).toEqual(direct.names);
+          plugins.jiraPaused = true;
+          const fresh = yield* makeCodexFlatToolCatalog({ threadId, instanceId });
+          expect(fresh.names).toContain("jira_changes_prepare_create_issue");
         } finally {
+          plugins.jiraRestored = false;
           plugins.jiraPaused = false;
         }
       }).pipe(Effect.provide(catalogLayer)),

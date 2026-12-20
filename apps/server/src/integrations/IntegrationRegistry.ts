@@ -630,7 +630,7 @@ interface ProviderStatusAttempt {
 function toolRestrictionDetail(plugin: string, reason: ProviderToolReason): string {
   return reason === "paused"
     ? `${plugin} changed this tool. It is paused until the plugin is updated.`
-    : `${plugin} does not offer this tool on the current connection.`;
+    : `${plugin} does not offer this tool on the current connection. Check the connection in ${PLUGIN_SETTINGS} before retrying.`;
 }
 
 export function validateProviderStatus(
@@ -641,7 +641,7 @@ export function validateProviderStatus(
     throw new ProviderStatusContractError();
   }
   const status = value as Record<string, unknown>;
-  const unavailableTools: Record<string, ProviderToolReason> = {};
+  const unavailableTools = emptyRecord<ProviderToolReason>();
   if (Object.hasOwn(status, "unavailableTools")) {
     const reported = status.unavailableTools;
     if (!reported || typeof reported !== "object" || Array.isArray(reported)) {
@@ -2064,6 +2064,9 @@ export class RegistryRuntime {
     const catalogCurrent = installed?.version === manifest.version;
     const provider = this.#catalog.get(manifest.id)?.provider;
     const providerSettling = provider ? this.#activeProviderLifecycleWork.has(provider) : false;
+    // A failed status check is not evidence that a withdrawn operation was restored.
+    const lastTools =
+      providerStatus.state === "error" ? this.#summaries.get(manifest.id)?.tools : undefined;
     const available = (capability: string) =>
       Boolean(
         installed &&
@@ -2097,7 +2100,9 @@ export class RegistryRuntime {
       })),
       tools: manifest.tools.map((tool) => {
         const capabilities = dependencyCapabilityIds(tool);
-        const unavailableReason = providerStatus.unavailableTools?.[tool.name];
+        const unavailableReason =
+          providerStatus.unavailableTools?.[tool.name] ??
+          lastTools?.find((previous) => previous.name === tool.name)?.unavailableReason;
         return {
           name: tool.name,
           displayName: tool.displayName,
@@ -2492,6 +2497,15 @@ export class RegistryRuntime {
     );
     if (settling) return changing;
     const summary = this.#summaries.get(manifest.id);
+    const restriction = summary?.tools.find(
+      (candidate) => candidate.name === name,
+    )?.unavailableReason;
+    if (restriction && summary?.connectionState === "error") {
+      return unavailable(
+        restriction,
+        `${manifest.name} could not confirm tool availability. Try again shortly.`,
+      );
+    }
     if (!summary || summary.connectionState !== "connected") {
       return unavailable(
         "not_connected",
@@ -2507,9 +2521,6 @@ export class RegistryRuntime {
         `the ${capabilityNames(manifest, selectedToolCapabilities)} capability is enabled but not granted. Reconnect ${manifest.name} in ${PLUGIN_SETTINGS} to authorize it.`,
       );
     }
-    const restriction = summary.tools.find(
-      (candidate) => candidate.name === name,
-    )?.unavailableReason;
     if (restriction)
       return unavailable(restriction, toolRestrictionDetail(manifest.name, restriction));
     // Entitled by every durable check, so the cached summary is behind: it was sampled while the
@@ -2528,7 +2539,12 @@ export class RegistryRuntime {
     options: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
   ): Promise<IntegrationToolAvailability> {
     const initial = this.toolAvailabilitySync(name);
-    if (initial.available || initial.reason !== "connection_changing") return initial;
+    if (initial.available) return initial;
+    if (initial.reason === "paused" || initial.reason === "not_offered") {
+      await this.refreshServiceRestrictions({ ...options, name });
+      return this.toolAvailabilitySync(name);
+    }
+    if (initial.reason !== "connection_changing") return initial;
     const integration = [...this.#catalog.values()].find(({ manifest }) =>
       manifest.tools.some((candidate) => candidate.name === name),
     );
@@ -2631,6 +2647,42 @@ export class RegistryRuntime {
 
   toolDefinitions(): ReadonlyArray<IntegrationProviderTool> {
     return [...this.#catalog.values()].flatMap(({ provider }) => provider?.tools ?? []);
+  }
+
+  /** Recheck only providers with a cached withdrawal. Share a single sample across concurrent
+   * retries and searches, and leave the previous restriction in force if the wait times out. */
+  async refreshServiceRestrictions(options: {
+    readonly name?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  }): Promise<void> {
+    if (this.#closing) return;
+    const restricted = [...this.#summaries.values()].filter(
+      (summary) =>
+        summary.enabled &&
+        summary.tools.some(
+          (tool) =>
+            tool.unavailableReason && (options.name === undefined || tool.name === options.name),
+        ),
+    );
+    if (!restricted.length) return;
+    const deadline = AbortSignal.timeout(options.timeoutMs ?? this.#providerStatusTimeoutMs);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    const samples = restricted.map((summary) =>
+      this.#serializeIntegration(summary.id, async () => {
+        if (signal.aborted || this.#closing || this.#isRevoking(summary.id)) return;
+        if (this.#summaries.get(summary.id) !== summary) return;
+        const integration = this.#catalog.get(summary.id);
+        if (!integration?.provider || this.#activeProviderLifecycleWork.has(integration.provider))
+          return;
+        await this.#summarize(integration);
+      }),
+    );
+    try {
+      await awaitWithSignal(Promise.all(samples), signal);
+    } catch (error) {
+      if (!deadline.aborted || options.signal?.aborted) throw error;
+    }
   }
 
   /** Service restrictions remain relevant to discovery even when a permission check fails first. */

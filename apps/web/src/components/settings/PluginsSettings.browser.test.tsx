@@ -129,9 +129,14 @@ describe("PluginsSettingsPanel", () => {
     await using screen = await render(<PluginsSettingsPanel />);
     await userEvent.click(screen.getByRole("button", { name: /^Access & sign-in/ }));
     await userEvent.click(screen.getByRole("button", { name: /^What the agent gets/ }));
-    await expect.element(screen.getByText("Makes changes").first()).toBeVisible();
-    await expect.element(screen.getByText("Paused until the plugin is updated")).toBeVisible();
-    await expect.element(screen.getByText("Not offered on this connection")).toBeVisible();
+    const row = (name: string) => screen.getByRole("listitem").filter({ hasText: name });
+    await expect.element(row("Create draft").getByText("Makes changes")).toBeVisible();
+    await expect
+      .element(row("Edit draft").getByText("Paused until the plugin is updated"))
+      .toBeVisible();
+    await expect
+      .element(row("Rename draft").getByText("Not offered on this connection"))
+      .toBeVisible();
   });
 
   it("turns an off plugin on, starts sign-in, and opens the code page with one press", async () => {

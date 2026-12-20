@@ -245,8 +245,8 @@ const traceIntegrationToolFailure = (failure: {
 
 /**
  * Shared host availability gate for plugin tool calls across Codex dynamic tools and MCP.
- * Transient unavailability (`connection_changing`) is waited out once via `awaitAvailability`
- * before refusing; every refusal is traced and formatted with the same agent-facing explanation.
+ * Wait once for a changing connection or recheck a cached service restriction before refusing.
+ * Local permission refusals never trigger a refresh.
  */
 export const gateIntegrationToolAvailability = Effect.fn("IntegrationToolGate.gateAvailability")(
   function* (input: {
@@ -268,7 +268,13 @@ export const gateIntegrationToolAvailability = Effect.fn("IntegrationToolGate.ga
     );
     let waited = false;
     const awaitAvailability = input.awaitAvailability;
-    if (!availability.available && availability.transient && awaitAvailability) {
+    if (
+      !availability.available &&
+      awaitAvailability &&
+      (availability.transient ||
+        availability.reason === "paused" ||
+        availability.reason === "not_offered")
+    ) {
       waited = true;
       const initial = availability;
       // @effect-diagnostics-next-line effectTryWithoutCatch:off -- A failed availability wait retains the initial observed state.
