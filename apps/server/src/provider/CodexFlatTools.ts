@@ -34,6 +34,10 @@ import {
 } from "./CodexDynamicTools.ts";
 import { makePluginToolBrowser, PLUGIN_TOOL_DISCOVERY_NAME } from "./CodexPluginToolDiscovery.ts";
 
+function serviceWithheldTool(status: CodexDynamicToolAvailability): boolean {
+  return !status.available && (status.reason === "paused" || status.reason === "not_offered");
+}
+
 class CodexFlatToolSetupError extends Schema.TaggedError<CodexFlatToolSetupError>()(
   "CodexFlatToolSetupError",
   { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
@@ -172,13 +176,11 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
           // Deferred tools cost nothing until loaded, so keep disabled writes: enabling one later
           // works in this thread, and a call before then gets the reason. The campus gateway turns
           // a call to an unlisted tool into a listed one (a reply draft became a mail read).
-          if (
-            input.disclosedToolNames === undefined &&
-            input.deferPluginTools !== true &&
-            !definition.readOnly &&
-            !registry.isToolAvailableSync(definition.name)
-          )
-            return [];
+          if (input.disclosedToolNames === undefined && input.deferPluginTools !== true) {
+            const status = registryToolAvailability(registry, definition.name);
+            if (serviceWithheldTool(status) || (!definition.readOnly && !status.available))
+              return [];
+          }
           return [
             {
               canonicalName: definition.name,
@@ -281,7 +283,12 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
       if (name === PLUGIN_TOOL_DISCOVERY_NAME && pluginBrowser) {
         if (!current.capabilities?.has("integrations.invoke"))
           throw new IntegrationToolUnavailableError("This provider session cannot use plugins.");
-        return pluginBrowser.browse(args);
+        // Keep registered names stable for this thread, but hide withdrawn operations from search.
+        return pluginBrowser.browse(args, (toolName) => {
+          const status = availability(toolName);
+          if (!status.available && status.transient) return status.disclosable === true;
+          return !serviceWithheldTool(status);
+        });
       }
       if (name === TRITONAI_COMMONS_SUBMIT_TOOL_NAME) {
         if (!current.capabilities?.has("integrations.invoke"))

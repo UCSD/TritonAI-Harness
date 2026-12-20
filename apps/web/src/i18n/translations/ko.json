@@ -9441,6 +9441,9 @@
   "9268a10862868fe5": "패널 애니메이션 미리 보기 다시 재생",
   "5e18f0df7636f315": "Clipboard API is unavailable while copying the device code.",
   "8c9399ee0458153d": "Failed to copy the device code to the clipboard.",
+  "c8721d008e2342a3": "변경 작업 수행",
+  "00a6d27366c85af8": "플러그인 업데이트 전까지 일시 중지됨",
+  "2730c8a5a3f15a73": "이 연결에서 제공되지 않음",
   "1c16849175c9fdd3": "{signal} 보내기",
   "3e2c2cacab23110c": [
     {
@@ -12107,6 +12110,8 @@
   "14914b47296ba6b7": "이 SSH 대상과 일치하는 호스트가 여러 개입니다. 호스트를 편집할 환경을 선택하세요.",
   "e3ec7b94218b8fe7": "Expo Simulators",
   "608db1513cc8c165": "동시에 최대 {sessions, plural, other {세션 {sessions}개}}, 각 세션은 {maxMinutes}분 또는 유휴 {idleMinutes}분 후 중지",
+  "612e26059e316af9": "일부 도구가 일시 중지되었습니다",
+  "d5af430565d4a7c7": "서비스가 변경되었습니다. 이 도구를 사용하려면 플러그인을 업데이트하세요.",
   "28a4cd11ce51865e": "사용자 지정 엔드포인트",
   "49c009661b1e91d6": "제공자 상태 확인 중",
   "9c52dc73cc75980f": "서버가 설치 및 인증 정보를 보고하기를 기다리는 중입니다.",

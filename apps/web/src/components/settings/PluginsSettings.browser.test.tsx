@@ -109,6 +109,31 @@ function setup(integration: IntegrationSummary) {
 }
 
 describe("PluginsSettingsPanel", () => {
+  // regression: #521 Write access and service availability are independent.
+  it("explains write tools and distinguishes paused and missing tools", async () => {
+    const tool = microsoft().tools[0]!;
+    setup(
+      microsoft({
+        tools: [
+          { ...tool, available: true },
+          { ...tool, name: "mail.edit", displayName: "Edit draft", unavailableReason: "paused" },
+          {
+            ...tool,
+            name: "mail.rename",
+            displayName: "Rename draft",
+            unavailableReason: "not_offered",
+          },
+        ],
+      }),
+    );
+    await using screen = await render(<PluginsSettingsPanel />);
+    await userEvent.click(screen.getByRole("button", { name: /^Access & sign-in/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^What the agent gets/ }));
+    await expect.element(screen.getByText("Makes changes").first()).toBeVisible();
+    await expect.element(screen.getByText("Paused until the plugin is updated")).toBeVisible();
+    await expect.element(screen.getByText("Not offered on this connection")).toBeVisible();
+  });
+
   it("turns an off plugin on, starts sign-in, and opens the code page with one press", async () => {
     const off = microsoft({ enabled: false, connectionState: "not_connected", accountLabel: null });
     const commands = setup(off);

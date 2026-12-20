@@ -28,6 +28,7 @@ export const IntegrationTool = Schema.Struct({
   description: TrimmedNonEmptyString,
   capabilities: Schema.Array(IntegrationCapabilityId),
   effect: Schema.Literals(["read", "write"]),
+  unavailableReason: Schema.optionalKey(Schema.Literals(["paused", "not_offered"])),
   available: Schema.Boolean,
 });
 

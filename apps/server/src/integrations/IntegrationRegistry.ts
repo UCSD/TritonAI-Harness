@@ -63,7 +63,10 @@ import {
 export { codexDynamicIntegrationToolName } from "./packageContract.ts";
 export type { IntegrationProviderTool } from "./IntegrationTool.ts";
 
+type ProviderToolReason = NonNullable<IntegrationSummary["tools"][number]["unavailableReason"]>;
+
 export interface IntegrationProviderStatus {
+  readonly unavailableTools?: Readonly<Record<string, ProviderToolReason>>;
   readonly state: "not_connected" | "connecting" | "connected" | "error";
   readonly accountLabel: string | null;
   readonly grantedCapabilities: ReadonlyArray<string>;
@@ -270,6 +273,7 @@ const logProviderFault = (fault: IntegrationProviderFault) =>
  * and `awaitToolAvailability` waits it out.
  */
 export type IntegrationToolUnavailableReason =
+  | ProviderToolReason
   | "registry_closing"
   | "unknown_tool"
   | "not_installed"
@@ -623,11 +627,34 @@ interface ProviderStatusAttempt {
   timedOut: boolean;
 }
 
-function validateProviderStatus(value: unknown): IntegrationProviderStatus {
+function toolRestrictionDetail(plugin: string, reason: ProviderToolReason): string {
+  return reason === "paused"
+    ? `${plugin} changed this tool. It is paused until the plugin is updated.`
+    : `${plugin} does not offer this tool on the current connection.`;
+}
+
+export function validateProviderStatus(
+  value: unknown,
+  tools: ReadonlyArray<IntegrationProviderTool>,
+): IntegrationProviderStatus {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ProviderStatusContractError();
   }
   const status = value as Record<string, unknown>;
+  const unavailableTools: Record<string, ProviderToolReason> = {};
+  if (Object.hasOwn(status, "unavailableTools")) {
+    const reported = status.unavailableTools;
+    if (!reported || typeof reported !== "object" || Array.isArray(reported)) {
+      throw new ProviderStatusContractError();
+    }
+    const known = new Set(tools.map(({ name }) => name));
+    for (const [name, reason] of Object.entries(reported)) {
+      if (!known.has(name) || (reason !== "paused" && reason !== "not_offered")) {
+        throw new ProviderStatusContractError();
+      }
+      unavailableTools[name] = reason;
+    }
+  }
   const accountLabel =
     typeof status.accountLabel === "string" ? status.accountLabel.trim() : status.accountLabel;
   const message = typeof status.message === "string" ? status.message.trim() : status.message;
@@ -644,6 +671,7 @@ function validateProviderStatus(value: unknown): IntegrationProviderStatus {
     throw new ProviderStatusContractError();
   }
   return {
+    ...(Object.keys(unavailableTools).length ? { unavailableTools } : {}),
     state: status.state as IntegrationProviderStatus["state"],
     accountLabel: accountLabel as string | null,
     grantedCapabilities: [
@@ -1727,7 +1755,7 @@ export class RegistryRuntime {
           ...this.#serviceEnvironmentContext(provider),
         });
       })
-      .then(validateProviderStatus);
+      .then((value) => validateProviderStatus(value, provider.tools));
     this.#activeStatusWork.add(statusWork);
     const attempt: ProviderStatusAttempt = {
       controller,
@@ -2067,14 +2095,19 @@ export class RegistryRuntime {
         granted: providerStatus.grantedCapabilities.includes(capability.id),
         available: available(capability.id),
       })),
-      tools: manifest.tools.map((tool) => ({
-        name: tool.name,
-        displayName: tool.displayName,
-        description: tool.description,
-        capabilities: dependencyCapabilityIds(tool),
-        effect: tool.effect,
-        available: dependencyCapabilityIds(tool).some(available),
-      })),
+      tools: manifest.tools.map((tool) => {
+        const capabilities = dependencyCapabilityIds(tool);
+        const unavailableReason = providerStatus.unavailableTools?.[tool.name];
+        return {
+          name: tool.name,
+          displayName: tool.displayName,
+          description: tool.description,
+          capabilities,
+          effect: tool.effect,
+          available: !unavailableReason && capabilities.some(available),
+          ...(unavailableReason ? { unavailableReason } : {}),
+        };
+      }),
       skills: manifest.skills.map((skill) => ({
         name: skill.name,
         description: skill.description,
@@ -2401,6 +2434,7 @@ export class RegistryRuntime {
     if (persistedToolUnavailability(manifest, tool, installed)) return false;
     const summary = this.#summaries.get(manifest.id);
     if (!summary || summary.connectionState !== "connected") return false;
+    if (summary.tools.find((candidate) => candidate.name === name)?.unavailableReason) return false;
     const selected = selectedCapabilityIds(manifest, installed);
     const granted = new Set(
       summary.capabilities.filter((capability) => capability.granted).map(({ id }) => id),
@@ -2473,6 +2507,11 @@ export class RegistryRuntime {
         `the ${capabilityNames(manifest, selectedToolCapabilities)} capability is enabled but not granted. Reconnect ${manifest.name} in ${PLUGIN_SETTINGS} to authorize it.`,
       );
     }
+    const restriction = summary.tools.find(
+      (candidate) => candidate.name === name,
+    )?.unavailableReason;
+    if (restriction)
+      return unavailable(restriction, toolRestrictionDetail(manifest.name, restriction));
     // Entitled by every durable check, so the cached summary is behind: it was sampled while the
     // provider was settling or before a durable change, and its refresh has not landed yet.
     return changing;
@@ -3559,6 +3598,15 @@ export class RegistryRuntime {
           );
         }
         const status = await this.#providerStatus(provider, signal);
+        // Preparation can discover changes to other tools while refreshing a remote session.
+        const cached = this.#summaries.get(manifest.id);
+        if (
+          cached?.tools.some(
+            (item) => item.unavailableReason !== status.unavailableTools?.[item.name],
+          )
+        ) {
+          this.#refreshSummaryAfterProviderSettlement(this.#package(manifest.id), provider);
+        }
         this.#activeInvocationGrantedCapabilities.set(
           controller,
           new Set(status.grantedCapabilities),
@@ -3585,6 +3633,13 @@ export class RegistryRuntime {
           throw operationError(
             "capability_required",
             `${tool.displayName} requires enabled access to ${toolCapabilities.join(" or ")}.`,
+          );
+        }
+        const restriction = status.unavailableTools?.[name];
+        if (restriction) {
+          throw operationError(
+            "operation_failed",
+            toolRestrictionDetail(manifest.name, restriction),
           );
         }
         const definition = provider.tools.find((candidate) => candidate.name === name);
