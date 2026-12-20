@@ -19,7 +19,7 @@ import {
   installChromeAccessForwarding,
   getChromeBrowserPairingDetails,
   getChromeBrowserState,
-  openChromeBrowserStore,
+  openChromeBrowserSetup,
   revealChromeBrowserExtension,
   setChromeBrowserEnabled,
   stopChromeBrowserTasks,
@@ -190,7 +190,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setChromeBrowserEnabled);
   yield* ipc.handle(getChromeBrowserPairingDetails);
   yield* ipc.handle(revealChromeBrowserExtension);
-  yield* ipc.handle(openChromeBrowserStore);
+  yield* ipc.handle(openChromeBrowserSetup);
   yield* ipc.handle(stopChromeBrowserTasks);
   yield* ipc.handle(testChromeBrowserConnection);
 

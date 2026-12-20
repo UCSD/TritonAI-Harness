@@ -1162,7 +1162,6 @@ export class DesktopChromeBridge extends Context.Service<
     ) => Effect.Effect<void, DesktopChromeBridgeError>;
     readonly onAccessChanged: (listener: () => void) => () => void;
     readonly getExtensionPath: Effect.Effect<string | null>;
-    readonly getStoreUrl: Effect.Effect<string | null>;
     readonly getState: (
       enabled: boolean,
     ) => Effect.Effect<DesktopChromeBrowserState, DesktopChromeBridgeError>;
@@ -1579,7 +1578,6 @@ const make = Effect.gen(function* () {
         catch: (cause) => new DesktopChromeBridgeError({ operation: "command", cause }),
       });
     }),
-    getStoreUrl: Effect.succeed(extensionIdentity.storeUrl),
     getState,
     getPairingDetails,
     stopAllTasks,

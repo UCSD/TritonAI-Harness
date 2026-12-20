@@ -1,0 +1,104 @@
+import type { DesktopChromeBrowserState } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import "~/index.css";
+import { render, stubGlobal } from "../../../test/render";
+import { ChromeBrowserSetting } from "./ChromeBrowserSetting";
+
+const unpacked: DesktopChromeBrowserState = {
+  enabled: true,
+  running: true,
+  connected: false,
+  port: 43188,
+  browser: null,
+  profile: null,
+  extensionAvailable: true,
+  extensionPath: "/Users/test/long path/chrome-extension",
+  distribution: "unpacked",
+  storeUrl: null,
+  pairingMode: null,
+  nativeHostRegistered: true,
+  nativeHostError: null,
+  activeSessionCount: 0,
+  pendingAccessCount: 0,
+  error: null,
+};
+
+const setup = (next: DesktopChromeBrowserState, alreadyEnabled = false) => {
+  const disabled = { ...next, enabled: false, running: false, connected: false };
+  let current = alreadyEnabled ? next : disabled;
+  const open = vi.fn(async () => true);
+  const reveal = vi.fn(async () => true);
+  const bridge = stubGlobal("desktopBridge", {
+    getChromeBrowserState: async () => current,
+    setChromeBrowserEnabled: async (enabled: boolean) => {
+      current = enabled ? next : disabled;
+      return current;
+    },
+    openChromeBrowserSetup: open,
+    revealChromeBrowserExtension: reveal,
+  });
+  return { open, reveal, [Symbol.dispose]: () => bridge[Symbol.dispose]() };
+};
+
+const toggle = { name: "Chrome background browser" };
+
+it("opens setup and selects the unpacked folder once on enable without overwriting the clipboard", async () => {
+  using bridge = setup(unpacked);
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await using screen = await render(<ChromeBrowserSetting />);
+  const control = screen.getByRole("switch", toggle);
+  await control.click();
+  await expect.poll(() => bridge.reveal.mock.calls.length).toBe(1);
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  expect(write).not.toHaveBeenCalled();
+  await expect.element(screen.getByText(unpacked.extensionPath!)).not.toBeVisible();
+  await control.click();
+  await expect.element(control).not.toBeChecked();
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  expect(bridge.reveal).toHaveBeenCalledTimes(1);
+});
+
+it("opens only the listing on Store builds and lets the user reopen it", async () => {
+  using bridge = setup({
+    ...unpacked,
+    distribution: "store",
+    storeUrl:
+      "https://chromewebstore.google.com/detail/tritonai-browser/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  });
+  await using screen = await render(<ChromeBrowserSetting />);
+  await screen.getByRole("switch", toggle).click();
+  await expect.poll(() => bridge.open.mock.calls.length).toBe(1);
+  await screen.getByRole("button", { name: "Add TritonAI Browser to Chrome" }).click();
+  expect(bridge.open).toHaveBeenCalledTimes(2);
+  expect(bridge.reveal).not.toHaveBeenCalled();
+  await expect.element(screen.getByText("Developer mode")).not.toBeInTheDocument();
+});
+
+it("does not steal focus when returning to Settings and keeps setup available after a denied launch", async () => {
+  using bridge = setup(unpacked, true);
+  bridge.open.mockResolvedValue(false);
+  await using screen = await render(<ChromeBrowserSetting />);
+  await expect.element(screen.getByRole("switch", toggle)).toBeChecked();
+  expect(bridge.open).not.toHaveBeenCalled();
+  expect(bridge.reveal).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Set up in Chrome" }).click();
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await screen.getByRole("button", { name: "Copy address" }).click();
+  expect(write).toHaveBeenCalledWith("chrome://extensions");
+  expect(bridge.reveal).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["already connected", { ...unpacked, connected: true, browser: "Chrome" }],
+  ["bridge failed", { ...unpacked, running: false }],
+  ["missing folder", { ...unpacked, extensionAvailable: false, extensionPath: null }],
+] as const)("skips installation when %s", async (_reason, state) => {
+  using bridge = setup(state);
+  await using screen = await render(<ChromeBrowserSetting />);
+  const control = screen.getByRole("switch", toggle);
+  await control.click();
+  await expect.element(control).toBeChecked();
+  await expect.element(control).toBeEnabled();
+  expect(bridge.open).not.toHaveBeenCalled();
+  expect(bridge.reveal).not.toHaveBeenCalled();
+});

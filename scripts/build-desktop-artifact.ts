@@ -3986,7 +3986,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSCameraUsageDescription:
           "TritonAI Harness lets commands run by terminals and coding agents use the camera.",
         NSAppleEventsUsageDescription:
-          "TritonAI Harness lets commands run by terminals and coding agents control other apps.",
+          "TritonAI Harness can open Chrome’s Extensions page during setup. Commands you run in terminals and coding agents can also control other apps.",
         NSSpeechRecognitionUsageDescription:
           "TritonAI Harness transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web

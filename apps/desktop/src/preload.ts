@@ -261,7 +261,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.GET_CHROME_BROWSER_PAIRING_DETAILS_CHANNEL),
   revealChromeBrowserExtension: () =>
     ipcRenderer.invoke(IpcChannels.REVEAL_CHROME_BROWSER_EXTENSION_CHANNEL),
-  openChromeBrowserStore: () => ipcRenderer.invoke(IpcChannels.OPEN_CHROME_BROWSER_STORE_CHANNEL),
+  openChromeBrowserSetup: () => ipcRenderer.invoke(IpcChannels.OPEN_CHROME_BROWSER_SETUP_CHANNEL),
   stopChromeBrowserTasks: () => ipcRenderer.invoke(IpcChannels.STOP_CHROME_BROWSER_TASKS_CHANNEL),
   testChromeBrowserConnection: () =>
     ipcRenderer.invoke(IpcChannels.TEST_CHROME_BROWSER_CONNECTION_CHANNEL),

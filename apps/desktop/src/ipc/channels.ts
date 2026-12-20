@@ -97,7 +97,7 @@ export const SET_CHROME_BROWSER_ENABLED_CHANNEL = "desktop:set-chrome-browser-en
 export const GET_CHROME_BROWSER_PAIRING_DETAILS_CHANNEL =
   "desktop:get-chrome-browser-pairing-details";
 export const REVEAL_CHROME_BROWSER_EXTENSION_CHANNEL = "desktop:reveal-chrome-browser-extension";
-export const OPEN_CHROME_BROWSER_STORE_CHANNEL = "desktop:open-chrome-browser-store";
+export const OPEN_CHROME_BROWSER_SETUP_CHANNEL = "desktop:open-chrome-browser-setup";
 export const STOP_CHROME_BROWSER_TASKS_CHANNEL = "desktop:stop-chrome-browser-tasks";
 export const TEST_CHROME_BROWSER_CONNECTION_CHANNEL = "desktop:test-chrome-browser-connection";
 export const GET_WSL_STATE_CHANNEL = "desktop:get-wsl-state";

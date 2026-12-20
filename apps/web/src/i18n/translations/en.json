@@ -5453,6 +5453,7 @@
   "c752acb0b7088295": "Connected",
   "a097631b7acab9d8": "Waiting for approval…",
   "aabd9632196ee7e5": "Reconnecting…",
+  "233bb96b8b75f2e1": "Pending website requests: {count}",
   "f35b0c99d0b021ff": "Could not update website access. Check the Chrome connection and try again.",
   "d094eb782ff8d042": "Allow Chrome debugging?",
   "3788ee19b42fb4c0": "Allow website access?",
@@ -8245,13 +8246,12 @@
     }
   ],
   "b98fdb02fdc2a63d": "Could not check Chrome browser status.",
-  "670826ec8659bf4f": "Could not update Chrome browser setting.",
   "89a1b3e8c6cd8569": "Enable Chrome background browser before copying a connection code.",
-  "6145e886cec62622": "Could not copy connection code.",
-  "7adba77ba6b4ca7d": "Could not copy extension folder path.",
+  "43cd7d7e82fa417c": "Could not copy to clipboard.",
   "c40f4f64cd4d2110": "Could not open the TritonAI Browser extension folder.",
   "c89c7d13daef04f7": "Could not open extension folder.",
   "ad6fcfb645a65a5b": "Could not open the Chrome Web Store listing.",
+  "670826ec8659bf4f": "Could not update Chrome browser setting.",
   "1a3b926e089887bf": "Chrome connection test failed.",
   "22138ab5e2422011": "Could not stop Chrome browser tasks.",
   "048b187e6c53e5c5": "Updating Chrome bridge…",
@@ -8259,102 +8259,98 @@
   "90a258fff61fd77e": "Off",
   "0cee8d5a4d708b4e": "Connected to {browser} · automatic",
   "69d96b835de031c8": "Connected to {browser}",
-  "b6a3b42180d3476c": "Waiting for TritonAI Browser in Chrome (connects automatically)",
+  "3a3e4ad2855e16fa": "Waiting for TritonAI Browser",
   "8445d6e9effe3503": "Waiting for Chrome extension on port {port}",
   "0e1021f1cc9b5e8d": "Bridge not running",
-  "81e6484a8dc7b9ae": "Let agents work quietly in background tabs in your signed-in Chrome without hijacking your screen or active tab. Works across all providers.",
+  "1944c402a5f60ae7": "Let agents use your signed-in Chrome in background tabs. You approve website access in Harness.",
   "551c318bdc4f482f": "Chrome background browser",
   "ad2959492887bf33": "{count} active",
-  "233bb96b8b75f2e1": "Pending website requests: {count}",
+  "7b0578bcba5e2b64": "The Chrome extension folder is missing. Reinstall Harness to restore it.",
+  "835fed5776822d85": "Harness connects automatically after installation.",
   "f89258009b82ce86": "Add TritonAI Browser to Chrome",
-  "c7ba9f1e0878cbe4": "Open extension folder",
-  "10e7eda01c119acc": "Path copied",
-  "e80d4bf3e5752965": "Copy extension path",
+  "5ebd15704084e9c9": "Set up in Chrome",
+  "9dbd53e52b710d1f": "Show extension folder",
   "8f9872a214729d9f": "Code copied",
   "b4b89d2e31ebd2a6": "Copy connection code",
   "ab6b806a25a8c6bf": "Testing…",
   "572af69aabb3da72": "Test connection",
   "972ff8b30b63409e": "Stop all tasks",
+  "26306c26ad903cde": "Use Load unpacked instead",
+  "10e7eda01c119acc": "Path copied",
+  "e80d4bf3e5752965": "Copy extension path",
   "a2d30c07300fe0ae": "Advanced: Manual pairing",
   "70636cd52a707604": "Automatic Chrome pairing unavailable ({reason}). Manual pairing still works.",
-  "df935c706b62736f": [
-    "Install ",
+  "ae5062f4fbd96ba9": [
+    "In Chrome, choose ",
     {
       "t": "strong",
       "i": 1,
-      "c": "TritonAI Browser"
+      "c": "Add to Chrome"
     },
-    " in Chrome. It connects automatically once installed. No pairing code needed."
-  ],
-  "aaed2783128272f6": [
-    "Open the ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    " extension popup, enter Port",
+    " and confirm",
     " ",
     {
-      "t": "span",
+      "t": "strong",
       "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
+      "c": "Add extension"
     },
-    ", paste your connection code, and click",
-    " ",
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "In Chrome, open ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    "."
+  ],
+  "b0b2fb8aa35b7bad": [
+    "Turn on ",
     {
       "t": "strong",
-      "i": 4,
+      "i": 1,
+      "c": "Developer mode"
+    },
+    ", then drag the selected ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " folder onto the Extensions page."
+  ],
+  "9e6d5661da86ff0c": [
+    "In the TritonAI Browser popup, enter port ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", paste your connection code and click ",
+    {
+      "t": "strong",
+      "i": 2,
       "c": "Connect"
     },
     "."
   ],
-  "533458271df1c2a4": [
-    "Open ",
+  "bb9bb49a562abca6": "Agents use background Chrome tabs. Harness asks you before allowing access to a new website.",
+  "78114f9109411b0e": [
+    "In ",
     {
-      "t": "span",
+      "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    " in Chrome and turn on ",
+    ", click ",
     {
       "t": "strong",
       "i": 2,
-      "c": "Developer mode"
-    },
-    "."
-  ],
-  "ebae5fc85180a9cf": [
-    "Click ",
-    {
-      "t": "strong",
-      "i": 1,
       "c": "Load unpacked"
     },
-    " and select the",
-    " ",
-    {
-      "t": "strong",
-      "i": 2,
-      "c": "TritonAI Browser"
-    },
-    " folder."
+    " and select this folder."
   ],
-  "bab5f47f9b726f08": [
-    "Once loaded, ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    " ",
-    "connects automatically. Nothing to copy."
-  ],
-  "bb9bb49a562abca6": "Agents use background Chrome tabs. Harness asks you before allowing access to a new website.",
   "d73da926636492a0": [
     "Automatic pairing is active. Use manual pairing on port",
     " ",

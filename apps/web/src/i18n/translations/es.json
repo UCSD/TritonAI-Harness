@@ -5453,6 +5453,7 @@
   "c752acb0b7088295": "Conectado",
   "a097631b7acab9d8": "Esperando aprobación…",
   "aabd9632196ee7e5": "Reconectando…",
+  "233bb96b8b75f2e1": "Solicitudes de acceso pendientes: {count}",
   "f35b0c99d0b021ff": "No se pudo actualizar el acceso. Comprueba la conexión con Chrome e inténtalo de nuevo.",
   "d094eb782ff8d042": "¿Permitir la depuración de Chrome?",
   "3788ee19b42fb4c0": "¿Permitir el acceso al sitio web?",
@@ -8239,13 +8240,12 @@
     }
   ],
   "b98fdb02fdc2a63d": "No se pudo comprobar el estado del navegador Chrome.",
-  "670826ec8659bf4f": "No se pudo actualizar la configuración del navegador Chrome.",
   "89a1b3e8c6cd8569": "Activa el navegador Chrome en segundo plano antes de copiar un código de conexión.",
-  "6145e886cec62622": "No se pudo copiar el código de conexión.",
-  "7adba77ba6b4ca7d": "No se pudo copiar la ruta de la carpeta de la extensión.",
+  "43cd7d7e82fa417c": "No se pudo copiar al portapapeles.",
   "c40f4f64cd4d2110": "No se pudo abrir la carpeta de la extensión TritonAI Browser.",
   "c89c7d13daef04f7": "No se pudo abrir la carpeta de la extensión.",
   "ad6fcfb645a65a5b": "No se pudo abrir la página de Chrome Web Store.",
+  "670826ec8659bf4f": "No se pudo actualizar la configuración del navegador Chrome.",
   "1a3b926e089887bf": "Falló la prueba de conexión de Chrome.",
   "22138ab5e2422011": "No se pudieron detener las tareas del navegador Chrome.",
   "048b187e6c53e5c5": "Actualizando el puente de Chrome…",
@@ -8253,99 +8253,98 @@
   "90a258fff61fd77e": "Desactivado",
   "0cee8d5a4d708b4e": "Conectado a {browser} · automático",
   "69d96b835de031c8": "Conectado a {browser}",
-  "b6a3b42180d3476c": "Esperando a TritonAI Browser en Chrome (se conecta automáticamente)",
+  "3a3e4ad2855e16fa": "Esperando a TritonAI Browser",
   "8445d6e9effe3503": "Esperando a la extensión de Chrome en el puerto {port}",
   "0e1021f1cc9b5e8d": "El puente no está en ejecución",
-  "81e6484a8dc7b9ae": "Permite que los agentes trabajen discretamente en pestañas en segundo plano en tu Chrome con sesión iniciada sin interrumpir tu pantalla ni tu pestaña activa. Funciona con todos los proveedores.",
+  "1944c402a5f60ae7": "Permite que los agentes usen tu sesión de Chrome en pestañas en segundo plano. Tú autorizas el acceso a los sitios web en Harness.",
   "551c318bdc4f482f": "Navegador Chrome en segundo plano",
   "ad2959492887bf33": "{count} activas",
-  "233bb96b8b75f2e1": "Solicitudes de acceso pendientes: {count}",
+  "7b0578bcba5e2b64": "Falta la carpeta de la extensión de Chrome. Vuelve a instalar Harness para restaurarla.",
+  "835fed5776822d85": "Harness se conecta automáticamente después de la instalación.",
   "f89258009b82ce86": "Añadir TritonAI Browser a Chrome",
-  "c7ba9f1e0878cbe4": "Abrir carpeta de extensión",
-  "10e7eda01c119acc": "Ruta copiada",
-  "e80d4bf3e5752965": "Copiar ruta de extensión",
+  "5ebd15704084e9c9": "Configurar en Chrome",
+  "9dbd53e52b710d1f": "Mostrar carpeta de la extensión",
   "8f9872a214729d9f": "Código copiado",
   "b4b89d2e31ebd2a6": "Copiar código de conexión",
   "ab6b806a25a8c6bf": "Probando…",
   "572af69aabb3da72": "Probar conexión",
   "972ff8b30b63409e": "Detener todas las tareas",
+  "26306c26ad903cde": "Usar «Cargar descomprimida» en su lugar",
+  "10e7eda01c119acc": "Ruta copiada",
+  "e80d4bf3e5752965": "Copiar ruta de extensión",
   "a2d30c07300fe0ae": "Avanzado: Emparejamiento manual",
   "70636cd52a707604": "Emparejamiento automático con Chrome no disponible ({reason}). El emparejamiento manual sigue funcionando.",
-  "df935c706b62736f": [
-    "Instala ",
+  "ae5062f4fbd96ba9": [
+    "En Chrome, elige ",
     {
       "t": "strong",
       "i": 1,
-      "c": "TritonAI Browser"
+      "c": "Añadir a Chrome"
     },
-    " en Chrome. Se conecta automáticamente al instalarse. No hace falta código de emparejamiento."
-  ],
-  "aaed2783128272f6": [
-    "Abre la ventana emergente de la extensión ",
+    " y confirma con",
+    " ",
     {
       "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    ", introduce el puerto ",
-    {
-      "t": "span",
       "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
+      "c": "Añadir extensión"
     },
-    ", pega tu código de conexión y haz clic en ",
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "En Chrome, abre ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    "."
+  ],
+  "b0b2fb8aa35b7bad": [
+    "Activa el ",
     {
       "t": "strong",
-      "i": 4,
+      "i": 1,
+      "c": "Modo de desarrollador"
+    },
+    " y arrastra la carpeta seleccionada ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " a la página Extensiones."
+  ],
+  "9e6d5661da86ff0c": [
+    "En la ventana emergente de TritonAI Browser, introduce el puerto ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", pega el código de conexión y haz clic en ",
+    {
+      "t": "strong",
+      "i": 2,
       "c": "Conectar"
     },
     "."
   ],
-  "533458271df1c2a4": [
-    "Abre ",
+  "bb9bb49a562abca6": "Los agentes usan pestañas de Chrome en segundo plano. Harness te pregunta antes de permitir el acceso a un sitio nuevo.",
+  "78114f9109411b0e": [
+    "En ",
     {
-      "t": "span",
+      "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    " en Chrome y activa el ",
+    ", haz clic en ",
     {
       "t": "strong",
       "i": 2,
-      "c": "Modo de desarrollador"
+      "c": "Cargar descomprimida"
     },
-    "."
+    " y selecciona esta carpeta."
   ],
-  "ebae5fc85180a9cf": [
-    "Haz clic en ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "Cargar extensión sin empaquetar"
-    },
-    " y selecciona la carpeta ",
-    {
-      "t": "strong",
-      "i": 2,
-      "c": "TritonAI Browser"
-    },
-    "."
-  ],
-  "bab5f47f9b726f08": [
-    "Una vez cargada, ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    " ",
-    "se conecta automáticamente. No hay nada que copiar."
-  ],
-  "bb9bb49a562abca6": "Los agentes usan pestañas de Chrome en segundo plano. Harness te pregunta antes de permitir el acceso a un sitio nuevo.",
   "d73da926636492a0": [
     "El emparejamiento automático está activo. Usa el emparejamiento manual en el puerto",
     " ",

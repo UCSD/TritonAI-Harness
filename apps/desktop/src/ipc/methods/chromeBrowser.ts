@@ -6,11 +6,15 @@ import {
   DesktopChromeBrowserTestResultSchema,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Electron from "electron";
 import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopChromeBridge from "../../chromeBrowser/DesktopChromeBridge.ts";
-import { tryOpenUrlInChrome } from "../../chromeBrowser/DesktopChromeNativeHost.ts";
+import {
+  tryOpenChromeExtensions,
+  tryOpenUrlInChrome,
+} from "../../chromeBrowser/DesktopChromeNativeHost.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
@@ -104,23 +108,34 @@ export const revealChromeBrowserExtension = makeIpcMethod({
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.chromeBrowser.revealExtension")(function* () {
     const chromeBridge = yield* DesktopChromeBridge.DesktopChromeBridge;
-    const shell = yield* ElectronShell.ElectronShell;
     const extensionPath = yield* chromeBridge.getExtensionPath;
     if (extensionPath === null) return false;
-    return yield* shell.openPath(extensionPath);
+    // Select the folder itself so the user can drop it onto Chrome's Extensions page.
+    return yield* Effect.try({
+      try: () => Electron.shell.showItemInFolder(extensionPath),
+      catch: () => false,
+    }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
   }),
 });
 
-export const openChromeBrowserStore = makeIpcMethod({
-  channel: IpcChannels.OPEN_CHROME_BROWSER_STORE_CHANNEL,
+export const openChromeBrowserSetup = makeIpcMethod({
+  channel: IpcChannels.OPEN_CHROME_BROWSER_SETUP_CHANNEL,
   payload: Schema.Void,
   result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.chromeBrowser.openStore")(function* () {
+  handler: Effect.fn("desktop.ipc.chromeBrowser.openSetup")(function* () {
+    const state = yield* readChromeBrowserState;
+    if (!state.enabled || !state.running || state.connected) return false;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    const chromeBridge = yield* DesktopChromeBridge.DesktopChromeBridge;
+    if (state.distribution === "unpacked") {
+      if (!state.extensionAvailable) return false;
+      return yield* Effect.promise(() => tryOpenChromeExtensions(environment.platform));
+    }
+    const storeUrl = state.storeUrl;
+    if (!storeUrl) return false;
     const shell = yield* ElectronShell.ElectronShell;
-    const storeUrl = yield* chromeBridge.getStoreUrl;
-    if (storeUrl === null) return false;
     const openedInChrome = yield* Effect.tryPromise({
       try: () => tryOpenUrlInChrome(storeUrl, environment.platform),
       catch: () => false,

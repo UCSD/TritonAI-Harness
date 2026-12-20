@@ -8,13 +8,17 @@ import {
   FolderOpenIcon,
   GlobeIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ChromeAccessSettings, ChromePendingAccessBadge } from "../desktop/ChromeAccessDialog";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+
+function usesStore(state: DesktopChromeBrowserState) {
+  return state.distribution === "store" && Boolean(state.storeUrl);
+}
 
 export function ChromeBrowserSetting() {
   const gt = useGT();
@@ -26,7 +30,11 @@ export function ChromeBrowserSetting() {
   const [state, setState] = useState<DesktopChromeBrowserState | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copiedKind, setCopiedKind] = useState<"code" | "path" | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [pageOpened, setPageOpened] = useState<boolean | null>(null);
+  const [settingUp, setSettingUp] = useState(false);
+  const connectedBefore = useRef(false);
+  const [copiedKind, setCopiedKind] = useState<"code" | "path" | "address" | null>(null);
   const [testResult, setTestResult] = useState<DesktopChromeBrowserTestResult | null>(null);
   const [testing, setTesting] = useState(false);
 
@@ -38,11 +46,12 @@ export function ChromeBrowserSetting() {
       try {
         const next = await bridge.getChromeBrowserState!();
         if (!active) return;
+        if (next.connected) connectedBefore.current = true;
         setState(next);
-        setError(null);
+        setStatusError(null);
       } catch (cause) {
         if (!active) return;
-        setError(
+        setStatusError(
           cause instanceof Error ? cause.message : gt("Could not check Chrome browser status."),
         );
       }
@@ -57,54 +66,27 @@ export function ChromeBrowserSetting() {
 
   if (!supported || !bridge) return null;
 
-  const updateEnabled = async (enabled: boolean) => {
-    setPending(true);
-    setError(null);
-    setTestResult(null);
-    try {
-      const next = await bridge.setChromeBrowserEnabled!(enabled);
-      setState(next);
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : gt("Could not update Chrome browser setting."),
-      );
-    }
-    setPending(false);
-  };
-
-  const copyConnectionCode = async () => {
-    if (!bridge.getChromeBrowserPairingDetails) return;
+  const copyText = async (kind: "path" | "address" | "code") => {
     setError(null);
     try {
-      const details = await bridge.getChromeBrowserPairingDetails();
-      if (!details) {
+      const value =
+        kind === "address"
+          ? "chrome://extensions"
+          : kind === "path"
+            ? state?.extensionPath
+            : (await bridge.getChromeBrowserPairingDetails?.())?.token;
+      if (!value) {
         setError(gt("Enable Chrome background browser before copying a connection code."));
         return;
       }
-      await navigator.clipboard.writeText(details.token);
-      setCopiedKind("code");
+      await navigator.clipboard.writeText(value);
+      setCopiedKind(kind);
       window.setTimeout(
-        () => setCopiedKind((current) => (current === "code" ? null : current)),
+        () => setCopiedKind((current) => (current === kind ? null : current)),
         2_500,
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Could not copy connection code."));
-    }
-  };
-
-  const copyExtensionPath = async () => {
-    if (!state?.extensionPath) return;
-    try {
-      await navigator.clipboard.writeText(state.extensionPath);
-      setCopiedKind("path");
-      window.setTimeout(
-        () => setCopiedKind((current) => (current === "path" ? null : current)),
-        2_500,
-      );
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : gt("Could not copy extension folder path."),
-      );
+      setError(cause instanceof Error ? cause.message : gt("Could not copy to clipboard."));
     }
   };
 
@@ -121,19 +103,39 @@ export function ChromeBrowserSetting() {
     }
   };
 
-  const openStoreListing = async () => {
-    if (!bridge.openChromeBrowserStore) return;
+  const startSetup = async (next: DesktopChromeBrowserState) => {
+    if (!next.enabled || !next.running || next.connected) return;
+    const store = usesStore(next);
+    if (!store && !next.extensionAvailable) return;
+    setSettingUp(true);
     setError(null);
+    const opened = await bridge.openChromeBrowserSetup?.().catch(() => false);
+    if (store) {
+      if (!opened) setError(gt("Could not open the Chrome Web Store listing."));
+    } else {
+      setPageOpened(Boolean(opened));
+      await revealExtension();
+    }
+    setSettingUp(false);
+  };
+
+  // Only an explicit enable or retry can open Chrome. Polling and app startup never do.
+  const updateEnabled = async (enabled: boolean) => {
+    setPending(true);
+    setError(null);
+    setTestResult(null);
+    setPageOpened(null);
     try {
-      const opened = await bridge.openChromeBrowserStore();
-      if (!opened) {
-        setError(gt("Could not open the Chrome Web Store listing."));
-      }
+      const next = await bridge.setChromeBrowserEnabled!(enabled);
+      setState(next);
+      if (next.connected) connectedBefore.current = true;
+      if (enabled && !connectedBefore.current) await startSetup(next);
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : gt("Could not open the Chrome Web Store listing."),
+        cause instanceof Error ? cause.message : gt("Could not update Chrome browser setting."),
       );
     }
+    setPending(false);
   };
 
   const runTest = async () => {
@@ -158,37 +160,39 @@ export function ChromeBrowserSetting() {
     }
   };
 
-  const isStoreDistribution = state?.distribution === "store" && Boolean(state.storeUrl);
+  const isStoreDistribution = state && usesStore(state);
+  const needsSetup = state?.enabled && state.running && !state.connected;
 
-  const statusLabel = pending
-    ? gt("Updating Chrome bridge…")
-    : !state
-      ? gt("Checking status…")
-      : !state.enabled
-        ? gt("Off")
-        : state.connected
-          ? state.pairingMode === "automatic"
-            ? gt("Connected to {browser} · automatic", { browser: state.browser ?? "Chrome" })
-            : gt("Connected to {browser}", { browser: state.browser ?? "Chrome" })
-          : state.running
-            ? state.nativeHostRegistered
-              ? gt("Waiting for TritonAI Browser in Chrome (connects automatically)")
-              : gt("Waiting for Chrome extension on port {port}", {
-                  port: String(state.port ?? ""),
-                })
-            : gt("Bridge not running");
+  const statusLabel =
+    pending && !settingUp
+      ? gt("Updating Chrome bridge…")
+      : !state
+        ? gt("Checking status…")
+        : !state.enabled
+          ? gt("Off")
+          : state.connected
+            ? state.pairingMode === "automatic"
+              ? gt("Connected to {browser} · automatic", { browser: state.browser ?? "Chrome" })
+              : gt("Connected to {browser}", { browser: state.browser ?? "Chrome" })
+            : state.running
+              ? state.nativeHostRegistered
+                ? gt("Waiting for TritonAI Browser")
+                : gt("Waiting for Chrome extension on port {port}", {
+                    port: String(state.port ?? ""),
+                  })
+              : gt("Bridge not running");
 
   return (
     <SettingsRow
       {...searchableSetting("chrome-background-browser")}
       description={gt(
-        "Let agents work quietly in background tabs in your signed-in Chrome without hijacking your screen or active tab. Works across all providers.",
+        "Let agents use your signed-in Chrome in background tabs. You approve website access in Harness.",
       )}
       control={
         <Switch
           aria-label={gt("Chrome background browser")}
           checked={state?.enabled ?? false}
-          disabled={pending || state === null}
+          disabled={pending || settingUp || state === null}
           onCheckedChange={(enabled) => void updateEnabled(Boolean(enabled))}
         />
       }
@@ -213,67 +217,55 @@ export function ChromeBrowserSetting() {
           {state?.connected && <ChromePendingAccessBadge />}
         </div>
 
-        {state?.enabled && !state.connected && isStoreDistribution && (
+        {needsSetup && isStoreDistribution && (
           <p className="mt-2 text-xs text-muted-foreground">
-            {state.nativeHostRegistered ? (
-              <T>
-                Install <strong className="text-foreground">TritonAI Browser</strong> in Chrome. It
-                connects automatically once installed. No pairing code needed.
-              </T>
-            ) : (
-              <T>
-                Open the <strong className="text-foreground">TritonAI Browser</strong> extension
-                popup, enter Port{" "}
-                <span className="font-mono font-medium text-foreground">
-                  <Var>{state.port ?? "..."}</Var>
-                </span>
-                , paste your connection code, and click{" "}
-                <strong className="text-foreground">Connect</strong>.
-              </T>
-            )}
+            <T>
+              In Chrome, choose <strong>Add to Chrome</strong> and confirm{" "}
+              <strong>Add extension</strong>.
+            </T>
           </p>
         )}
 
-        {state?.enabled && !state.connected && !isStoreDistribution && (
-          <ol className="mt-3 list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
-            <li>
-              <T>
-                Open <span className="font-mono text-foreground">chrome://extensions</span> in
-                Chrome and turn on <strong className="text-foreground">Developer mode</strong>.
-              </T>
-            </li>
-            <li>
-              <T>
-                Click <strong className="text-foreground">Load unpacked</strong> and select the{" "}
-                <strong className="text-foreground">TritonAI Browser</strong> folder.
-              </T>
-              {state.extensionPath && (
-                <div className="mt-1 font-mono break-all text-foreground">
-                  {state.extensionPath}
+        {needsSetup &&
+          !isStoreDistribution &&
+          (state.extensionAvailable ? (
+            <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+              {(pageOpened === false || !bridge.openChromeBrowserSetup) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <T>
+                    In Chrome, open <code>chrome://extensions</code>.
+                  </T>
+                  <Button size="xs" variant="outline" onClick={() => void copyText("address")}>
+                    <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
+                    {copiedKind === "address" ? gt("Copied") : gt("Copy address")}
+                  </Button>
                 </div>
               )}
-            </li>
+              <p>
+                <T>
+                  Turn on <strong className="text-foreground">Developer mode</strong>, then drag the
+                  selected <strong className="text-foreground">chrome-extension</strong> folder onto
+                  the Extensions page.
+                </T>
+              </p>
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-destructive">
+              {gt("The Chrome extension folder is missing. Reinstall Harness to restore it.")}
+            </p>
+          ))}
+
+        {needsSetup && (isStoreDistribution || state.extensionAvailable) && (
+          <p className="mt-2 text-xs text-muted-foreground">
             {state.nativeHostRegistered ? (
-              <li>
-                <T>
-                  Once loaded, <strong className="text-foreground">TritonAI Browser</strong>{" "}
-                  connects automatically. Nothing to copy.
-                </T>
-              </li>
+              gt("Harness connects automatically after installation.")
             ) : (
-              <li>
-                <T>
-                  Open the <strong className="text-foreground">TritonAI Browser</strong> extension
-                  popup, enter Port{" "}
-                  <span className="font-mono font-medium text-foreground">
-                    <Var>{state.port ?? "..."}</Var>
-                  </span>
-                  , paste your connection code, and click{" "}
-                  <strong className="text-foreground">Connect</strong>.
-                </T>
-              </li>
+              <T>
+                In the TritonAI Browser popup, enter port <Var>{state.port ?? "..."}</Var>, paste
+                your connection code and click <strong>Connect</strong>.
+              </T>
             )}
-          </ol>
+          </p>
         )}
 
         {state?.enabled && state.connected && (
@@ -289,26 +281,33 @@ export function ChromeBrowserSetting() {
 
         {state?.enabled && (
           <div className="mt-3 flex flex-wrap gap-2">
-            {isStoreDistribution && !state.connected && bridge.openChromeBrowserStore && (
-              <Button size="xs" onClick={() => void openStoreListing()}>
-                <ExternalLinkIcon className="mr-1.5 size-3.5" aria-hidden />
-                {gt("Add TritonAI Browser to Chrome")}
-              </Button>
-            )}
-            {!isStoreDistribution && state.extensionAvailable && (
-              <Button size="xs" variant="outline" onClick={() => void revealExtension()}>
+            {needsSetup &&
+              bridge.openChromeBrowserSetup &&
+              (isStoreDistribution || (state.extensionAvailable && pageOpened !== false)) && (
+                <Button
+                  size="xs"
+                  disabled={pending || settingUp}
+                  onClick={() => void startSetup(state)}
+                >
+                  <ExternalLinkIcon className="mr-1.5 size-3.5" aria-hidden />
+                  {isStoreDistribution
+                    ? gt("Add TritonAI Browser to Chrome")
+                    : gt("Set up in Chrome")}
+                </Button>
+              )}
+            {needsSetup && !isStoreDistribution && state.extensionAvailable && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={settingUp}
+                onClick={() => void revealExtension()}
+              >
                 <FolderOpenIcon className="mr-1.5 size-3.5" aria-hidden />
-                {gt("Open extension folder")}
-              </Button>
-            )}
-            {!isStoreDistribution && state.extensionPath && (
-              <Button size="xs" variant="outline" onClick={() => void copyExtensionPath()}>
-                <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
-                {copiedKind === "path" ? gt("Path copied") : gt("Copy extension path")}
+                {gt("Show extension folder")}
               </Button>
             )}
             {state.running && !state.nativeHostRegistered && (
-              <Button size="xs" variant="outline" onClick={() => void copyConnectionCode()}>
+              <Button size="xs" variant="outline" onClick={() => void copyText("code")}>
                 <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
                 {copiedKind === "code" ? gt("Code copied") : gt("Copy connection code")}
               </Button>
@@ -324,6 +323,25 @@ export function ChromeBrowserSetting() {
               </Button>
             )}
           </div>
+        )}
+
+        {needsSetup && !isStoreDistribution && state.extensionPath && (
+          <details className="mt-3 text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none font-medium">
+              {gt("Use Load unpacked instead")}
+            </summary>
+            <div className="mt-2 space-y-2">
+              <T>
+                In <code>chrome://extensions</code>, click <strong>Load unpacked</strong> and select
+                this folder.
+              </T>
+              <div className="font-mono break-all">{state.extensionPath}</div>
+              <Button size="xs" variant="outline" onClick={() => void copyText("path")}>
+                <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
+                {copiedKind === "path" ? gt("Path copied") : gt("Copy extension path")}
+              </Button>
+            </div>
+          </details>
         )}
 
         {state?.enabled && state.running && state.nativeHostRegistered && (
@@ -342,7 +360,7 @@ export function ChromeBrowserSetting() {
                   user-level native messaging hosts.
                 </T>
               </p>
-              <Button size="xs" variant="outline" onClick={() => void copyConnectionCode()}>
+              <Button size="xs" variant="outline" onClick={() => void copyText("code")}>
                 <CopyIcon className="mr-1.5 size-3.5" aria-hidden />
                 {copiedKind === "code" ? gt("Code copied") : gt("Copy connection code")}
               </Button>
@@ -364,8 +382,10 @@ export function ChromeBrowserSetting() {
             {testResult.message}
           </p>
         )}
-        {(error || state?.error) && (
-          <p className="mt-2 text-xs text-destructive">{error ?? state?.error}</p>
+        {(error || statusError || state?.error) && (
+          <p role="alert" className="mt-2 text-xs text-destructive">
+            {error ?? statusError ?? state?.error}
+          </p>
         )}
       </div>
     </SettingsRow>

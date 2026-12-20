@@ -577,6 +577,32 @@ export async function unregisterNativeMessagingHost(input: {
   await NodeFSP.rm(hostDir, { recursive: true, force: true }).catch(() => undefined);
 }
 
+// Chrome rejects chrome:// links from external apps. Its macOS scripting interface
+// can open a new tab with the user's Automation consent. Send no browser data back
+// and never accept a script, URL or path from the renderer.
+export async function tryOpenChromeExtensions(platform: NodeJS.Platform): Promise<boolean> {
+  if (platform !== "darwin") return false;
+  if (
+    !NodeFS.existsSync("/Applications/Google Chrome.app") &&
+    !NodeFS.existsSync(NodePath.join(NodeOS.homedir(), "Applications", "Google Chrome.app"))
+  )
+    return false;
+  const script = `tell application id "com.google.Chrome"
+  activate
+  if (count of windows) is 0 then make new window
+  tell front window to make new tab with properties {URL:"chrome://extensions/"}
+end tell
+return true`;
+  return new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      "/usr/bin/osascript",
+      ["-e", script],
+      { timeout: 30_000, env: { PATH: "/usr/bin:/bin" } },
+      (error) => resolve(error === null),
+    );
+  });
+}
+
 /**
  * Attempts to open a Chrome Web Store URL directly in Google Chrome (so macOS Safari or
  * Linux Firefox users land in Chrome), returning false when Chrome is not found so the

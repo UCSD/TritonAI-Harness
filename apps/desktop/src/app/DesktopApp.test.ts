@@ -107,7 +107,6 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           changeAccess: () => Effect.die("unexpected Chrome permission request"),
           onAccessChanged: () => () => undefined,
           getExtensionPath: Effect.succeed(null),
-          getStoreUrl: Effect.succeed(null),
           getState: () => Effect.die("unexpected chrome-browser state"),
           getPairingDetails: Effect.succeed(null),
           stopAllTasks: () => Effect.die("unexpected chrome-browser stop"),

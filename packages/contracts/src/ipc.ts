@@ -1394,7 +1394,7 @@ export interface DesktopBridge {
   setChromeBrowserEnabled?: (enabled: boolean) => Promise<DesktopChromeBrowserState>;
   getChromeBrowserPairingDetails?: () => Promise<DesktopChromeBrowserPairingDetails | null>;
   revealChromeBrowserExtension?: () => Promise<boolean>;
-  openChromeBrowserStore?: () => Promise<boolean>;
+  openChromeBrowserSetup?: () => Promise<boolean>;
   stopChromeBrowserTasks?: () => Promise<DesktopChromeBrowserState>;
   testChromeBrowserConnection?: () => Promise<DesktopChromeBrowserTestResult>;
   // Skill recording members are optional while older desktop shells can host a newer web client.

@@ -5457,6 +5457,7 @@
   "c752acb0b7088295": "Verbunden",
   "a097631b7acab9d8": "Warte auf Genehmigung…",
   "aabd9632196ee7e5": "Verbinde neu…",
+  "233bb96b8b75f2e1": "Ausstehende Websiteanfragen: {count}",
   "f35b0c99d0b021ff": "Websitezugriff konnte nicht geändert werden. Prüfe die Chrome-Verbindung und versuche es erneut.",
   "d094eb782ff8d042": "Chrome-Debugging erlauben?",
   "3788ee19b42fb4c0": "Zugriff auf die Website erlauben?",
@@ -8240,13 +8241,12 @@
     }
   ],
   "b98fdb02fdc2a63d": "Status des Chrome-Browsers konnte nicht geprüft werden.",
-  "670826ec8659bf4f": "Chrome-Browsereinstellung konnte nicht aktualisiert werden.",
   "89a1b3e8c6cd8569": "Aktivieren Sie den Chrome-Hintergrundbrowser, bevor Sie einen Verbindungscode kopieren.",
-  "6145e886cec62622": "Verbindungscode konnte nicht kopiert werden.",
-  "7adba77ba6b4ca7d": "Pfad zum Erweiterungsordner konnte nicht kopiert werden.",
+  "43cd7d7e82fa417c": "Kopieren in die Zwischenablage fehlgeschlagen.",
   "c40f4f64cd4d2110": "Der Erweiterungsordner von TritonAI Browser konnte nicht geöffnet werden.",
   "c89c7d13daef04f7": "Erweiterungsordner konnte nicht geöffnet werden.",
   "ad6fcfb645a65a5b": "Der Chrome Web Store-Eintrag konnte nicht geöffnet werden.",
+  "670826ec8659bf4f": "Chrome-Browsereinstellung konnte nicht aktualisiert werden.",
   "1a3b926e089887bf": "Chrome-Verbindungstest fehlgeschlagen.",
   "22138ab5e2422011": "Chrome-Browseraufgaben konnten nicht gestoppt werden.",
   "048b187e6c53e5c5": "Chrome-Bridge wird aktualisiert…",
@@ -8254,99 +8254,98 @@
   "90a258fff61fd77e": "Aus",
   "0cee8d5a4d708b4e": "Verbunden mit {browser} · automatisch",
   "69d96b835de031c8": "Verbunden mit {browser}",
-  "b6a3b42180d3476c": "Warte auf TritonAI Browser in Chrome (verbindet sich automatisch)",
+  "3a3e4ad2855e16fa": "Warten auf TritonAI Browser",
   "8445d6e9effe3503": "Wartet auf Chrome-Erweiterung auf Port {port}",
   "0e1021f1cc9b5e8d": "Bridge läuft nicht",
-  "81e6484a8dc7b9ae": "Ermöglicht Agenten, leise in Hintergrundtabs Ihres angemeldeten Chrome zu arbeiten, ohne Ihren Bildschirm oder aktiven Tab zu übernehmen. Funktioniert mit allen Anbietern.",
+  "1944c402a5f60ae7": "Agenten dürfen in Chrome mit deiner Anmeldung in Hintergrundtabs arbeiten. Den Websitezugriff genehmigst du in Harness.",
   "551c318bdc4f482f": "Chrome-Hintergrundbrowser",
   "ad2959492887bf33": "{count} aktiv",
-  "233bb96b8b75f2e1": "Ausstehende Websiteanfragen: {count}",
+  "7b0578bcba5e2b64": "Der Ordner für die Chrome-Erweiterung fehlt. Installiere Harness erneut, um ihn wiederherzustellen.",
+  "835fed5776822d85": "Harness stellt nach der Installation automatisch eine Verbindung her.",
   "f89258009b82ce86": "TritonAI Browser zu Chrome hinzufügen",
-  "c7ba9f1e0878cbe4": "Erweiterungsordner öffnen",
-  "10e7eda01c119acc": "Pfad kopiert",
-  "e80d4bf3e5752965": "Erweiterungspfad kopieren",
+  "5ebd15704084e9c9": "In Chrome einrichten",
+  "9dbd53e52b710d1f": "Erweiterungsordner anzeigen",
   "8f9872a214729d9f": "Code kopiert",
   "b4b89d2e31ebd2a6": "Verbindungscode kopieren",
   "ab6b806a25a8c6bf": "Wird getestet…",
   "572af69aabb3da72": "Verbindung testen",
   "972ff8b30b63409e": "Alle Aufgaben stoppen",
+  "26306c26ad903cde": "Stattdessen „Entpackte Erweiterung laden“ verwenden",
+  "10e7eda01c119acc": "Pfad kopiert",
+  "e80d4bf3e5752965": "Erweiterungspfad kopieren",
   "a2d30c07300fe0ae": "Erweitert: Manuelle Kopplung",
   "70636cd52a707604": "Automatische Chrome-Kopplung nicht verfügbar ({reason}). Manuelle Kopplung funktioniert weiterhin.",
-  "df935c706b62736f": [
-    "Installieren Sie ",
+  "ae5062f4fbd96ba9": [
+    "Wähle in Chrome ",
     {
       "t": "strong",
       "i": 1,
-      "c": "TritonAI Browser"
+      "c": "Hinzufügen"
     },
-    " in Chrome. Nach der Installation wird automatisch eine Verbindung hergestellt. Kein Kopplungscode erforderlich."
-  ],
-  "aaed2783128272f6": [
-    "Öffnen Sie das Popup der Erweiterung ",
+    " und bestätige mit",
+    " ",
     {
       "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    ", geben Sie Port ",
-    {
-      "t": "span",
       "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
+      "c": "Erweiterung hinzufügen"
     },
-    " ein, fügen Sie Ihren Verbindungscode ein und klicken Sie auf ",
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "Öffne in Chrome ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    "."
+  ],
+  "b0b2fb8aa35b7bad": [
+    "Aktiviere den ",
     {
       "t": "strong",
-      "i": 4,
+      "i": 1,
+      "c": "Entwicklermodus"
+    },
+    " und ziehe den ausgewählten Ordner ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " auf die Seite „Erweiterungen“."
+  ],
+  "9e6d5661da86ff0c": [
+    "Gib im Popup von TritonAI Browser den Port ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ein, füge deinen Verbindungscode ein und klicke auf ",
+    {
+      "t": "strong",
+      "i": 2,
       "c": "Verbinden"
     },
     "."
   ],
-  "533458271df1c2a4": [
-    "Öffnen Sie ",
+  "bb9bb49a562abca6": "Agenten nutzen Chrome-Tabs im Hintergrund. Harness fragt dich, bevor es den Zugriff auf eine neue Website erlaubt.",
+  "78114f9109411b0e": [
+    "Klicke unter ",
     {
-      "t": "span",
+      "t": "code",
       "i": 1,
       "c": "chrome://extensions"
     },
-    " in Chrome und aktivieren Sie den ",
+    " auf ",
     {
       "t": "strong",
       "i": 2,
-      "c": "Entwicklermodus"
-    },
-    "."
-  ],
-  "ebae5fc85180a9cf": [
-    "Klicken Sie auf ",
-    {
-      "t": "strong",
-      "i": 1,
       "c": "Entpackte Erweiterung laden"
     },
-    " und wählen Sie den Ordner ",
-    {
-      "t": "strong",
-      "i": 2,
-      "c": "TritonAI Browser"
-    },
-    " aus."
+    " und wähle diesen Ordner aus."
   ],
-  "bab5f47f9b726f08": [
-    "Nach dem Laden verbindet sich ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    " ",
-    "automatisch. Nichts muss kopiert werden."
-  ],
-  "bb9bb49a562abca6": "Agenten nutzen Chrome-Tabs im Hintergrund. Harness fragt dich, bevor es den Zugriff auf eine neue Website erlaubt.",
   "d73da926636492a0": [
     "Automatische Kopplung ist aktiv. Verwenden Sie die manuelle Kopplung über Port",
     " ",

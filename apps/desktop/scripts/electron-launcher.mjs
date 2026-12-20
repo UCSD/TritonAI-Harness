@@ -20,7 +20,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `edu.ucsd.tritonai.harness.dev.${devBundleIdSuffix || "local"}`
   : "edu.ucsd.tritonai.harness";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 21;
 const MICROPHONE_USAGE_DESCRIPTION =
   "TritonAI Harness uses the microphone for voice dictation in the composer.";
 const developmentMacIconPngPath = NodePath.join(
@@ -291,6 +291,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSMicrophoneUsageDescription: MICROPHONE_USAGE_DESCRIPTION,
+    NSAppleEventsUsageDescription:
+      "TritonAI Harness can open Chrome’s Extensions page to help you install TritonAI Browser.",
     NSScreenCaptureUsageDescription:
       "TritonAI Harness captures the active window when you use the snapshot shortcut.",
     NSDocumentsFolderUsageDescription:
