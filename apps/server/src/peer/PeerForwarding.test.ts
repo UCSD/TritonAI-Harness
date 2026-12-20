@@ -557,9 +557,9 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       });
       const retried = yield* launch("thread:laptop-plan");
       const [launched, relaunched] = (yield* Ref.get(seen)).launches;
-      // The remote project defaults to Auto, bounded by the caller's limits.
+      // The remote project's default stays within the caller's limits.
       // Plan mode survives forwarding, and a retry asks for the same thread.
-      expect(launched).toMatchObject({ runtimeMode: "auto", interactionMode: "plan" });
+      expect(launched).toMatchObject({ runtimeMode: "auto-accept-edits", interactionMode: "plan" });
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
 
