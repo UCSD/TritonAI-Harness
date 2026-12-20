@@ -14,6 +14,8 @@ import { makePluginToolBrowser } from "./CodexPluginToolDiscovery.ts";
 
 const plugins = vi.hoisted(() => ({
   draftsEnabled: false,
+  jiraPaused: false,
+  jiraRestored: false,
   jiraCreateSchema: {
     type: "object",
     additionalProperties: false,
@@ -56,15 +58,22 @@ vi.mock("../integrations/IntegrationRegistry.ts", async (importOriginal) => ({
         openWorld: true,
       },
     ],
+    refreshServiceRestrictions: async () => {
+      if (plugins.jiraRestored) plugins.jiraPaused = false;
+    },
+    getServiceRestrictedToolNamesSync: () =>
+      new Set(plugins.jiraPaused ? ["jira.changes.prepare_create_issue"] : []),
     isToolAvailableSync: () => plugins.draftsEnabled,
-    toolAvailabilitySync: () =>
-      plugins.draftsEnabled
-        ? { available: true }
-        : {
-            available: false,
-            reason: "capability_not_selected",
-            detail: "the Create mail drafts capability is not enabled.",
-          },
+    toolAvailabilitySync: (name: string) =>
+      plugins.draftsEnabled && plugins.jiraPaused && name.startsWith("jira.")
+        ? { available: false, reason: "paused", detail: "Update this plugin." }
+        : plugins.draftsEnabled
+          ? { available: true }
+          : {
+              available: false,
+              reason: "capability_not_selected",
+              detail: "the Create mail drafts capability is not enabled.",
+            },
     toolRequiresApprovalSync: () => true,
   }),
 }));
@@ -148,6 +157,15 @@ describe("plugin operation browsing", () => {
       total: 33,
       nextOffset: null,
     });
+    const visible = (name: string) =>
+      name !== "lucid_search_documents" && name !== "github_repositories_00";
+    expect(browser.browse({}, visible).entries).toEqual([{ namespace: "github" }]);
+    expect(browser.browse({ namespace: "github" }, visible)).toMatchObject({
+      total: 32,
+      nextOffset: null,
+    });
+    expect(browser.browse({ namespace: "lucid" }, visible).entries).toEqual([]);
+    expect(browser.browse({ namespace: "lucid" }).total).toBe(1);
     assert.throws(() => browser.browse({ namespace: "github", offset: -1 }));
   });
 });
@@ -199,6 +217,56 @@ describe("deferred plugin catalog", () => {
       const admitted = yield* gateDynamicToolCall({ options: catalog.options, payload });
       assert.isTrue(admitted.allowed);
     }).pipe(Effect.provide(catalogLayer)),
+  );
+
+  // regression: #521 A permission refusal can mask the service restriction on the same read.
+  it.effect(
+    "hides paused reads even when their capability is off and updates search in place",
+    () =>
+      Effect.gen(function* () {
+        yield* startSession;
+        plugins.draftsEnabled = false;
+        plugins.jiraPaused = true;
+        try {
+          const direct = yield* makeCodexFlatToolCatalog({ threadId, instanceId });
+          expect(direct.options.dynamicTools?.some((tool) => tool.name.startsWith("jira_"))).toBe(
+            false,
+          );
+          const deferred = yield* makeCodexFlatToolCatalog({
+            threadId,
+            instanceId,
+            deferPluginTools: true,
+          });
+          const browse = () =>
+            Effect.promise((signal) =>
+              deferred.options.invokeDynamicTool!({
+                name: "plugin_tools",
+                arguments: { namespace: "jira" },
+                signal,
+              }),
+            );
+          expect(yield* browse()).toMatchObject({ total: 0 });
+          plugins.draftsEnabled = true;
+          expect(yield* browse()).toMatchObject({ total: 0 });
+          plugins.draftsEnabled = false;
+          plugins.jiraRestored = true;
+          expect(yield* browse()).toMatchObject({ total: 1 });
+
+          // Codex freezes direct tools at creation. A new thread can register restored tools.
+          const resumed = yield* makeCodexFlatToolCatalog({
+            threadId,
+            instanceId,
+            disclosedToolNames: direct.names,
+          });
+          expect(resumed.names).toEqual(direct.names);
+          plugins.jiraPaused = true;
+          const fresh = yield* makeCodexFlatToolCatalog({ threadId, instanceId });
+          expect(fresh.names).toContain("jira_changes_prepare_create_issue");
+        } finally {
+          plugins.jiraRestored = false;
+          plugins.jiraPaused = false;
+        }
+      }).pipe(Effect.provide(catalogLayer)),
   );
 
   // regression: Codex drops patternProperties, so Jira custom fields reached the model as an

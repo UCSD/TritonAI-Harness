@@ -47,6 +47,28 @@ export function limitTritonAiRequestImages(body: unknown): void {
   }
 }
 
+// The gateway accepts Responses messages, but rejects Codex v2 agent_message items.
+// On these routes Codex puts the literal task or result in an encrypted_content part.
+// Keep the sender envelope and never promote another agent's text to developer instructions.
+function translateAgentMessagesForGateway(body: unknown): void {
+  if (!Predicate.isObject(body) || !Array.isArray(body.input)) return;
+  for (const [index, item] of body.input.entries()) {
+    if (!Predicate.isObject(item) || item.type !== "agent_message" || !Array.isArray(item.content))
+      continue;
+    body.input[index] = {
+      type: "message",
+      role: "user",
+      content: item.content.map((part: unknown) =>
+        Predicate.isObject(part) &&
+        part.type === "encrypted_content" &&
+        typeof part.encrypted_content === "string"
+          ? { type: "input_text", text: part.encrypted_content }
+          : part,
+      ),
+    };
+  }
+}
+
 const TOOL_SEARCH = "tool_search";
 const MAX_SEARCH_RESULTS = 8;
 const OPERATION_NAME = /^[A-Za-z0-9_-]+$/u;
@@ -351,6 +373,7 @@ function rewriteResponseEvents<E, R>(
 const HOP_BY_HOP_HEADERS = ["connection", "content-length", "transfer-encoding", "set-cookie"];
 
 export interface TritonAiImageProxyOptions {
+  readonly translateAgentMessages?: boolean;
   /** Whether a requested model needs Codex tool search translated into an ordinary function. */
   readonly translateToolSearch?: (model: string) => boolean;
   /** Registry identities distinguish plugins from separately configured MCP tools. */
@@ -407,6 +430,7 @@ export const makeTritonAiImageProxy = Effect.fn("makeTritonAiImageProxy")(functi
         (suffix === "/responses" || suffix === "/responses/compact")
       ) {
         const input = yield* request.json;
+        if (options.translateAgentMessages) translateAgentMessagesForGateway(input);
         limitTritonAiRequestImages(input);
         if (
           Predicate.isObject(input) &&

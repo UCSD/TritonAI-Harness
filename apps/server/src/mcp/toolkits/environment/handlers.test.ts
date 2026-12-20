@@ -19,12 +19,36 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import { liveThreadsLayer, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as EnvironmentHandlers from "./handlers.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment:preferences");
 const threadId = ThreadId.make("thread:preferences");
+
+const callerLayer = Layer.mergeAll(
+  Layer.succeed(McpInvocationContext.McpInvocationContext, {
+    environmentId,
+    requestNamespace: "provider:preferences",
+    thread: {
+      threadId,
+      providerSessionId: "provider:preferences",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration" as const]),
+    issuedAt: 0,
+  }),
+  Layer.mock(Environment.ServerEnvironment)({
+    getDescriptor: Effect.succeed({
+      environmentId,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
+    }),
+  }),
+);
 
 it.effect("refuses a preferences update when the caller's turn ends while it waits", () =>
   Effect.gen(function* () {
@@ -33,30 +57,10 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
     const checked = yield* Deferred.make<void>();
     const layerDependencies = Layer.mergeAll(
       ThreadCommandExecutor.layer,
-      Layer.succeed(McpInvocationContext.McpInvocationContext, {
-        environmentId,
-        requestNamespace: "provider:preferences",
-        thread: {
-          threadId,
-          providerSessionId: "provider:preferences",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration" as const]),
-        issuedAt: 0,
-      }),
+      callerLayer,
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: () =>
           Ref.get(caller).pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
-      }),
-      Layer.mock(Environment.ServerEnvironment)({
-        getDescriptor: Effect.succeed({
-          environmentId,
-          label: "Test",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0",
-          capabilities: { repositoryIdentity: false },
-        }),
       }),
       Layer.mock(Settings.ServerSettingsService)({
         getPersistedSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
@@ -95,6 +99,36 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
       ),
     );
   }),
+);
+
+it.effect("reads and toggles developer controls without changing other preferences", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const read = () =>
+      toolkit.handle("t3_environment_read", {}).pipe(Stream.unwrap, Stream.runCollect);
+    expect((yield* read()).at(-1)?.result).toMatchObject({ preferences: { developerMode: false } });
+    for (const developerMode of [true, false]) {
+      const result = yield* toolkit
+        .handle("t3_environment_preferences_update", { developerMode })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const preferences = { developerMode, newWorktreesStartFromOrigin: true };
+      expect(result.at(-1)?.result).toMatchObject(preferences);
+      expect((yield* read()).at(-1)?.result).toMatchObject({ preferences });
+    }
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ThreadCommandExecutor.layer,
+            callerLayer,
+            liveThreadsLayer,
+            Settings.layerTest({ newWorktreesStartFromOrigin: true }),
+          ),
+        ),
+      ),
+    ),
+  ),
 );
 
 it("keeps agent feedback out of the preferences agents read and write", () => {

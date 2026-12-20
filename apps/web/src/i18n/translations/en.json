@@ -4994,7 +4994,7 @@
   "9680c7179d324807": "Computer use · Ready",
   "eca74ee5a533719a": "Add what you want to do after {command}, for example: open Notes and create a note.",
   "32dd106a93879a97": "Could not check computer use",
-  "ba6f062665a28f75": "Open Settings > Maintenance to check permissions.",
+  "ea03b3fb00099e48": "Open Settings > General to check permissions.",
   "170ab9bcffd26887": "Start a Codex thread first",
   "c9852e2500018a3c": "Send a message before you submit feedback.",
   "837c3082352db701": "Choose a project first",
@@ -9494,6 +9494,9 @@
   "9268a10862868fe5": "Replay panel animation preview",
   "5e18f0df7636f315": "Clipboard API is unavailable while copying the device code.",
   "8c9399ee0458153d": "Failed to copy the device code to the clipboard.",
+  "c8721d008e2342a3": "Makes changes",
+  "00a6d27366c85af8": "Paused until the plugin is updated",
+  "2730c8a5a3f15a73": "Not offered on this connection",
   "1c16849175c9fdd3": "Send {signal}",
   "3e2c2cacab23110c": [
     "Send ",
@@ -12176,6 +12179,8 @@
   "14914b47296ba6b7": "Multiple hosts match this SSH destination. Select the environment to edit its hosts.",
   "e3ec7b94218b8fe7": "Expo Simulators",
   "608db1513cc8c165": "Up to {sessions, plural, one {{sessions} session} other {{sessions} sessions}} at once, each stopped after {maxMinutes} min or {idleMinutes} idle min",
+  "612e26059e316af9": "Some tools are paused",
+  "d5af430565d4a7c7": "The service changed. These tools need a plugin update.",
   "28a4cd11ce51865e": "Custom API endpoint",
   "49c009661b1e91d6": "Checking provider status",
   "9c52dc73cc75980f": "Waiting for the server to report installation and authentication details.",
@@ -13376,5 +13381,8 @@
   "c1db85b395bcbdcf": "Harness could not verify this update, so it was not installed. Your threads and settings stay.",
   "c738bf390d7a5062": "Reinstall Harness",
   "a25ef497af7e6835": "Reinstall",
-  "1f4e429b52dc4756": "Harness could not verify this update, so it was not installed. Reinstall from the TritonAI site; your threads and settings stay."
+  "1f4e429b52dc4756": "Harness could not verify this update, so it was not installed. Reinstall from the TritonAI site; your threads and settings stay.",
+  "23b90885b86b75bd": "Developer Mode",
+  "8fe86e427b40498e": "Show Git controls, Issues, Pull Requests, the terminal and developer settings. Agents can still write and run code when this is off.",
+  "6696edb7adb48d77": "git branches terminal source control issues pull requests worktrees diffs devices simulators scripts"
 }

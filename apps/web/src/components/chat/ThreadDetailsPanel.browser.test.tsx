@@ -16,6 +16,11 @@ const state = vi.hoisted(() => ({
   folder: "",
   pullRequests: [] as unknown[],
   configLoaded: true,
+  developerMode: false,
+}));
+
+vi.mock(import("~/hooks/useDeveloperMode"), () => ({
+  useDeveloperMode: () => state.developerMode,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -151,7 +156,9 @@ function setup(input: {
   folder: string;
   pullRequests?: ThreadPullRequestLink[];
   configLoaded?: boolean;
+  developerMode?: boolean;
 }) {
+  state.developerMode = input.developerMode ?? false;
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
@@ -177,10 +184,12 @@ const machines = (["This Mac", "Server"] as const).map((label, index) => ({
 function Panel({
   fixture,
   draftEnvMode,
+  offersWorkspaceModes = false,
   onMachines = false,
   withScripts = false,
 }: {
   fixture: ReturnType<typeof setup>;
+  offersWorkspaceModes?: boolean;
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
   onMachines?: boolean;
@@ -221,7 +230,7 @@ function Panel({
         gitCwd={state.folder}
         workspaceMutationId={null}
         isGitRepo={false}
-        offersWorkspaceModes={false}
+        offersWorkspaceModes={offersWorkspaceModes}
         envLocked={draftEnvMode === undefined}
         availableEnvironments={onMachines ? machines : []}
         {...(onMachines ? { onEnvironmentChange: noop } : {})}
@@ -260,6 +269,15 @@ it("shows Current checkout where no worktree can come from, even when New worktr
   await expect.element(page.getByRole("button", { name: /Run context/ })).not.toBeInTheDocument();
 });
 
+it("shows the actual worktree target in basic mode without offering the picker", async () => {
+  using fixture = setup({ workspaceRoot: "/work/project", folder: "/work/project" });
+  await using _screen = await render(
+    <Panel fixture={fixture} draftEnvMode="worktree" offersWorkspaceModes />,
+  );
+  await expect.element(page.getByLabelText("Run context: New worktree")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Run context/ })).not.toBeInTheDocument();
+});
+
 it("offers only machines where no worktree can come from and several machines exist", async () => {
   using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
   await using _screen = await render(
@@ -274,6 +292,7 @@ it("shows a linked pull request in a folder that is not a git repository", async
   using fixture = setup({
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
+    developerMode: true,
     pullRequests: [linkedPullRequest],
   });
   await using _screen = await render(<Panel fixture={fixture} />);
@@ -287,6 +306,7 @@ it("offers no Initialize Git before the server config says where No project live
     workspaceRoot: SCRATCH_ROOT,
     folder: `${SCRATCH_ROOT}/thread`,
     configLoaded: false,
+    developerMode: true,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
@@ -296,7 +316,11 @@ it("offers no Initialize Git before the server config says where No project live
 });
 
 it("lists the t3.json actions on disk when the actions menu opens again after the file changed", async () => {
-  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    developerMode: true,
+  });
   const t3Json = (name: string) =>
     JSON.stringify({ scripts: [{ name, command: `npm run dev -- --port ${name.slice(-4)}` }] });
   t3File.disk = t3Json("Dev 4100");

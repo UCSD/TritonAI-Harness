@@ -386,7 +386,7 @@ describe("CodexAdapterV2 thread MCP configuration", () => {
     assert.property(withoutSession.config, "mcp_servers.cua-driver");
   });
 
-  it("keeps Harness MCP tools out of tool search on the hosted route", () => {
+  it("gives native children dynamic tools on both gateways and keeps hosted MCP tools direct", () => {
     const mcpSession = {
       environmentId: EnvironmentId.make("mcp-direct-environment"),
       threadId: ThreadId.make("mcp-direct-thread"),
@@ -400,7 +400,7 @@ describe("CodexAdapterV2 thread MCP configuration", () => {
     const hostedInput = {
       mcpSession,
       computerUseMcp,
-      keepMcpToolsDirect: true,
+      managedRoute: "on-prem" as const,
       additionalMcpServers: {
         "archive.dot": {
           command: "fixture-mcp",
@@ -438,12 +438,18 @@ describe("CodexAdapterV2 thread MCP configuration", () => {
     });
     for (const name of ["t3-code", "cua-driver"])
       assert.notProperty(hosted.config, `mcp_servers.${name}`);
-    const cloud = CodexAdapterV2.codexThreadRuntimeParams({ mcpSession, computerUseMcp });
+    const cloud = CodexAdapterV2.codexThreadRuntimeParams({
+      mcpSession,
+      computerUseMcp,
+      managedRoute: "frontier",
+    });
     for (const server of ["mcp_servers.t3-code", "mcp_servers.cua-driver"])
       assert.notProperty(cloud.config[server] as object, "omit_tools_from");
     for (const params of [hosted, cloud]) {
-      assert.isFalse(params.config["features.multi_agent"]);
-      assert.isFalse(params.config["features.multi_agent_v2"]);
+      assert.isTrue(params.config["features.multi_agent_v2"]);
+      assert.isTrue(params.config["features.multi_agent_v2_dynamic_tools"]);
+      assert.notProperty(params.config, "agents.max_threads");
+      assert.notProperty(params.config, "agents.max_depth");
     }
   });
 });
@@ -1592,7 +1598,10 @@ describe("CodexAdapterV2 session initialize", () => {
 
         const threadStart = requests.find((entry) => entry.method === "thread/start");
         const turnStart = requests.find((entry) => entry.method === "turn/start");
-        assert.equal((threadStart?.params as { model?: string } | undefined)?.model, "api-default");
+        const start = threadStart?.params as { model: string; config: Record<string, unknown> };
+        assert.equal(start.model, "api-default");
+        assert.isTrue(start.config["features.multi_agent_v2"]);
+        assert.isTrue(start.config["features.multi_agent_v2_dynamic_tools"]);
         assert.equal((turnStart?.params as { model?: string } | undefined)?.model, "api-default");
         assert.equal((turnStart?.params as { effort?: string } | undefined)?.effort, "high");
       }).pipe(
@@ -2289,7 +2298,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const firstTerminal = yield* Deferred.make<void>();
-      yield* runtime.events.pipe(
+      const eventReader = yield* runtime.events.pipe(
         Stream.runForEach((event) =>
           Effect.sync(() => {
             events.push(event);
@@ -2337,6 +2346,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         subagentUpdates,
         hasPendingBackgroundWork,
         firstTerminal: Deferred.await(firstTerminal),
+        awaitReplayExit: Effect.gen(function* () {
+          yield* Fiber.await(eventReader);
+          assert.deepEqual(yield* Ref.get(driver.state), {
+            cursor: driver.transcript.entries.length,
+            failure: null,
+          });
+        }),
         until: changes.until,
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
@@ -9577,6 +9593,99 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([true, false])(
+    "cancels a native child's pending approval on the parent when stopped (Codex resolves first: %s)",
+    (resolved) =>
+      Effect.gen(function* () {
+        const entries = interruptSubagentCommandTranscript.entries;
+        const command = entries.findIndex(
+          (entry) => entry.type === "emit_inbound" && entry.label === "item/started/child-command",
+        );
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "interrupt-native-child-approval",
+            entries: [
+              ...entries.slice(0, command),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 101,
+                  method: "item/commandExecution/requestApproval",
+                  params: {
+                    threadId: INTERRUPT_CHILD_NATIVE_THREAD,
+                    turnId: INTERRUPT_CHILD_NATIVE_TURN,
+                    itemId: INTERRUPT_CHILD_COMMAND_ITEM,
+                    command: "curl https://example.com",
+                    networkApprovalContext: { host: "example.com", protocol: "https" },
+                    startedAtMs: 1782622441500,
+                  },
+                },
+              },
+              ...entries
+                .slice(command + 1, -1)
+                .filter(
+                  (entry) =>
+                    !(
+                      "label" in entry &&
+                      entry.label === "thread/backgroundTerminals/terminate/child"
+                    ),
+                ),
+              resolved
+                ? {
+                    type: "emit_inbound",
+                    frame: {
+                      method: "serverRequest/resolved",
+                      params: { threadId: INTERRUPT_CHILD_NATIVE_THREAD, requestId: 101 },
+                    },
+                  }
+                : { type: "expect_outbound", frame: { id: 101, result: { decision: "cancel" } } },
+              { type: "runtime_exit", status: "success" },
+            ],
+          }),
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-native-child-approval"),
+            text: INTERRUPT_PROMPT,
+          }),
+        );
+        const approvals = () =>
+          harness.events.filter((event) => event.type === "runtime_request.updated");
+        yield* harness.until(() => approvals().length > 0);
+        const pending = approvals()[0]!;
+        assert.equal(pending.threadId, harness.threadId);
+        assert.isNotNull(pending.runtimeRequest.providerTurnId);
+        yield* harness.runtime.interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId: pending.runtimeRequest.providerTurnId,
+        });
+        yield* harness.until(() =>
+          approvals().some((event) => event.runtimeRequest.status === "cancelled"),
+        );
+        yield* harness.firstTerminal;
+        yield* harness.awaitReplayExit;
+        assert.deepEqual(
+          approvals().map((event) => [event.runtimeRequest.id, event.runtimeRequest.status]),
+          [
+            [pending.runtimeRequest.id, "pending"],
+            [pending.runtimeRequest.id, "cancelled"],
+          ],
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   const rootCompletionIndex = interruptSubagentCommandTranscript.entries.findIndex(
     (entry) => entry.type === "emit_inbound" && entry.label === "turn/completed/root",
   );
@@ -12679,6 +12788,94 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
     reasoningEffort: "medium",
   });
+
+  it.effect.each([{ names: ["plugin_tools", "ucsd_map_distance"] }, { names: [] }])(
+    "preserves the managed parent's exact tool list $names through child resume and fork",
+    ({ names }) =>
+      Effect.gen(function* () {
+        const { spawned, rootFinished } = lateChildPrefix();
+        const { config } = CodexAdapterV2.codexThreadRuntimeParams({
+          mcpSession: undefined,
+          managedRoute: "frontier",
+        });
+        const start = spawned.map((entry) =>
+          entry.type === "expect_outbound" && entry.label === "thread/start"
+            ? { ...entry, frame: { id: 2, method: "thread/start", params: { config } } }
+            : entry,
+        );
+        const managedSession = (entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>) =>
+          makeCodexReplayHarness(
+            makeCodexReplayTranscript({ scenario: "managed-child-tool-inheritance", entries }),
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { allowedModels: [CODEX_TEST_MODEL_SELECTION.model] },
+          );
+        const harness = yield* managedSession([
+          ...start,
+          childTurnCompleted(RESUME_CHILD_TURN_1),
+          ...rootFinished,
+        ]);
+        const catalog = { dynamicToolNames: names, dynamicToolFingerprint: "parent-fingerprint" };
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: { ...harness.providerThread, ...catalog },
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("managed-child-tools"),
+            text: RESUME_PROMPT,
+          }),
+        );
+        yield* harness.firstTerminal;
+        const child = harness.events.findLast(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeThreadRef?.nativeId === RESUME_CHILD_THREAD,
+        );
+        if (child?.type !== "provider_thread.updated") return yield* Effect.die("No native child");
+        assert.deepInclude(child.providerThread, catalog);
+        const params = { threadId: RESUME_CHILD_THREAD, excludeTurns: true, config };
+        const fresh = yield* managedSession([
+          ...start.slice(0, 5),
+          { type: "expect_outbound", frame: { id: 3, method: "thread/resume", params } },
+          {
+            type: "emit_inbound",
+            frame: {
+              id: 3,
+              result: { thread: { id: RESUME_CHILD_THREAD, updatedAt: 1782622450 } },
+            },
+          },
+          { type: "expect_outbound", frame: { id: 4, method: "thread/fork", params } },
+          {
+            type: "emit_inbound",
+            frame: {
+              id: 4,
+              result: codexReplayThreadResult({
+                nativeThreadId: "forked-child",
+                forkedFromId: RESUME_CHILD_THREAD,
+              }),
+            },
+          },
+        ]);
+        const resumed = yield* fresh.runtime.resumeThread({ providerThread: child.providerThread });
+        const forked = yield* fresh.runtime.forkThread({
+          sourceProviderThread: resumed,
+          targetThreadId: ThreadId.make("forked-child"),
+        });
+        assert.deepInclude(resumed, catalog);
+        assert.deepInclude(forked, catalog);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   const errorCauseChainText = (error: unknown): string =>
     error instanceof Error ? `${error.message} ${errorCauseChainText(error.cause)}` : String(error);

@@ -4994,7 +4994,7 @@
   "9680c7179d324807": "Computer use · Ready",
   "eca74ee5a533719a": "Add what you want to do after {command}, for example: open Notes and create a note.",
   "32dd106a93879a97": "Could not check computer use",
-  "ba6f062665a28f75": "Open Settings > Maintenance to check permissions.",
+  "ea03b3fb00099e48": "Ouvrez Paramètres > Général pour vérifier les autorisations.",
   "170ab9bcffd26887": "Démarrez d’abord un fil Codex",
   "c9852e2500018a3c": "Envoyez un message avant de soumettre des commentaires.",
   "837c3082352db701": "Choisissez d’abord un projet",
@@ -9485,6 +9485,9 @@
   "9268a10862868fe5": "Rejouer l’aperçu de l’animation du panneau",
   "5e18f0df7636f315": "Clipboard API is unavailable while copying the device code.",
   "8c9399ee0458153d": "Failed to copy the device code to the clipboard.",
+  "c8721d008e2342a3": "Effectue des modifications",
+  "00a6d27366c85af8": "En pause jusqu’à la mise à jour du plugin",
+  "2730c8a5a3f15a73": "Non proposé sur cette connexion",
   "1c16849175c9fdd3": "Envoyer {signal}",
   "3e2c2cacab23110c": [
     "Envoyer ",
@@ -12164,6 +12167,8 @@
   "14914b47296ba6b7": "Plusieurs hôtes correspondent à cette destination SSH. Sélectionnez l’environnement pour modifier ses hôtes.",
   "e3ec7b94218b8fe7": "Expo Simulators",
   "608db1513cc8c165": "Jusqu’à {sessions, plural, one {{sessions} session} other {{sessions} sessions}} à la fois, chacune arrêtée après {maxMinutes} min ou {idleMinutes} min d’inactivité",
+  "612e26059e316af9": "Certains outils sont en pause",
+  "d5af430565d4a7c7": "Le service a changé. Ces outils nécessitent une mise à jour du plugin.",
   "28a4cd11ce51865e": "API personnalisée",
   "49c009661b1e91d6": "Vérification du statut du fournisseur",
   "9c52dc73cc75980f": "En attente des détails d’installation et d’authentification du serveur.",
@@ -13365,5 +13370,8 @@
   "c1db85b395bcbdcf": "Harness n'a pas pu vérifier cette mise à jour, elle n'a donc pas été installée. Vos fils et paramètres sont conservés.",
   "c738bf390d7a5062": "Réinstaller Harness",
   "a25ef497af7e6835": "Réinstaller",
-  "1f4e429b52dc4756": "Harness n'a pas pu vérifier cette mise à jour, elle n'a donc pas été installée. Réinstallez depuis le site TritonAI ; vos fils et paramètres sont conservés."
+  "1f4e429b52dc4756": "Harness n'a pas pu vérifier cette mise à jour, elle n'a donc pas été installée. Réinstallez depuis le site TritonAI ; vos fils et paramètres sont conservés.",
+  "23b90885b86b75bd": "Mode développeur",
+  "8fe86e427b40498e": "Afficher les commandes Git, les tickets, les pull requests, le terminal et les paramètres de développement. Les agents peuvent écrire et exécuter du code même si ce mode est désactivé.",
+  "6696edb7adb48d77": "git branches terminal gestion de versions tickets pull requests worktrees différences appareils simulateurs scripts"
 }

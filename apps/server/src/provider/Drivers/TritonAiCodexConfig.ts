@@ -22,6 +22,7 @@ export function resolveTritonAiCodexBaseUrl(env: NodeJS.ProcessEnv = process.env
 export function makeTritonAiCodexConfigArgs(
   env: NodeJS.ProcessEnv = process.env,
   headers: Readonly<Record<string, string>> = makeTritonAiClientHeaders(),
+  options: { readonly managedChat?: boolean } = {},
 ): string[] {
   const providerKey = `model_providers.${TRITONAI_CODEX_MODEL_PROVIDER_ID}`;
   const baseUrl = resolveTritonAiCodexBaseUrl(env);
@@ -47,10 +48,10 @@ export function makeTritonAiCodexConfigArgs(
     `${providerKey}.requires_openai_auth=false`,
     "--config",
     `${providerKey}.stream_idle_timeout_ms=300000`,
-    "--config",
-    "features.multi_agent=false",
-    "--config",
-    "features.multi_agent_v2=false",
+    // Only managed chat supplies the per-thread settings and agent-message proxy.
+    ...(options.managedChat
+      ? []
+      : ["--config", "features.multi_agent=false", "--config", "features.multi_agent_v2=false"]),
     // Preserve Harness's planning tool after Codex 0.152 changed its default.
     "--config",
     "tools.update_plan.enabled=true",

@@ -24,6 +24,7 @@ import type * as SchemaIssue from "effect/SchemaIssue";
 import type * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import {
   IntegrationProviderPublicError,
+  validateProviderStatus,
   type IntegrationInvocationContext,
   type IntegrationLifecycleContext,
   type IntegrationPackage,
@@ -60,7 +61,9 @@ interface PluginSdkSecretStore {
 
 interface PluginSdkProvider {
   readonly id: string;
-  status(context: PluginSdkOperationContext): Promise<IntegrationProviderStatus>;
+  status(
+    context: PluginSdkOperationContext & { readonly includeToolAvailability: true },
+  ): Promise<IntegrationProviderStatus>;
   prepare?(context: PluginSdkLifecycleContext): Promise<void>;
   connect?(
     capabilities: ReadonlyArray<string>,
@@ -180,34 +183,22 @@ function compileJsonSchema(schema: PluginJsonSchema): Schema.Decoder<unknown> {
 const decodeConnectResult = Schema.decodeUnknownPromise(IntegrationConnectResult);
 const decodePollResult = Schema.decodeUnknownPromise(IntegrationProviderPollResult);
 
-function validateStatusResult(value: unknown): IntegrationProviderStatus {
+function validateStatusResult(
+  value: unknown,
+  tools: ReadonlyArray<IntegrationProviderTool>,
+): IntegrationProviderStatus {
   const status = validateJsonValue(value, "Plugin SDK status");
-  if (!isRecord(status) || Object.keys(status).length !== 4) {
-    throw new Error("Plugin SDK status is invalid.");
-  }
-  const accountLabel =
-    typeof status.accountLabel === "string" ? status.accountLabel.trim() : status.accountLabel;
-  const message = typeof status.message === "string" ? status.message.trim() : status.message;
   if (
-    typeof status.state !== "string" ||
-    !["not_connected", "connecting", "connected", "error"].includes(status.state) ||
-    (accountLabel !== null && (typeof accountLabel !== "string" || accountLabel.length === 0)) ||
-    !Array.isArray(status.grantedCapabilities) ||
-    status.grantedCapabilities.some(
-      (capability) => typeof capability !== "string" || capability.trim().length === 0,
-    ) ||
-    (message !== null && (typeof message !== "string" || message.length === 0))
+    !isRecord(status) ||
+    Object.keys(status).length !== (Object.hasOwn(status, "unavailableTools") ? 5 : 4)
   ) {
     throw new Error("Plugin SDK status is invalid.");
   }
-  return {
-    state: status.state as IntegrationProviderStatus["state"],
-    accountLabel: accountLabel as string | null,
-    grantedCapabilities: [
-      ...new Set(status.grantedCapabilities.map((capability) => capability.trim())),
-    ],
-    message: message as string | null,
-  };
+  try {
+    return validateProviderStatus(status, tools);
+  } catch {
+    throw new Error("Plugin SDK status is invalid.");
+  }
 }
 
 function validateVoidResult(value: unknown): void {
@@ -326,7 +317,10 @@ function adaptProvider(
     id: provider.id,
     tools,
     status: (context) =>
-      invokeBoundary(() => provider.status(operationContext(context)), validateStatusResult),
+      invokeBoundary(
+        () => provider.status({ ...operationContext(context), includeToolAvailability: true }),
+        (value) => validateStatusResult(value, tools),
+      ),
     ...(provider.prepare
       ? {
           prepare: (context) =>

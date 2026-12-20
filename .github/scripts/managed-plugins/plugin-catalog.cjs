@@ -72,8 +72,19 @@ function assertCatalogComposition(catalog, composition, options = {}) {
     throw new Error("Prepared managed plugins do not match the approved catalog source.");
   }
   if (options.followRef) {
-    if (composition.source.ref !== approved.source.ref) {
+    if (
+      !approved.source.ref ||
+      !approved.source.ref.startsWith("refs/heads/") ||
+      composition.source.ref !== approved.source.ref
+    ) {
       throw new Error("Prepared managed plugins do not match the tracked catalog branch.");
+    }
+    if (
+      typeof options.expectedCommit !== "string" ||
+      !COMMIT.test(options.expectedCommit) ||
+      composition.source.commit !== options.expectedCommit
+    ) {
+      throw new Error("Prepared managed plugins do not match the resolved catalog commit.");
     }
   } else if (
     !allowedRefs.has(composition.source.ref) ||

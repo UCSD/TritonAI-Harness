@@ -1,4 +1,6 @@
 import type { IntegrationSummary } from "@t3tools/contracts";
+import { msg } from "gt-react";
+import { m, type MessageResolver } from "../../i18n/messages";
 
 type Capability = IntegrationSummary["capabilities"][number];
 
@@ -79,6 +81,7 @@ export type PluginSignInProgress = "none" | "starting" | "waiting" | "key";
 export function pluginStatus(
   integration: IntegrationSummary,
   signIn: PluginSignInProgress = "none",
+  resolve: MessageResolver = m,
 ): PluginStatus {
   const environment = selectedServiceEnvironment(integration);
   const onEnvironment = environment ? ` to ${environment.displayName}` : "";
@@ -173,6 +176,22 @@ export function pluginStatus(
       label: "Some access isn't working",
       detail: integration.statusMessage ?? `Unavailable: ${listNames(broken)}.`,
       action: integration.requiresConnection ? "reconnect" : null,
+    };
+  }
+  if (
+    integration.tools.some(
+      (tool) =>
+        tool.unavailableReason === "paused" &&
+        integration.capabilities.some(
+          (capability) => capability.available && tool.capabilities.includes(capability.id),
+        ),
+    )
+  ) {
+    return {
+      tone: "attention",
+      label: resolve(msg("Some tools are paused")),
+      detail: resolve(msg("The service changed. These tools need a plugin update.")),
+      action: null,
     };
   }
   return {

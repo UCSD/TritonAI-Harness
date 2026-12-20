@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import type {
   EditorId,
   EnvironmentId,
@@ -36,9 +37,10 @@ import {
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useServerConfigs } from "../../state/entities";
+import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
+import { ThreadDetailsIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -98,7 +100,10 @@ interface ThreadDetailsPanelProps extends Pick<
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const visible = useClientSettings(resolveThreadDetailsVisibility);
+  const developerMode = useDeveloperMode();
+  const visible = useClientSettings((settings) =>
+    resolveThreadDetailsVisibility(settings, developerMode),
+  );
   const gt = useGT();
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
@@ -106,6 +111,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
+  const linkedThread = useQuietThreadShell(developerMode || props.draftId ? null : activeThreadRef);
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
@@ -189,8 +195,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
-          // Without a branch selector, linked pull requests still need somewhere to show.
-          pullRequests: !(offersGit && folderIsRepo) && visible.branch,
+          // Keep links to work already attached to a thread when the branch selector is hidden.
+          pullRequests: developerMode
+            ? !(offersGit && folderIsRepo) && visible.branch
+            : Boolean(linkedThread?.pullRequests?.length),
+          issues: linkedThread?.issues,
           // A plain folder that tracks repositories is not asked to become one itself.
           git:
             offersGit &&
@@ -256,7 +265,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </ThreadDetailsSection>
               ) : null}
 
-              {show.branch || show.pullRequests || show.git || show.repositories ? (
+              {show.branch ||
+              show.pullRequests ||
+              show.issues?.length ||
+              show.git ||
+              show.repositories ? (
                 <ThreadDetailsSection
                   headingId="thread-details-version-control-heading"
                   title={gt("Version Control")}
@@ -273,6 +286,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         project={project}
                         composerTarget={props.composerDraftTarget}
                       />
+                    ) : null}
+                    {show.issues?.length ? (
+                      <ThreadDetailsIssueRows links={show.issues} threadRef={activeThreadRef} />
                     ) : null}
                     {show.git && props.gitCwd ? (
                       <GitActionsControl

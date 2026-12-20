@@ -59,6 +59,13 @@ const environments = [
 describe("pluginStatus", () => {
   it.each([
     {
+      name: "a paused tool needs a plugin update without asking the user to reconnect",
+      input: plugin({
+        tools: [{ ...plugin().tools[0]!, available: false, unavailableReason: "paused" }],
+      }),
+      expected: { tone: "attention", label: "Some tools are paused", action: null },
+    },
+    {
       name: "an off plugin offers one press to turn on and sign in",
       input: plugin({ enabled: false, connectionState: "not_connected" }),
       expected: { tone: "off", action: "connect" },
