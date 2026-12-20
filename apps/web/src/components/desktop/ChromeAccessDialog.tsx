@@ -52,7 +52,7 @@ export function ChromePendingAccessBadge() {
   );
   return count > 0 ? (
     <span className="rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-foreground">
-      {gt("Pending website requests: {count}", { count: count })}
+      {gt("Pending website requests: {count}", { count })}
     </span>
   ) : null;
 }
@@ -77,11 +77,10 @@ function useChromeAccess() {
       await bridge.changeChromeAccess(change);
     } catch {
       setFailed(true);
-    } finally {
-      await refresh();
-      sending.current = false;
-      setBusy(false);
     }
+    await refresh();
+    sending.current = false;
+    setBusy(false);
   };
   const error = failed ? (
     <p role="alert" className="text-sm text-destructive">
