@@ -86,6 +86,65 @@ const fixture = Effect.fn(function* (status = 200, holdOpen = false) {
   };
 });
 
+// Codex 0.179 sends both the fresh child's task and its reply as agent_message.
+it.effect("forwards native agent tasks and replies through both managed gateway routes", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const gateway = yield* startProxy(
+      f.upstream,
+      {},
+      {
+        translateAgentMessages: true,
+        translateToolSearch: (model) => model === "api-default",
+      },
+    );
+    const header = {
+      type: "input_text",
+      text: "Message Type: NEW_TASK\nSender: /root\nPayload:\n",
+    };
+    const task = {
+      type: "agent_message",
+      id: "amsg_task",
+      author: "/root",
+      recipient: "/root/child",
+      content: [header, { type: "encrypted_content", encrypted_content: "Find the marker." }],
+    };
+    const reply = {
+      type: "agent_message",
+      author: "/root/child",
+      recipient: "/root",
+      content: [
+        {
+          type: "input_text",
+          text: "Message Type: FINAL_ANSWER\nSender: /root/child\nPayload:\nFound it.",
+        },
+      ],
+    };
+    const reasoning = { type: "reasoning", encrypted_content: "opaque", summary: [] };
+    for (const model of ["api-default", "custom-frontier"]) {
+      for (const path of ["responses", "responses/compact"]) {
+        const body = { model, tools: [], input: [task, reasoning, reply] };
+        yield* post(gateway.baseUrl + "/" + path, body);
+        expect(f.received.at(-1)?.body).toEqual({
+          model,
+          tools: [],
+          input: [
+            {
+              type: "message",
+              role: "user",
+              content: [header, { type: "input_text", text: "Find the marker." }],
+            },
+            reasoning,
+            { type: "message", role: "user", content: reply.content },
+          ],
+        });
+        yield* post(f.baseUrl + "/" + path, body);
+        expect(f.received.at(-1)?.body).toEqual(body);
+      }
+    }
+  }).pipe(Effect.scoped),
+);
+
 // regression: #257 fix(codex): cap computer-use requests at four images
 describe("TritonAI image request budget", () => {
   it("shares four image slots across attachments and tool outputs without losing text or call IDs", () => {

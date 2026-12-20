@@ -18,7 +18,6 @@ function configValues(args: ReadonlyArray<string>): ReadonlyArray<string> {
 }
 
 describe("TritonAiCodexConfig", () => {
-  // Keep planning enabled and route plugin-aware subagents through Harness.
   it("builds Codex config overrides for the UCSD provider", () => {
     const values = configValues(
       makeTritonAiCodexConfigArgs({
@@ -40,5 +39,14 @@ describe("TritonAiCodexConfig", () => {
       "features.multi_agent_v2=false",
       "tools.update_plan.enabled=true",
     ]);
+  });
+
+  it("leaves native subagent settings to the thread only for managed chat", () => {
+    const chat = configValues(makeTritonAiCodexConfigArgs({}, {}, { managedChat: true }));
+    const background = configValues(makeTritonAiCodexConfigArgs({}, {}));
+    NodeAssert.deepStrictEqual(
+      chat,
+      background.filter((value) => !value.startsWith("features.multi_agent")),
+    );
   });
 });
