@@ -44,6 +44,14 @@ function serializeSettings(task) {
   return run;
 }
 
+async function reconnectWithSettings(update) {
+  // Serialize the writes only. Disconnect must be able to invalidate a slow
+  // settings read or native pairing response via connectionGeneration.
+  await serializeSettings(update);
+  await connect();
+  return connectionInfo();
+}
+
 function connectionInfo() {
   return {
     state: connectionState,
@@ -266,17 +274,15 @@ async function handleMessage(message) {
   if (message?.type === 'access.allowAll') { await access.setAllowAll(message.enabled); await badge(); return connectionInfo(); }
   if (message?.type === 'connect.auto') {
     if (!NATIVE_HOST_NAME) throw new Error('Automatic pairing is not configured in this build.');
-    return serializeSettings(async () => {
+    return reconnectWithSettings(async () => {
       const { bridgeSettings: old } = await chrome.storage.local.get(SETTINGS_KEY);
       retryDelayMs = 5000;
       await disconnect();
       await chrome.storage.local.set({ [SETTINGS_KEY]: { ...old, mode: 'auto', enabled: true, port: DEFAULT_PORT } });
-      await connect();
-      return connectionInfo();
     });
   }
   if (message?.type === 'connect') {
-    return serializeSettings(async () => {
+    return reconnectWithSettings(async () => {
       const port = Number(message.port);
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Use a port between 1024 and 65535.');
       const { bridgeSettings: old } = await chrome.storage.local.get(SETTINGS_KEY);
@@ -286,16 +292,13 @@ async function handleMessage(message) {
           retryDelayMs = 5000;
           await disconnect();
           await chrome.storage.local.set({ [SETTINGS_KEY]: { ...old, mode: 'auto', enabled: true, port: DEFAULT_PORT } });
-          await connect();
-          return connectionInfo();
+          return;
         }
         throw new Error('Paste the pairing token printed by the local bridge.');
       }
       retryDelayMs = 5000;
       await disconnect();
       await chrome.storage.local.set({ [SETTINGS_KEY]: { mode: 'manual', port, token, enabled: true } });
-      await connect();
-      return connectionInfo();
     });
   }
   if (message?.type === 'disconnect') {

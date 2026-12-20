@@ -7,9 +7,18 @@ async function request(message) {
 function error(message) { $('error').textContent = message || ''; $('error').hidden = !message; }
 let lastRender = '';
 let lastAccessRender = '';
-function actionButton(label, message, style = 'secondary') {
+function actionButton(label, message, style = 'secondary', confirmation) {
   const button = document.createElement('button'); button.type = 'button'; button.className = style; button.textContent = label;
-  button.addEventListener('click', async () => { button.disabled = true; await perform(message); button.disabled = false; });
+  button.addEventListener('click', async event => {
+    // A double click must not approve the next request as it moves into place.
+    if (confirmation && event.detail > 1) return;
+    button.disabled = true;
+    if (await perform(message) && confirmation) {
+      $('access-result').textContent = confirmation;
+      $('access-result').hidden = false;
+    }
+    button.disabled = false;
+  });
   return button;
 }
 function accessCard(origin, description) {
@@ -19,6 +28,40 @@ function accessCard(origin, description) {
   const actions = document.createElement('div'); actions.className = 'actions'; card.append(heading, detail, actions);
   return { card, actions };
 }
+function requestCard({ origin, sessionId, capability, taskName }) {
+  const debug = capability === 'debug';
+  const common = { origin, sessionId, capability };
+  const card = document.createElement('article');
+  card.className = 'task site-card request';
+  const title = document.createElement('h2');
+  title.textContent = debug ? 'Allow debugging?' : 'Allow website access?';
+  const site = document.createElement('strong');
+  site.textContent = origin;
+  const task = document.createElement('p');
+  const name = document.createElement('bdi');
+  name.textContent = taskName;
+  task.append('Task: ', name);
+  const explanation = document.createElement('p');
+  explanation.textContent = debug
+    ? 'Debugging can expose sensitive activity. CPU profiles can include other pages sharing this renderer. Use an isolated profile for sensitive work.'
+    : 'The agent can read and act on this site using your sign-in. It must retry the action after approval.';
+
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const kind = debug ? 'Debugging' : 'Access';
+  actions.append(
+    actionButton('Allow for this task', { type: 'access.grant', ...common, scope: 'once' }, '',
+      `${kind} allowed for this task on ${origin}. The agent can now retry.`),
+    actionButton('Always block', { type: 'access.block', ...common }, 'danger', `${kind} blocked on ${origin}.`),
+  );
+  const more = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Allow for future tasks';
+  more.append(summary, actionButton('Always allow', { type: 'access.grant', ...common, scope: 'always' },
+    'secondary', `${kind} allowed on ${origin} for this and future tasks.`));
+  card.append(title, site, task, explanation, actions, more);
+  return card;
+}
 function renderAccess(state) {
   const access = state.access;
   if (!access) return;
@@ -27,23 +70,10 @@ function renderAccess(state) {
   const next = JSON.stringify([access, state.sessions.map(session => [session.sessionId, session.name])]);
   if (next === lastAccessRender) return; lastAccessRender = next;
   $('access-requests').replaceChildren(); $('saved-sites').replaceChildren(); $('temporary-sites').replaceChildren();
-  $('requests-empty').hidden = access.pending.length > 0;
+  $('access-result').hidden = true;
   $('sites-empty').hidden = access.sites.length > 0;
   $('temporary-title').hidden = !access.once.length;
-  for (const request of access.pending) {
-    const kind = request.capability === 'debug' ? 'debugging access' : 'browser access';
-    const { card, actions } = accessCard(request.origin, `${request.taskName} requests ${kind}. Approving lets the agent try again; it does not repeat the blocked action.`);
-    const common = { origin: request.origin, sessionId: request.sessionId, capability: request.capability };
-    actions.append(
-      actionButton('Allow for this task', { type: 'access.grant', ...common, scope: 'once' }, ''),
-      actionButton('Always allow', { type: 'access.grant', ...common, scope: 'always' }),
-      actionButton('Block', { type: 'access.block', ...common }, 'danger'),
-    );
-    if (request.capability === 'debug') {
-      const explanation = document.createElement('p'); explanation.className = 'hint'; explanation.textContent = 'Debugging can expose sensitive page activity. CPU profiles can include other contexts sharing this page’s renderer. Use an isolated browser profile for sensitive work.'; card.insertBefore(explanation, actions);
-    }
-    $('access-requests').append(card);
-  }
+  for (const pending of access.pending) $('access-requests').append(requestCard(pending));
   for (const site of access.sites) {
     const ordinary = { allow: 'Allowed', block: 'Blocked', ask: 'Ask first' }[site.ordinary];
     const debug = { allow: 'allowed', block: 'blocked', ask: 'ask first' }[site.debug];
@@ -110,7 +140,10 @@ function render(state) {
     card.append(name, info, actions); $('sessions').append(card);
   }
 }
-async function perform(message) { try { error(''); render(await request(message)); } catch (failure) { error(failure.message); } }
+async function perform(message) {
+  try { error(''); render(await request(message)); return true; }
+  catch (failure) { error(failure.message); return false; }
+}
 $('auto-connect')?.addEventListener('click', () => perform({ type: 'connect.auto' }));
 $('auto-disconnect')?.addEventListener('click', () => perform({ type: 'disconnect' }));
 $('connect-form').addEventListener('submit', async event => {

@@ -5,12 +5,13 @@
   <header><img class="brand" src="brand-icon.png" width="64" height="64" alt=""><div><h1>TritonAI Browser</h1><p>Your Chrome, connected locally</p></div></header>
   <main>
     <p id="status" role="status" aria-live="polite">Checking connection…</p><p id="error" role="alert" hidden></p>
+    <p id="access-warning" class="warning" role="status" hidden></p>
+    <p id="access-result" role="status" hidden></p>
+    <div id="access-requests" aria-live="polite"></div>
     <section aria-labelledby="tasks-title"><h2 id="tasks-title">Browser tasks</h2><div id="sessions"></div></section>
     <button id="stop-all" class="danger" type="button">Stop all tasks</button>
     <section aria-labelledby="access-title"><h2 id="access-title">Website access</h2>
       <p class="hint">New websites require your approval. Permissions cover the exact scheme, hostname and port shown. Existing page actions are never replayed after approval.</p>
-      <p id="access-warning" class="warning" role="status" hidden></p>
-      <h3>Requests from agents</h3><p id="requests-empty" class="hint">No websites are awaiting approval.</p><div id="access-requests" aria-live="polite"></div>
       <h3 id="temporary-title" hidden>Allowed for active tasks</h3><div id="temporary-sites"></div>
       <h3>Saved websites</h3><p id="sites-empty" class="hint">No saved website permissions.</p><div id="saved-sites"></div>
       <form id="site-form">
