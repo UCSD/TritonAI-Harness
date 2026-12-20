@@ -41,8 +41,7 @@ const shared = {
 };
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
-  description:
-    "Read this server's identity and preferences. Providers and models: `orchestrator_capabilities`.",
+  description: "Server info/settings. Providers/models: orchestrator_capabilities.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
@@ -57,7 +56,7 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment-wide preferences. Set developerMode true or false only when asked to show or hide developer controls. Coding tasks work either way. Requires full access in default interaction mode. If denied, direct the user to Settings → Developer Mode. Omitted fields are unchanged; `customInstructions: ''` clears it.",
+    "Patch settings (full-access/default). '' clears customInstructions. Set developerMode (UI only) when asked. Denied? Settings > Developer Mode.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
