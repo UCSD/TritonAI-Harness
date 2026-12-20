@@ -5,6 +5,7 @@ import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -16,8 +17,30 @@ import * as ChromeBrowserService from "./ChromeBrowserService.ts";
 const THREAD_ID = ThreadId.make("thread-chrome-int-1");
 const TEST_TOKEN = "a".repeat(48);
 
+function respondToProbe(
+  req: NodeHttp.IncomingMessage,
+  res: NodeHttp.ServerResponse,
+  mode: "valid" | "invalid" | "close" = "valid",
+) {
+  if (req.method !== "HEAD" || req.url !== "/auth") return false;
+  const nonce = req.headers["x-tritonai-nonce"];
+  assert.isUndefined(req.headers.authorization);
+  assert.isString(nonce);
+  const proof = NodeCrypto.createHmac("sha256", TEST_TOKEN)
+    .update("chrome-http:" + nonce)
+    .digest("hex");
+  res.writeHead(204, {
+    "x-tritonai-proof": mode === "invalid" ? "0".repeat(64) : proof,
+    ...(mode === "close" ? { connection: "close" } : {}),
+  });
+  res.end();
+  return true;
+}
+
 async function startFakeBridge() {
   const profile = {
+    proof: "valid" as "valid" | "invalid" | "close",
+    authenticated: 0,
     id: "fe581a8a-06c3-42b1-9bd6-89a6e72ec9af",
     sessions: [] as Array<{ sessionId: string; ended?: boolean }>,
     endResult: { closed: [], released: [], retained: [], errors: [] } as Record<string, unknown>,
@@ -29,6 +52,8 @@ async function startFakeBridge() {
   }> = [];
 
   const server = NodeHttp.createServer((req, res) => {
+    if (respondToProbe(req, res, profile.proof)) return;
+    profile.authenticated++;
     if (req.headers.authorization !== `Bearer ${TEST_TOKEN}`) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Bad token" } }));
@@ -152,7 +177,7 @@ it.effect(
         yield* Effect.promise(async () => {
           await NodeFSP.writeFile(
             bridgeFile,
-            JSON.stringify({ port: bridge.port, token: TEST_TOKEN }),
+            JSON.stringify({ port: bridge.port, httpToken: TEST_TOKEN }),
             { mode: 0o600 },
           );
           await NodeFSP.chmod(bridgeFile, 0o600);
@@ -170,6 +195,19 @@ it.effect(
           const service = yield* ChromeBrowserService.ChromeBrowserService;
           assert.isTrue(yield* service.isConfigured);
 
+          for (const proof of ["invalid", "close"] as const) {
+            bridge.profile.proof = proof;
+            const attempt = yield* Effect.result(
+              service.execute({
+                threadId: THREAD_ID,
+                operation: "tabs.list",
+              }),
+            );
+            assert(Result.isFailure(attempt));
+            assert.equal(bridge.profile.authenticated, 0);
+            assert.isEmpty(bridge.received);
+          }
+          bridge.profile.proof = "valid";
           const openResult = yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "Check orders",
@@ -318,6 +356,7 @@ it.effect(
       let disconnected = false;
 
       const server = NodeHttp.createServer((req, res) => {
+        if (respondToProbe(req, res)) return;
         if (req.headers.authorization !== `Bearer ${TEST_TOKEN}`) {
           res.writeHead(401, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Bad token" } }));
@@ -422,7 +461,7 @@ it.effect(
 
       try {
         yield* Effect.promise(async () => {
-          await NodeFSP.writeFile(bridgeFile, JSON.stringify({ port, token: TEST_TOKEN }), {
+          await NodeFSP.writeFile(bridgeFile, JSON.stringify({ port, httpToken: TEST_TOKEN }), {
             mode: 0o600,
           });
           await NodeFSP.chmod(bridgeFile, 0o600);
@@ -710,9 +749,13 @@ it.effect(
         bridge.received.filter((r) => r.operation === "session.end").map((r) => r.sessionId);
       try {
         yield* Effect.promise(() =>
-          NodeFSP.writeFile(bridgeFile, JSON.stringify({ port: bridge.port, token: TEST_TOKEN }), {
-            mode: 0o600,
-          }),
+          NodeFSP.writeFile(
+            bridgeFile,
+            JSON.stringify({ port: bridge.port, httpToken: TEST_TOKEN }),
+            {
+              mode: 0o600,
+            },
+          ),
         );
         yield* Effect.gen(function* () {
           const service = yield* ChromeBrowserService.ChromeBrowserService;
@@ -768,4 +811,57 @@ it.effect(
         yield* Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }));
       }
     }),
+);
+
+it.effect("restores a full 4096-entry cleanup queue with owner tags", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-cleanup-limit-")),
+    );
+    const bridge = yield* Effect.promise(startFakeBridge);
+    const file = NodePath.join(dir, "chrome-browser-cleanup.json");
+    const bridgeFile = NodePath.join(dir, "chrome-browser-bridge.json");
+    try {
+      const records = Array.from(
+        { length: 4096 },
+        (_, i) =>
+          ["t3-" + "a".repeat(20) + "-" + i.toString(16).padStart(8, "0"), "b".repeat(64)] as const,
+      );
+      const target = records.at(-1)?.[0];
+      assert.isDefined(target);
+      bridge.profile.sessions = [{ sessionId: target }];
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(file, JSON.stringify(records), { mode: 0o600 });
+        await NodeFSP.writeFile(
+          bridgeFile,
+          JSON.stringify({ port: bridge.port, httpToken: TEST_TOKEN }),
+          { mode: 0o600 },
+        );
+      });
+      const layer = ChromeBrowserService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(process.cwd(), dir, {
+            chromeBrowserBridgeFile: bridgeFile,
+            stateDir: dir,
+          }).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ChromeBrowserService.ChromeBrowserService;
+        yield* service.status(THREAD_ID, { includeTabs: false });
+        yield* Effect.promise(async () => {
+          await expect
+            .poll(async () => JSON.parse(await NodeFSP.readFile(file, "utf8")).length)
+            .toEqual(4095);
+        });
+        assert.deepEqual(
+          bridge.received.filter((r) => r.operation === "session.end").map((r) => r.sessionId),
+          [target],
+        );
+      }).pipe(Effect.provide(layer));
+    } finally {
+      yield* Effect.promise(bridge.close);
+      yield* Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }));
+    }
+  }),
 );

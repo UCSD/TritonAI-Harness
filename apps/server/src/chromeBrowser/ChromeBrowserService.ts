@@ -25,7 +25,7 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 interface BridgeConnection {
   readonly port: number;
-  readonly token: string;
+  readonly httpToken: string;
 }
 
 interface SessionSource {
@@ -57,6 +57,10 @@ interface ThreadChromeSessionSnapshot extends SessionSource {
 
 const MAX_ACKNOWLEDGED_STOP_THREADS = 256;
 const MAX_ACKNOWLEDGED_STOPS_PER_THREAD = 256;
+const MAX_PENDING_CLEANUPS = 4096;
+// A cleanup record contains a 32-character task ID, a 64-character owner
+// tag and JSON punctuation. Leave room for every record and the final newline.
+const MAX_CLEANUP_BYTES = MAX_PENDING_CLEANUPS * 128;
 
 function hasUnacknowledgedStoppedSession(
   stoppedIds: ReadonlyArray<string>,
@@ -67,7 +71,11 @@ function hasUnacknowledgedStoppedSession(
   return stoppedIds.some((sessionId) => !acknowledgedStoppedIds.has(sessionId));
 }
 
-async function readPrivateState(filePath: string, platform: NodeJS.Platform): Promise<unknown> {
+async function readPrivateState(
+  filePath: string,
+  platform: NodeJS.Platform,
+  maxBytes = 262144,
+): Promise<unknown> {
   try {
     const handle = await NodeFSP.open(
       filePath,
@@ -75,7 +83,7 @@ async function readPrivateState(filePath: string, platform: NodeJS.Platform): Pr
     );
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > 262144) return null;
+      if (!stat.isFile() || stat.size > maxBytes) return null;
       if (platform !== "win32" && (stat.mode & 0o077) !== 0) return null;
       const parsed: unknown = JSON.parse(await handle.readFile("utf8"));
       return parsed;
@@ -166,14 +174,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validBridgeConnection(value: unknown): value is BridgeConnection {
   if (!isRecord(value)) return false;
-  const { port, token } = value;
+  const { port, httpToken } = value;
   return (
     typeof port === "number" &&
     Number.isInteger(port) &&
     port > 0 &&
     port <= 65535 &&
-    typeof token === "string" &&
-    /^[\x21-\x7e]{32,256}$/u.test(token)
+    typeof httpToken === "string" &&
+    /^[\x21-\x7e]{32,256}$/u.test(httpToken)
   );
 }
 
@@ -239,6 +247,63 @@ function formatBridgeError(code: string, message: string): ChromeBrowserToolErro
   return new ChromeBrowserToolError({ code, message });
 }
 
+function authenticateBridge(
+  connection: BridgeConnection,
+  agent: NodeHttp.Agent,
+  timeoutMs: number,
+) {
+  return Effect.callback<NodeHttp.IncomingMessage["socket"], ChromeBrowserToolError>((resume) => {
+    const nonce = NodeCrypto.randomBytes(32).toString("hex");
+    const expected = NodeCrypto.createHmac("sha256", connection.httpToken)
+      .update("chrome-http:" + nonce)
+      .digest();
+    const fail = () =>
+      resume(
+        Effect.fail(
+          new ChromeBrowserToolError({
+            code: "BRIDGE_UNREACHABLE",
+            message: "Could not verify the local Chrome bridge. Reconnect Chrome in Harness.",
+          }),
+        ),
+      );
+    const probe = NodeHttp.request(
+      {
+        agent,
+        host: "127.0.0.1",
+        port: connection.port,
+        method: "HEAD",
+        path: "/auth",
+        headers: { "x-tritonai-nonce": nonce },
+        timeout: Math.min(timeoutMs, 2500),
+      },
+      (response) => {
+        const socket = response.socket;
+        const proof = response.headers["x-tritonai-proof"];
+        response.on("error", fail);
+        response.on("end", () => {
+          if (
+            response.statusCode !== 204 ||
+            typeof proof !== "string" ||
+            !/^[0-9a-f]{64}$/u.test(proof) ||
+            !NodeCrypto.timingSafeEqual(expected, Buffer.from(proof, "hex"))
+          ) {
+            fail();
+            return;
+          }
+          resume(Effect.succeed(socket));
+        });
+        response.resume();
+      },
+    );
+    probe.on("timeout", () => probe.destroy(new Error("Bridge verification timed out.")));
+    probe.on("error", fail);
+    probe.end();
+    return Effect.sync(() => {
+      probe.destroy();
+    });
+  });
+}
+
 function callBridgeHttp(
   connection: BridgeConnection,
   method: "GET" | "POST",
@@ -247,24 +312,47 @@ function callBridgeHttp(
   timeoutMs = 60_000,
   source?: SessionSource,
 ): Effect.Effect<unknown, ChromeBrowserToolError> {
+  // A crash can leave the pointer behind. Prove the desktop is present on
+  // this exact socket before sending a credential or any tool arguments.
+  return Effect.acquireUseRelease(
+    Effect.sync(() => new NodeHttp.Agent({ keepAlive: true, maxSockets: 1 })),
+    (agent) =>
+      authenticateBridge(connection, agent, timeoutMs).pipe(
+        Effect.flatMap((verified) =>
+          callVerifiedBridge(connection, agent, verified, method, path, body, timeoutMs, source),
+        ),
+      ),
+    (agent) => Effect.sync(() => agent.destroy()),
+  );
+}
+
+function callVerifiedBridge(
+  connection: BridgeConnection,
+  agent: NodeHttp.Agent,
+  verified: NodeHttp.IncomingMessage["socket"],
+  method: "GET" | "POST",
+  path: string,
+  body: unknown,
+  timeoutMs: number,
+  source?: SessionSource,
+) {
   return Effect.callback<unknown, ChromeBrowserToolError>((resume) => {
     const payload = body === undefined ? undefined : encodeJson(body);
     const request = NodeHttp.request(
       {
+        agent,
         host: "127.0.0.1",
         port: connection.port,
         method,
         path,
         timeout: timeoutMs,
-        headers: {
-          authorization: `Bearer ${connection.token}`,
-          ...(payload === undefined
+        headers:
+          payload === undefined
             ? {}
             : {
                 "content-type": "application/json",
                 "content-length": Buffer.byteLength(payload),
-              }),
-        },
+              },
       },
       (response) => {
         const chunks: Buffer[] = [];
@@ -361,8 +449,14 @@ function callBridgeHttp(
         ),
       );
     });
-    if (payload !== undefined) request.write(payload);
-    request.end();
+    request.once("socket", (socket) => {
+      if (socket !== verified || socket.destroyed) {
+        request.destroy(new Error("Chrome bridge socket changed after verification."));
+        return;
+      }
+      request.setHeader("authorization", `Bearer ${connection.httpToken}`);
+      request.end(payload);
+    });
     return Effect.sync(() => {
       request.destroy();
     });
@@ -428,10 +522,12 @@ const make = Effect.gen(function* () {
   const persistSemaphore = yield* Semaphore.make(1);
   // Keep only opaque task IDs. Tab IDs and page data belong to the extension.
   const cleanupPath = NodePath.join(config.stateDir, "chrome-browser-cleanup.json");
-  const saved = yield* Effect.promise(() => readPrivateState(cleanupPath, platform));
+  const saved = yield* Effect.promise(() =>
+    readPrivateState(cleanupPath, platform, MAX_CLEANUP_BYTES),
+  );
   const restored = new Map<string, string | undefined>();
   if (Array.isArray(saved)) {
-    for (const entry of saved.slice(-4096)) {
+    for (const entry of saved.slice(-MAX_PENDING_CLEANUPS)) {
       const [id, owner] = Array.isArray(entry) ? entry : [entry];
       if (typeof id !== "string" || !/^t3-[a-f0-9]{20}(?:-[a-f0-9]{8})?$/u.test(id)) continue;
       restored.set(
@@ -751,7 +847,7 @@ const make = Effect.gen(function* () {
         if (current.has(sessionId) === pending) return;
         const next = new Map(current);
         if (pending) {
-          if (next.size >= 4096) {
+          if (next.size >= MAX_PENDING_CLEANUPS) {
             const oldest = next.keys().next().value;
             if (oldest !== undefined) next.delete(oldest);
           }

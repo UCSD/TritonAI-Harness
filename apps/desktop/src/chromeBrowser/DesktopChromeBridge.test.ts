@@ -153,7 +153,7 @@ describe("DesktopChromeBridge", () => {
         const response = await httpJson(bridge.port, {
           method: "POST",
           path: "/command",
-          token: bridge.token,
+          token: bridge.httpToken,
           body,
         });
         assert.equal(response.status, 400);
@@ -182,10 +182,17 @@ describe("DesktopChromeBridge", () => {
       const noAuth = await httpJson(bridge.port, { method: "GET", path: "/status" });
       assert.equal(noAuth.status, 401);
 
-      const webOrigin = await httpJson(bridge.port, {
+      const manual = await httpJson(bridge.port, {
         method: "GET",
         path: "/status",
         token: bridge.token,
+      });
+      assert.equal(manual.status, 401);
+
+      const webOrigin = await httpJson(bridge.port, {
+        method: "GET",
+        path: "/status",
+        token: bridge.httpToken,
         origin: "https://evil.example",
       });
       assert.equal(webOrigin.status, 403);
@@ -193,7 +200,7 @@ describe("DesktopChromeBridge", () => {
       const badHost = await httpJson(bridge.port, {
         method: "GET",
         path: "/status",
-        token: bridge.token,
+        token: bridge.httpToken,
         host: "evil.example:43188",
       });
       assert.equal(badHost.status, 403);
@@ -201,7 +208,7 @@ describe("DesktopChromeBridge", () => {
       const ok = await httpJson(bridge.port, {
         method: "GET",
         path: "/status",
-        token: bridge.token,
+        token: bridge.httpToken,
       });
       assert.equal(ok.status, 200);
       assert.deepEqual(ok.body, {
@@ -256,7 +263,7 @@ describe("DesktopChromeBridge", () => {
       const listed = await httpJson(bridge.port, {
         method: "POST",
         path: "/command",
-        token: bridge.token,
+        token: bridge.httpToken,
         body: { sessionId: "thread-1", operation: "tabs.list", args: {} },
       });
       assert.equal(listed.status, 200);
@@ -265,7 +272,7 @@ describe("DesktopChromeBridge", () => {
       const disconnected = await httpJson(bridge.port, {
         method: "POST",
         path: "/command",
-        token: bridge.token,
+        token: bridge.httpToken,
         body: { sessionId: "thread-1", operation: "page.click", args: { tabId: 1, ref: "r1" } },
       });
       assert.equal(disconnected.status, 503);
@@ -391,6 +398,24 @@ describe("DesktopChromeBridge", () => {
               );
               assert.isTrue(stableManifestExists);
 
+              const readRuntime = () =>
+                Effect.promise(
+                  async () =>
+                    JSON.parse(await NodeFSP.readFile(bridge.runtimeBridgeFilePath, "utf8")) as {
+                      httpToken: string;
+                      token?: string;
+                    },
+                );
+              const first = yield* readRuntime();
+              const manual = yield* bridge.getPairingDetails;
+              assert.isUndefined(first.token);
+              assert.isString(first.httpToken);
+              assert.notEqual(first.httpToken, manual?.token);
+              yield* bridge.stop;
+              yield* bridge.start;
+              const second = yield* readRuntime();
+              assert.notEqual(second.httpToken, first.httpToken);
+              assert.equal((yield* bridge.getPairingDetails)?.token, manual?.token);
               yield* bridge.stop;
               const stoppedState = yield* bridge.getState(false);
               assert.isFalse(stoppedState.running);

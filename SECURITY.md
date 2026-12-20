@@ -128,6 +128,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 
 Enabling the desktop Chrome bridge allows Chrome-capable threads to discover non-private tab titles and URLs, including query strings, before a site decision. That metadata may reach the selected model provider. Claiming a tab or reading or changing a page requires website access. Debugging requires a separate grant.
 
+The server and the native pairing helper verify the desktop on the same loopback connection before sending credentials, browser commands or pairing requests. The HTTP credential changes on every bridge start. The persistent manual pairing code cannot authorize HTTP requests.
+
 Only the locally paired Harness desktop submits decisions. The [Chrome approval boundary](docs/internals/04_environment-auth.md#chrome-website-decisions) describes how the desktop, server and extension enforce this restriction.
 
 ## Where enforcement lives

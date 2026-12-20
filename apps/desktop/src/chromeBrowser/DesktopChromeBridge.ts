@@ -177,6 +177,7 @@ interface ChromeBridgeCommand {
 
 export interface RunningChromeBridge {
   readonly port: number;
+  readonly httpToken: string;
   readonly token: string;
   readonly getAccess: () => DesktopChromeAccessState | null;
   readonly changeAccess: (change: DesktopChromeAccessChange) => Promise<void>;
@@ -307,7 +308,7 @@ async function readJson(request: NodeHttp.IncomingMessage): Promise<unknown> {
 
 async function writePrivateJsonFile(
   filePath: string,
-  payload: PersistedConnection,
+  payload: PersistedConnection | { readonly port: number; readonly httpToken: string },
   platform: NodeJS.Platform,
 ): Promise<void> {
   const directory = NodePath.dirname(filePath);
@@ -383,8 +384,11 @@ export async function startChromeBridgeServer(
   if (!validToken(token)) {
     throw bridgeProtocolError("INVALID_TOKEN", "Invalid browser bridge token.");
   }
-  const secret = Buffer.from(token);
-  const authorized = (candidate: unknown): boolean => {
+  // Manual extension pairing survives relaunch. Runtime HTTP access does not.
+  const httpToken = NodeCrypto.randomBytes(32).toString("base64url");
+  const manualSecret = Buffer.from(token);
+  const httpSecret = Buffer.from(httpToken);
+  const authorized = (candidate: unknown, secret: Buffer): boolean => {
     if (typeof candidate !== "string" || candidate.length > 256) return false;
     const supplied = Buffer.from(candidate);
     return supplied.length === secret.length && NodeCrypto.timingSafeEqual(supplied, secret);
@@ -704,8 +708,22 @@ export async function startChromeBridgeServer(
           "Website requests are not accepted by the browser bridge.",
         );
       }
+      if (request.method === "HEAD" && request.url === "/auth") {
+        const nonce = request.headers["x-tritonai-nonce"];
+        if (typeof nonce !== "string" || !/^[a-f0-9]{64}$/u.test(nonce)) {
+          return sendError(response, 400, "INVALID_NONCE", "Invalid bridge challenge.");
+        }
+        response.writeHead(204, {
+          "cache-control": "no-store",
+          "x-tritonai-proof": NodeCrypto.createHmac("sha256", httpSecret)
+            .update("chrome-http:" + nonce)
+            .digest("hex"),
+        });
+        response.end();
+        return;
+      }
       const auth = request.headers.authorization;
-      if (!auth?.startsWith("Bearer ") || !authorized(auth.slice(7))) {
+      if (!auth?.startsWith("Bearer ") || !authorized(auth.slice(7), httpSecret)) {
         return sendError(response, 401, "UNAUTHORIZED", "A valid bridge token is required.");
       }
       if (closing) {
@@ -849,7 +867,8 @@ export async function startChromeBridgeServer(
       return rejectUpgrade(socket, 404, "Not Found");
     }
     const queryTokens = url.searchParams.getAll("token");
-    const authenticatedOnUpgrade = queryTokens.length === 1 && authorized(queryTokens[0]);
+    const authenticatedOnUpgrade =
+      queryTokens.length === 1 && authorized(queryTokens[0], manualSecret);
     if (queryTokens.length > 0 && !authenticatedOnUpgrade) {
       return rejectUpgrade(socket, 401, "Unauthorized");
     }
@@ -978,7 +997,7 @@ export async function startChromeBridgeServer(
             if (consumePairingTicket(value.ticket, connection.origin)) {
               isAuthenticated = true;
               connection.authMode = "automatic";
-            } else if (authorized(value.token)) {
+            } else if (authorized(value.token, manualSecret)) {
               isAuthenticated = true;
               connection.authMode = "manual";
             } else {
@@ -1098,6 +1117,7 @@ export async function startChromeBridgeServer(
   let closePromise: Promise<void> | undefined;
   return {
     port: boundPort,
+    httpToken,
     token,
     getAccess: () => extension?.access ?? null,
     changeAccess: async (change) => {
@@ -1469,7 +1489,7 @@ const make = Effect.gen(function* () {
                 runtimeBridgeFilePath,
                 {
                   port: started.port,
-                  token: started.token,
+                  httpToken: started.httpToken,
                 },
                 environment.platform,
               );

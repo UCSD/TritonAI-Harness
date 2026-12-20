@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- End-to-end Native Messaging host protocol tests.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -128,6 +130,56 @@ describe("DesktopChromeNativeHost", () => {
     ]);
   });
 
+  it("keeps credentials and pairing requests off an unverified or replaced loopback connection", async () => {
+    const tempRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "native-verify-"));
+    const origin = "chrome-extension://" + "a".repeat(32);
+    const httpToken = NodeCrypto.randomBytes(32).toString("base64url");
+    let mode = "invalid";
+    const requests: string[] = [];
+    let sentCredential = false;
+    const server = NodeHttp.createServer((req, res) => {
+      requests.push(req.method + " " + req.url);
+      sentCredential ||= req.headers.authorization !== undefined;
+      const nonce = req.headers["x-tritonai-nonce"];
+      const proof = NodeCrypto.createHmac("sha256", httpToken)
+        .update("chrome-http:" + nonce)
+        .digest("hex");
+      res.writeHead(204, {
+        "x-tritonai-proof": mode === "invalid" ? "0".repeat(64) : proof,
+        connection: "close",
+      });
+      res.end();
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      assert(address && typeof address === "object");
+      const bridgeFilePath = NodePath.join(tempRoot, "bridge.json");
+      const scriptPath = NodePath.join(tempRoot, "native.cjs");
+      await NodeFSP.writeFile(
+        scriptPath,
+        renderNativeHostScript({ bridgeFilePath, allowedOrigins: [origin] }),
+      );
+      const pair = () => runNativeHostScript(scriptPath, origin, { version: 1, type: "pair" });
+      await NodeFSP.writeFile(
+        bridgeFilePath,
+        JSON.stringify({ port: address.port, token: httpToken }),
+        { mode: 0o600 },
+      );
+      assert.equal((await pair()).message?.status, "unavailable");
+      assert.isEmpty(requests);
+      await NodeFSP.writeFile(bridgeFilePath, JSON.stringify({ port: address.port, httpToken }));
+      for (mode of ["invalid", "close"]) {
+        assert.equal((await pair()).message?.status, "unavailable");
+      }
+      assert.isFalse(sentCredential);
+      assert.deepEqual(requests, ["HEAD /auth", "HEAD /auth"]);
+    } finally {
+      server.close();
+      await NodeFSP.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("issues single-use origin-bound tickets over Native Messaging and enforces busy/single-use semantics", async () => {
     const tempRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-native-host-e2e-"));
     const identity = resolveChromeExtensionIdentity(false);
@@ -166,7 +218,7 @@ describe("DesktopChromeNativeHost", () => {
       // Write private 0600 bridge pointer.
       await NodeFSP.writeFile(
         bridgeFilePath,
-        JSON.stringify({ port: bridge.port, token: bridge.token }),
+        JSON.stringify({ port: bridge.port, httpToken: bridge.httpToken }),
         { encoding: "utf8", mode: 0o600 },
       );
 
@@ -178,7 +230,7 @@ describe("DesktopChromeNativeHost", () => {
       assert.equal(rogueReply.code, 0);
       assert.isNull(rogueReply.message);
 
-      // Allowed extension receives a single-use ticket (never the persistent HTTP bearer token).
+      // Allowed extension receives a single-use ticket (never the runtime or manual credentials).
       const pairReply = await runNativeHostScript(scriptPath, `${allowedOrigin}/`, {
         version: 1,
         type: "pair",
@@ -189,6 +241,7 @@ describe("DesktopChromeNativeHost", () => {
       const ticket = String(pairReply.message?.ticket ?? "");
       assert.isAtLeast(ticket.length, 32);
       assert.notEqual(ticket, bridge.token);
+      assert.notEqual(ticket, bridge.httpToken);
 
       // Connect over WebSocket with ticket in hello frame (no token in URL) and wait for hello_ack.
       const ws = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, {
