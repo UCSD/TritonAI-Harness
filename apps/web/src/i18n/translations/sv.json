@@ -9493,6 +9493,9 @@
   "9268a10862868fe5": "Spela upp förhandsvisningen av panelanimeringen igen",
   "5e18f0df7636f315": "Clipboard API is unavailable while copying the device code.",
   "8c9399ee0458153d": "Failed to copy the device code to the clipboard.",
+  "c8721d008e2342a3": "Gör ändringar",
+  "00a6d27366c85af8": "Pausat tills insticksprogrammet uppdateras",
+  "2730c8a5a3f15a73": "Erbjuds inte för den här anslutningen",
   "1c16849175c9fdd3": "Skicka {signal}",
   "3e2c2cacab23110c": [
     "Skicka ",
@@ -12174,6 +12177,8 @@
   "14914b47296ba6b7": "Flera värdar matchar det här SSH-målet. Välj miljön för att redigera dess värdar.",
   "e3ec7b94218b8fe7": "Expo-simulatorer",
   "608db1513cc8c165": "Upp till {sessions, plural, one {{sessions} session} other {{sessions} sessioner}} samtidigt, var och en stoppas efter {maxMinutes} min eller {idleMinutes} inaktiva min",
+  "612e26059e316af9": "Vissa verktyg är pausade",
+  "d5af430565d4a7c7": "Tjänsten har ändrats. De här verktygen kräver en uppdatering av insticksprogrammet.",
   "28a4cd11ce51865e": "Anpassad API-slutpunkt",
   "49c009661b1e91d6": "Kontrollerar leverantörsstatus",
   "9c52dc73cc75980f": "Väntar på att servern rapporterar detaljer om installation och autentisering.",

@@ -9484,6 +9484,9 @@
   "9268a10862868fe5": "Repetir la vista previa de la animación del panel",
   "5e18f0df7636f315": "Clipboard API is unavailable while copying the device code.",
   "8c9399ee0458153d": "Failed to copy the device code to the clipboard.",
+  "c8721d008e2342a3": "Realiza cambios",
+  "00a6d27366c85af8": "En pausa hasta que se actualice el complemento",
+  "2730c8a5a3f15a73": "No se ofrece en esta conexión",
   "1c16849175c9fdd3": "Enviar {signal}",
   "3e2c2cacab23110c": [
     "Enviar ",
@@ -12160,6 +12163,8 @@
   "14914b47296ba6b7": "Varios hosts coinciden con este destino SSH. Selecciona el entorno para editar sus hosts.",
   "e3ec7b94218b8fe7": "Simuladores de Expo",
   "608db1513cc8c165": "Hasta {sessions, plural, one {{sessions} sesión} other {{sessions} sesiones}} a la vez, cada una detenida tras {maxMinutes} min o {idleMinutes} min de inactividad",
+  "612e26059e316af9": "Algunas herramientas están en pausa",
+  "d5af430565d4a7c7": "El servicio ha cambiado. Estas herramientas requieren una actualización del complemento.",
   "28a4cd11ce51865e": "Endpoint de API personalizado",
   "49c009661b1e91d6": "Comprobando el estado del proveedor",
   "9c52dc73cc75980f": "Esperando a que el servidor informe de los detalles de instalación y autenticación.",

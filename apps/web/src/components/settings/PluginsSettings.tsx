@@ -20,7 +20,7 @@ import {
   UnplugIcon,
   WrenchIcon,
 } from "lucide-react";
-import { msg } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ensureLocalApi } from "../../localApi";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -544,12 +544,19 @@ function PluginContents({ integration }: { readonly integration: IntegrationSumm
               <span className="min-w-0">
                 <span className="font-medium">{tool.displayName}</span>
                 {tool.effect === "write" ? (
-                  <LockKeyholeIcon
-                    className="ml-1 inline size-3 text-amber-600"
-                    aria-label="Makes changes; follows the chat's access mode"
-                  />
+                  <span className="ml-2 text-muted-foreground">
+                    <T>Makes changes</T>
+                  </span>
                 ) : null}
-                {tool.available ? null : (
+                {tool.available ? null : tool.unavailableReason === "paused" ? (
+                  <span className="ml-2 text-amber-700 dark:text-amber-400">
+                    <T>Paused until the plugin is updated</T>
+                  </span>
+                ) : tool.unavailableReason === "not_offered" ? (
+                  <span className="ml-2 text-muted-foreground">
+                    <T>Not offered on this connection</T>
+                  </span>
+                ) : (
                   <span className="text-muted-foreground"> (not active)</span>
                 )}
                 <span className="block text-muted-foreground">{tool.description}</span>
@@ -818,6 +825,7 @@ function EnvironmentPluginsSettingsPanel({
 }: {
   readonly environmentId: EnvironmentId | null;
 }) {
+  const resolve = useMessages();
   const environmentIdRef = useRef(environmentId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind asynchronous plugin operations to the mounted environment and invalidate them on unmount.
   useEffect(() => {
@@ -1209,7 +1217,7 @@ function EnvironmentPluginsSettingsPanel({
           : flow.kind === "api_key"
             ? "key"
             : "waiting";
-      return { integration, flow, status: pluginStatus(integration, signIn) };
+      return { integration, flow, status: pluginStatus(integration, signIn, resolve) };
     });
 
   return (
