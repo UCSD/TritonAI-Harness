@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
@@ -107,6 +107,12 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
     expect(event.defaultPrevented, JSON.stringify(init)).toBe(opens);
     if (opens) await expect.element(search).toHaveFocus();
   }
+});
+
+it("keeps developer controls available on desktops without a local server", async () => {
+  using _bridge = stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => false });
+  await using _screen = await renderNav();
+  expect(page.getByRole("button", { name: "Worktrees", exact: true }).elements()).toHaveLength(1);
 });
 
 it("moves Tab through every settings section", async () => {

@@ -11,9 +11,10 @@ import { Switch } from "../components/ui/switch";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
-  usePrimarySettingsAvailable,
   useUpdatePrimarySettings,
 } from "../hooks/useSettings";
+import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { expectsPrimaryEnvironment } from "../state/shell";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
 
@@ -26,7 +27,7 @@ function DeveloperSettings() {
   const m = useMessages();
   const setting = useSearchableSetting();
   const enabled = useDeveloperMode();
-  const available = usePrimarySettingsAvailable();
+  const available = expectsPrimaryEnvironment();
   const canWrite = useEnvironmentScope(usePrimaryEnvironmentId(), AuthSettingsWriteScope);
   const update = useUpdatePrimarySettings();
   return (
@@ -39,7 +40,9 @@ function DeveloperSettings() {
               ? gt(
                   "Show Git controls, Issues, Pull Requests, the terminal and developer settings. Agents can still write and run code when this is off.",
                 )
-              : m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE)
+              : isLocalEnvironmentDisabled()
+                ? gt("The local environment is disabled.")
+                : m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE)
           }
           control={
             <Switch
