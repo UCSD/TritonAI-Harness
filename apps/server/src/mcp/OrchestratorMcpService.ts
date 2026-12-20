@@ -1544,7 +1544,13 @@ const make = Effect.gen(function* () {
         omitSettledSubagents: true,
       });
       const active = ThreadManagementService.latestActiveRun(next);
-      const taskId = ownerRun.delegatedTaskId;
+      // The initial delegation is recorded on the child thread. Later runs must
+      // identify their own task, even if the original parent is still active.
+      const taskId =
+        ownerRun.delegatedTaskId ??
+        (ownerRun.ordinal === 1 && current.forkedFrom?.type === "node"
+          ? current.forkedFrom.nodeId
+          : undefined);
       if (
         !active ||
         (active.status !== "running" && active.status !== "waiting") ||

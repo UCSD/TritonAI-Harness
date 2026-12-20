@@ -57,6 +57,19 @@ export function SavedCredentials({
     setError("");
     setNotice("");
     const result = await manage({ environmentId, input });
+    if (result._tag === "Failure" && "revision" in input) {
+      // The index may have changed before cleanup failed. Keep a retryable
+      // draft only while its original revision is still current.
+      const latest = await manage({ environmentId, input: { action: "list" } });
+      if (latest._tag === "Success") {
+        setEntries(latest.value);
+        if (
+          !latest.value.some((entry) => entry.id === input.id && entry.revision === input.revision)
+        ) {
+          setEditor(null);
+        }
+      }
+    }
     inFlight.current = false;
     setBusy(false);
     if (result._tag === "Success") {

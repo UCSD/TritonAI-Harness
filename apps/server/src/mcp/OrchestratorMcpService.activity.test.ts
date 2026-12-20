@@ -1678,6 +1678,8 @@ it("requestSecret delivers a fields card as one file per field", async () => {
 it("saved secrets follow live child tasks back to their user-initiated thread", async () => {
   const userMessageId = MessageId.make("message-mcp-credential-user");
   let turnStart = now;
+  let childOrdinal = 1;
+  let delegatedTaskId: typeof taskId | undefined;
   const typed = {
     id: userMessageId,
     submittedByCredentialManager: true,
@@ -1746,6 +1748,7 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
                 thread: {
                   ...root.thread,
                   id: childThreadId,
+                  forkedFrom: { type: "node", nodeId: taskId },
                   lineage: {
                     ...root.thread.lineage,
                     parentThreadId,
@@ -1754,7 +1757,8 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
                 },
                 runs: root.runs.map((r) => ({
                   ...r,
-                  delegatedTaskId: taskId,
+                  ordinal: childOrdinal,
+                  delegatedTaskId,
                   status: "running" as const,
                 })),
               };
@@ -1863,6 +1867,12 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
     };
     subagents = [local];
     expect(yield* childCall).toEqual([]);
+    childOrdinal = 2;
+    expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    delegatedTaskId = taskId;
+    expect(yield* childCall).toEqual([]);
+    childOrdinal = 1;
+    delegatedTaskId = undefined;
     childMessages = [taskMessage, { ...taskMessage, id: steered.id }];
     expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
     childMessages = [{ ...taskMessage, senderThreadId: childThreadId }];
