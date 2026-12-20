@@ -5,9 +5,11 @@ import { primaryServerSettingsAtom } from "../state/server";
 
 // Global navigation follows the primary server, independent of the selected project.
 // Hosted and remote-only clients have no primary to save to and keep the full interface.
-const developerModeAtom = Atom.make((get) => get(primaryServerSettingsAtom).developerMode);
+// The desktop check uses synchronous IPC, so share it across subscribers.
+const developerModeAtom = Atom.make(
+  (get) => !expectsPrimaryEnvironment() || get(primaryServerSettingsAtom).developerMode,
+);
 
 export function useDeveloperMode(): boolean {
-  const enabled = useAtomValue(developerModeAtom);
-  return !expectsPrimaryEnvironment() || enabled;
+  return useAtomValue(developerModeAtom);
 }
