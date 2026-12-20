@@ -208,9 +208,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 export function settingsNavGroups(hasSecretProvidersEnvironment: boolean, developerMode = false) {
   return ALL_SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    ...(group.paths.includes("/settings/developer") && !developerMode
-      ? { headingHidden: true }
-      : {}),
     paths: group.paths.filter(
       (path) =>
         (hasSecretProvidersEnvironment || path !== "/settings/secrets") &&
