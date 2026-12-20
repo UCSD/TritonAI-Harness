@@ -66,8 +66,21 @@ function main(env = process.env, args = process.argv.slice(2)) {
         commit: input.commit,
       },
       assertComposition: options.production
-        ? (composition) =>
-            assertCatalogComposition(catalog, composition, { followRef: options.followRef })
+        ? (composition) => {
+            if (options.followRef) {
+              return assertCatalogComposition(catalog, composition, {
+                followRef: true,
+                expectedCommit: input.commit,
+              });
+            }
+            const effectiveCatalog = options.pluginsCommit
+              ? {
+                  ...catalog,
+                  source: { ...catalog.source, commit: options.pluginsCommit },
+                }
+              : catalog;
+            return assertCatalogComposition(effectiveCatalog, composition, { followRef: false });
+          }
         : undefined,
     });
     console.log(
@@ -99,6 +112,11 @@ function readPluginCatalogSelection(
   }
   if (options.nightly) {
     throw new Error("A local candidate plugin catalog cannot be combined with --nightly.");
+  }
+  if (options.followRef || options.pluginsCommit) {
+    throw new Error(
+      "A local candidate plugin catalog cannot be combined with --follow-ref or --plugins-commit.",
+    );
   }
   if (candidateFlag !== "1" || !candidatePath || !options.production) {
     throw new Error(
@@ -184,28 +202,103 @@ function markLocalReleaseCandidate(selection, candidateRoot = root) {
 
 function parseArguments(args) {
   const values = Array.from(args || [], (value) => String(value));
-  const supported = new Set(["--production", "--nightly", "--follow-ref"]);
-  const unsupported = values.filter((value) => !supported.has(value));
-  if (unsupported.length > 0) {
-    throw new Error(`Unsupported managed plugin preparation argument: ${unsupported[0]}.`);
-  }
-  for (const option of supported) {
-    if (values.filter((value) => value === option).length > 1) {
-      throw new Error(`Managed plugin preparation accepts ${option} only once.`);
+  let production = false;
+  let nightly = false;
+  let followRef = false;
+  let pluginsCommit = null;
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (value === "--production") {
+      if (production) {
+        throw new Error("Managed plugin preparation accepts --production only once.");
+      }
+      production = true;
+    } else if (value === "--nightly") {
+      if (nightly) {
+        throw new Error("Managed plugin preparation accepts --nightly only once.");
+      }
+      nightly = true;
+    } else if (value === "--follow-ref") {
+      if (followRef) {
+        throw new Error("Managed plugin preparation accepts --follow-ref only once.");
+      }
+      followRef = true;
+    } else if (value === "--plugins-commit") {
+      if (pluginsCommit !== null) {
+        throw new Error("Managed plugin preparation accepts --plugins-commit only once.");
+      }
+      const commit = values[index + 1];
+      if (commit === undefined || !COMMIT.test(commit)) {
+        throw new Error("--plugins-commit requires a full lowercase 40-character Git commit SHA.");
+      }
+      pluginsCommit = commit;
+      index += 1;
+    } else {
+      throw new Error(`Unsupported managed plugin preparation argument: ${value}.`);
     }
   }
-  const production = values.includes("--production");
-  const nightly = values.includes("--nightly");
-  const followRef = values.includes("--follow-ref");
   if (nightly && !production) {
     throw new Error("--nightly selects the nightly plugin catalog and requires --production.");
   }
-  if (followRef && !nightly) {
-    throw new Error(
-      "--follow-ref tracks the nightly catalog branch and requires --production --nightly.",
-    );
+  if (followRef && !production) {
+    throw new Error("--follow-ref tracks the catalog branch and requires --production.");
   }
-  return { production, nightly, followRef };
+  if (pluginsCommit !== null && !production) {
+    throw new Error("--plugins-commit overrides the catalog commit and requires --production.");
+  }
+  if (followRef && pluginsCommit !== null) {
+    throw new Error("--follow-ref and --plugins-commit cannot be combined.");
+  }
+  return { production, nightly, followRef, pluginsCommit };
+}
+
+function assertRemoteCommitReachableOnBranch(repository, ref, commit) {
+  if (typeof ref !== "string" || !ref.startsWith("refs/heads/") || !isSafeGitRef(ref)) {
+    throw new Error("Managed plugin branch check requires a safe refs/heads/* ref.");
+  }
+  if (typeof commit !== "string" || !COMMIT.test(commit)) {
+    throw new Error("--plugins-commit requires a full lowercase 40-character Git commit SHA.");
+  }
+  const verificationRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tritonai-plugin-ancestry-"));
+  try {
+    execFileSync("git", ["init", "--bare", verificationRoot], { stdio: "pipe" });
+    try {
+      execFileSync("git", ["fetch", "--no-tags", "--filter=tree:0", repository, ref], {
+        cwd: verificationRoot,
+        stdio: "pipe",
+      });
+    } catch {
+      execFileSync("git", ["fetch", "--no-tags", repository, ref], {
+        cwd: verificationRoot,
+        stdio: "pipe",
+      });
+    }
+    const resolved = git(verificationRoot, [
+      "rev-parse",
+      "--verify",
+      `${commit}^{commit}`,
+    ]).toLowerCase();
+    if (resolved !== commit) {
+      throw new Error("Resolved managed plugin commit does not match the requested override.");
+    }
+    execFileSync("git", ["merge-base", "--is-ancestor", commit, "FETCH_HEAD"], {
+      cwd: verificationRoot,
+      stdio: "pipe",
+    });
+  } catch (error) {
+    throw new Error(
+      `Managed plugin commit override ${commit} is not reachable from ${ref} on ${sanitizeRepositoryUrl(repository)}.`,
+      { cause: error },
+    );
+  } finally {
+    fs.rmSync(verificationRoot, { recursive: true, force: true });
+  }
+}
+
+function assertRemoteCommitOnBranch(repository, ref, commit) {
+  const effectiveRepository = getEffectiveRepositoryUrl(repository, root);
+  assertCanonicalPluginRepository(effectiveRepository, "TRITONAI_PLUGINS_REPO");
+  assertRemoteCommitReachableOnBranch(effectiveRepository, ref, commit);
 }
 
 function resolveRemoteBranchHead(repository, ref) {
@@ -242,6 +335,7 @@ function selectPluginSourceInput(
   options,
   catalog = null,
   resolveBranchHead = resolveRemoteBranchHead,
+  verifyCommitOnBranch = assertRemoteCommitOnBranch,
 ) {
   if (options.production) {
     if (
@@ -256,11 +350,19 @@ function selectPluginSourceInput(
       );
     }
     if (!catalog) throw new Error("--production requires the reviewed Harness plugin catalog.");
+    if (options.localCandidate && (options.followRef || options.pluginsCommit)) {
+      throw new Error(
+        "A local candidate plugin catalog cannot be combined with --follow-ref or --plugins-commit.",
+      );
+    }
+    if (options.followRef && options.pluginsCommit) {
+      throw new Error("--follow-ref and --plugins-commit cannot be combined.");
+    }
     if (options.followRef) {
       const trackedRef = catalog.source.ref;
       if (!trackedRef || !trackedRef.startsWith("refs/heads/")) {
         throw new Error(
-          "--follow-ref requires the nightly plugin catalog to declare a refs/heads/* source.ref.",
+          "--follow-ref requires the plugin catalog to declare a refs/heads/* source.ref.",
         );
       }
       const commit = resolveBranchHead(catalog.source.repository, trackedRef);
@@ -269,6 +371,25 @@ function selectPluginSourceInput(
         repository: catalog.source.repository,
         ref: trackedRef,
         commit,
+        selectedIds: [...catalog.plugins],
+      };
+    }
+    if (options.pluginsCommit) {
+      if (!COMMIT.test(options.pluginsCommit)) {
+        throw new Error("--plugins-commit requires a full lowercase 40-character Git commit SHA.");
+      }
+      const trackedRef = catalog.source.ref;
+      if (!trackedRef || !trackedRef.startsWith("refs/heads/")) {
+        throw new Error(
+          "--plugins-commit requires the plugin catalog to declare a refs/heads/* source.ref.",
+        );
+      }
+      verifyCommitOnBranch(catalog.source.repository, trackedRef, options.pluginsCommit);
+      return {
+        ...input,
+        repository: catalog.source.repository,
+        ref: options.pluginsCommit,
+        commit: options.pluginsCommit,
         selectedIds: [...catalog.plugins],
       };
     }
@@ -1131,6 +1252,8 @@ if (require.main === module) main();
 
 module.exports = {
   activateStagedVendor,
+  assertRemoteCommitOnBranch,
+  assertRemoteCommitReachableOnBranch,
   assertRemoteRefResolvesToCommit,
   cloneValidatedLocalSource,
   createLocalCandidatePluginCatalog,
