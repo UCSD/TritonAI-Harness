@@ -38,6 +38,7 @@ interface ThreadChromeSessionSnapshot {
   readonly listed: boolean;
   readonly activeIds: ReadonlyArray<string>;
   readonly stoppedIds: ReadonlyArray<string>;
+  readonly lastStopAt?: number;
 }
 
 const MAX_ACKNOWLEDGED_STOP_THREADS = 256;
@@ -373,7 +374,10 @@ export class ChromeBrowserService extends Context.Service<
       readonly releaseTabIds?: ReadonlyArray<number>;
       readonly closeTabIds?: ReadonlyArray<number>;
     }) => Effect.Effect<unknown, ChromeBrowserToolError>;
-    readonly clearUserStop: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly clearUserStop: (
+      threadId: ThreadId,
+      submittedAt: Effect.Effect<number | undefined>,
+    ) => Effect.Effect<void>;
     readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("t3/chromeBrowser/ChromeBrowserService") {}
@@ -520,6 +524,7 @@ const make = Effect.gen(function* () {
     }
     const activeIds: string[] = [];
     const stoppedIds: string[] = [];
+    let lastStopAt = 0;
     for (const entry of listed) {
       if (
         !isRecord(entry) ||
@@ -530,11 +535,15 @@ const make = Effect.gen(function* () {
       }
       if (entry.stopped === true) {
         stoppedIds.push(entry.sessionId);
+        lastStopAt = Math.max(
+          lastStopAt,
+          typeof entry.stoppedAt === "number" ? entry.stoppedAt : Infinity,
+        );
       } else if (entry.ended !== true) {
         activeIds.push(entry.sessionId);
       }
     }
-    return { listed: true, activeIds, stoppedIds };
+    return { listed: true, activeIds, stoppedIds, lastStopAt };
   };
 
   const inspectThreadSessionsStrict = Effect.fn("ChromeBrowserService.inspectThreadSessionsStrict")(
@@ -566,11 +575,8 @@ const make = Effect.gen(function* () {
 
   const clearUserStop: ChromeBrowserService["Service"]["clearUserStop"] = Effect.fn(
     "ChromeBrowserService.clearUserStop",
-  )(function* (threadId) {
-    // Snapshot which Chrome sessions for this thread are ALREADY stopped at the exact start of
-    // this explicit user-initiated turn. Only those already-stopped IDs are acknowledged: any
-    // Stop pressed later during the turn will still have an unacknowledged ID and halt browsing,
-    // while live active sessions remain in `sessionsRef` for `chrome_status` and follow-up calls.
+  )(function* (threadId, submittedAt) {
+    // A queued turn may reach the provider long after the person submitted it.
     const connection = yield* readConnection;
     const inspected = connection
       ? yield* inspectThreadSessions(connection, threadId, 2_000)
@@ -582,6 +588,12 @@ const make = Effect.gen(function* () {
         if (oldest !== undefined) missedStopChecks.delete(oldest);
       }
       missedStopChecks.add(threadId);
+    }
+    if (!inspected.listed) return;
+    const acknowledged = (yield* Ref.get(acknowledgedStopsRef)).get(threadId);
+    if (hasUnacknowledgedStoppedSession(inspected.stoppedIds, acknowledged)) {
+      const sentAt = yield* submittedAt;
+      if (sentAt === undefined || !(sentAt > (inspected.lastStopAt ?? Infinity))) return;
     }
     const stoppedIdSet = new Set(inspected.stoppedIds);
     const clearedStoppedSessionId = yield* Ref.modify(sessionsRef, (sessions) => {
@@ -599,7 +611,7 @@ const make = Effect.gen(function* () {
     }
     const changed = yield* Ref.modify(acknowledgedStopsRef, (acknowledgedByThread) => {
       const existing = acknowledgedByThread.get(threadId);
-      const nextSet = inspected.listed ? new Set<string>() : new Set(existing);
+      const nextSet = new Set<string>();
       for (const id of stoppedIdSet) {
         nextSet.add(id);
       }
@@ -980,10 +992,16 @@ const make = Effect.gen(function* () {
         Effect.tapError(handleFinishStop),
       );
     }
+    // session.end closes temporary tabs only if the task created them. A direct
+    // tabs.close would also destroy borrowed user tabs, including unsaved work.
     for (const tabId of input.closeTabIds ?? []) {
-      yield* runCommand(connection, targetSessionId, "tabs.close", { tabId }, 10_000).pipe(
-        Effect.tapError(handleFinishStop),
-      );
+      yield* runCommand(
+        connection,
+        targetSessionId,
+        "tabs.mark",
+        { tabId, disposition: "temporary" },
+        10_000,
+      ).pipe(Effect.tapError(handleFinishStop));
     }
     const result = yield* runCommand(connection, targetSessionId, "session.end", {}, 15_000);
     yield* resetSession(input.threadId);

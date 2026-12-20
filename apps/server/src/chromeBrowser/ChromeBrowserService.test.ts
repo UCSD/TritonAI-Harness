@@ -68,6 +68,11 @@ async function startFakeBridge() {
           );
           return;
         }
+        if (body.operation === "session.list") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ result: [] }));
+          return;
+        }
         if (body.operation === "tabs.list") {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(
@@ -230,7 +235,7 @@ it.effect(
           assert.equal(bridge.received.length, callCountBeforeRetry);
 
           // An explicit user-initiated resume (`clearUserStop`, called only on `createdBy === "user"` turns) resumes cleanly.
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           const resumed = yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "Fresh user turn",
@@ -240,10 +245,26 @@ it.effect(
           assert.deepEqual(resumed, { ok: true, operation: "tabs.open", tabId: 10 });
 
           yield* service.cleanupThread(THREAD_ID);
+          assert.equal(bridge.received.at(-1)?.operation, "session.end");
+          yield* service.execute({
+            threadId: THREAD_ID,
+            operation: "tabs.claim",
+            args: { tabId: 10 },
+          });
+          // Only the extension knows whether a tab was borrowed or created by the task.
+          yield* service.finishThread({ threadId: THREAD_ID, closeTabIds: [10] });
+          assert.deepEqual(
+            bridge.received.slice(-2).map(({ operation, args }) => ({ operation, args })),
+            [
+              { operation: "tabs.mark", args: { tabId: 10, disposition: "temporary" } },
+              { operation: "session.end", args: {} },
+            ],
+          );
+          assert.isFalse(bridge.received.some(({ operation }) => operation === "tabs.close"));
         }).pipe(Effect.provide(layer));
 
         const starts = bridge.received.filter((entry) => entry.operation === "session.start");
-        assert.equal(starts.length, 2);
+        assert.equal(starts.length, 3);
         assert.deepEqual(starts[0]?.args, { name: "Check orders" });
         assert.notEqual(starts[0]?.sessionId, starts[1]?.sessionId);
         assert.isTrue(bridge.received.some((entry) => entry.operation === "tabs.open"));
@@ -271,6 +292,7 @@ it.effect(
         {
           readonly sessionId: string;
           stopped: boolean;
+          stoppedAt?: number;
           ended: boolean;
         }
       >();
@@ -306,7 +328,11 @@ it.effect(
                 return;
               }
               res.writeHead(200, { "content-type": "application/json" });
-              res.end(JSON.stringify({ result: Array.from(sessions.values()) }));
+              res.end(
+                JSON.stringify({
+                  result: Array.from(sessions.values(), (entry) => ({ stoppedAt: 200, ...entry })),
+                }),
+              );
               return;
             }
             if (body.operation === "session.start") {
@@ -396,6 +422,7 @@ it.effect(
         const [firstSession] = Array.from(sessions.values());
         assert.isDefined(firstSession);
         firstSession.stopped = true;
+        firstSession.stoppedAt = 200;
         firstSession.ended = true;
 
         // Second server instance (fresh memory after restart): automatic continuation must NOT start a replacement.
@@ -423,8 +450,19 @@ it.effect(
           ).length;
           assert.equal(startsBeforeUserResume, 1);
 
-          // Explicit user-initiated turn resumes with a fresh session ID, finishes cleanly, and persists the acknowledgment.
-          yield* service.clearUserStop(THREAD_ID);
+          // A turn submitted before Stop can reach the provider after Stop.
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(199));
+          const stale = yield* Effect.result(
+            service.execute({
+              threadId: THREAD_ID,
+              operation: "tabs.list",
+            }),
+          );
+          assert(Result.isFailure(stale));
+          assert.equal(stale.failure.code, "SESSION_STOPPED");
+
+          // Only a later message may acknowledge that Stop.
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(201));
           yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "User resumed",
@@ -456,7 +494,7 @@ it.effect(
           // The user asks to resume while Chrome is disconnected. Reconnection must not
           // acknowledge a Stop the restarted server couldn't verify at turn start.
           disconnected = true;
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           disconnected = false;
           const starts = received.filter((entry) => entry.operation === "session.start").length;
           const blockedAgain = yield* Effect.result(
@@ -484,7 +522,7 @@ it.effect(
 
           // User resumes and starts a new active session, then stops it before `chrome_finish`.
           // `chrome_finish` must detect the stop and block any automatic restart afterwards.
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "Active before mid-turn stop",
@@ -494,7 +532,7 @@ it.effect(
           // A missed check on a later turn with a live session must not mislabel a new
           // Stop once an actual browser operation has succeeded after reconnection.
           disconnected = true;
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           disconnected = false;
           yield* service.execute({
             threadId: THREAD_ID,
@@ -525,14 +563,14 @@ it.effect(
           assert.notInclude(restartAfterFinish.failure.message, "could not check");
 
           // Follow-up user turn on a live session must keep `chrome_status` showing `taskActive: true`.
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "Active before unobserved stop",
             operation: "tabs.open",
             args: { url: "https://example.com", background: true },
           });
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           const liveStatusAfterFollowUp = yield* service.status(THREAD_ID, { includeTabs: false });
           assert.equal((liveStatusAfterFollowUp as { taskActive?: boolean }).taskActive, true);
 
@@ -556,7 +594,7 @@ it.effect(
           assert.equal(blockedAfterFollowUpStop._tag, "Failure");
 
           // Now a NEW explicit user turn after that Stop resumes immediately on the first call.
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "Active before unobserved stop",
@@ -572,7 +610,7 @@ it.effect(
           unobservedStopped.stopped = true;
           unobservedStopped.ended = true;
 
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "Immediate resume on first user message",
@@ -592,7 +630,7 @@ it.effect(
           // Starting a follow-up user turn (`clearUserStop`) while a Chrome session is still
           // active (e.g., after the user clicks Allow in the Harness approval dialog) must keep
           // the same active session alive without issuing a new session.start.
-          yield* service.clearUserStop(THREAD_ID);
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           yield* service.execute({
             threadId: THREAD_ID,
             threadTitle: "Retry after user site approval in same session",

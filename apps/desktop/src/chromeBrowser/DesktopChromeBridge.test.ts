@@ -402,6 +402,63 @@ describe("DesktopChromeBridge", () => {
       }),
   );
 
+  it("holds commands after an unconfirmed Stop and reapplies Stop before reconnecting tasks", async () => {
+    const bridge = await startChromeBridgeServer({ port: 0, requestTimeoutMs: 2_000 });
+    const socket = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, {
+      origin: EXTENSION_ORIGIN,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", () => resolve());
+        socket.once("error", reject);
+      });
+      // Settings still showed a task, but the socket was gone when Stop reached the desktop.
+      await expect(bridge.stopAllSessions()).rejects.toMatchObject({
+        code: "EXTENSION_DISCONNECTED",
+      });
+      const received: string[] = [];
+      let stopId: string | undefined;
+      socket.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type !== "command") return;
+        received.push(msg.operation);
+        if (msg.operation === "session.stop") {
+          stopId = msg.id;
+          return;
+        }
+        const result =
+          msg.operation === "session.list"
+            ? [{ sessionId: "old-task", stopped: true, ended: true }]
+            : { ok: true };
+        socket.send(JSON.stringify({ type: "result", id: msg.id, result }));
+      });
+      socket.send(
+        JSON.stringify({ type: "hello", version: 1, browser: "Chrome", token: bridge.token }),
+      );
+      await expect.poll(() => stopId).toBeDefined();
+      const start = () =>
+        bridge.execute({
+          sessionId: "new-task",
+          operation: "session.start",
+          args: { name: "Fresh task" },
+        });
+      await expect(start()).rejects.toMatchObject({ code: "SESSION_STOPPED" });
+      assert.deepEqual(received, ["session.stop"]);
+      socket.send(JSON.stringify({ type: "result", id: stopId, result: { stopped: true } }));
+      const listed = await bridge.execute({
+        sessionId: "harness-desktop-status",
+        operation: "session.list",
+      });
+      expect(listed).toMatchObject([
+        { sessionId: "old-task", stopped: true, stoppedAt: expect.any(Number) },
+      ]);
+      await expect(start()).resolves.toEqual({ ok: true });
+    } finally {
+      socket.terminate();
+      await bridge.close();
+    }
+  });
+
   it("enforces pinned origins, closes conflicting Chrome profiles with 4409, and stops all sessions with explicit all:true", async () => {
     const allowedOrigin = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const rogueOrigin = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

@@ -1,7 +1,7 @@
 import type { DesktopChromeBrowserState } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
-import { render, stubGlobal } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ChromeBrowserSetting } from "./ChromeBrowserSetting";
 
 const unpacked: DesktopChromeBrowserState = {
@@ -58,6 +58,39 @@ it("opens the drag helper once on enable without launching Finder or overwriting
   await expect.element(control).not.toBeChecked();
   expect(bridge.open).toHaveBeenCalledTimes(1);
   expect(bridge.reveal).not.toHaveBeenCalled();
+});
+
+it("polls on the timer and keeps a copy error visible until retry", async () => {
+  using _timers = fakeTimers();
+  const state = { ...unpacked, nativeHostRegistered: false };
+  // IPC gives each response a new identity. Bound the clones so a render loop fails quickly.
+  const get = vi
+    .fn(async () => state)
+    .mockResolvedValueOnce({ ...state })
+    .mockResolvedValueOnce({ ...state });
+  using _bridge = stubGlobal("desktopBridge", {
+    getChromeBrowserState: get,
+    setChromeBrowserEnabled: async () => state,
+    getChromeBrowserPairingDetails: async () => ({ token: "test-only", port: state.port }),
+  });
+  using write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValueOnce(new Error("Clipboard unavailable"))
+    .mockResolvedValue(undefined);
+  await using screen = await render(<ChromeBrowserSetting />);
+  const copy = screen.getByRole("button", { name: "Copy connection code" });
+  await copy.click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Clipboard unavailable");
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_000);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Clipboard unavailable");
+  await copy.click();
+  await expect.element(screen.getByRole("button", { name: "Code copied" })).toBeVisible();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  expect(write).toHaveBeenCalledTimes(2);
 });
 
 it("opens only the listing on Store builds and lets the user reopen it", async () => {

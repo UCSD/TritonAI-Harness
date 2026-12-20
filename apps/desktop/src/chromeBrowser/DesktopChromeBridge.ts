@@ -397,6 +397,10 @@ export async function startChromeBridgeServer(
   const pending = new Map<string, PendingCommand>();
   const stoppedSessions = new Set<string>();
   let stoppedSessionsOverflowed = false;
+  // The branded extension accepts user Stops only from this desktop. Stops
+  // inherited at startup predate this bridge, even if the server restarts.
+  let lastStopAt = Date.now();
+  let pendingStop: symbol | undefined;
   const pairingTickets = new Map<string, PairingTicketRecord>();
   const handshakingConnections = new Set<ExtensionConnection>();
   let extension: ExtensionConnection | undefined;
@@ -473,7 +477,9 @@ export async function startChromeBridgeServer(
       command.operation !== "session.stop" &&
       command.operation !== "session.list" &&
       command.operation !== "status" &&
-      (stoppedSessionsOverflowed || stoppedSessions.has(command.sessionId))
+      (pendingStop !== undefined ||
+        stoppedSessionsOverflowed ||
+        stoppedSessions.has(command.sessionId))
     ) {
       return Promise.reject(
         bridgeProtocolError(
@@ -520,7 +526,16 @@ export async function startChromeBridgeServer(
         connection,
         sessionId: command.sessionId,
         timer,
-        resolve,
+        resolve: (value) => {
+          if (command.operation !== "session.list" || !Array.isArray(value)) return resolve(value);
+          resolve(
+            value.map((entry) =>
+              isRecord(entry) && entry.stopped === true
+                ? { ...entry, stoppedAt: lastStopAt }
+                : entry,
+            ),
+          );
+        },
         reject,
       });
       connection.socket.send(JSON.stringify(command), (error) => {
@@ -533,6 +548,21 @@ export async function startChromeBridgeServer(
         connection.socket.terminate();
       });
     });
+  }
+
+  async function confirmStop(request: symbol): Promise<void> {
+    const result = await executeCommand({
+      type: "command",
+      id: NodeCrypto.randomUUID(),
+      sessionId: "harness-desktop-control",
+      operation: "session.stop",
+      args: { all: true },
+      deadlineMs: Date.now() + 20_000,
+    });
+    if (!isRecord(result) || result.stopped !== true) {
+      throw bridgeProtocolError("STOP_UNCONFIRMED", "Chrome did not confirm that tasks stopped.");
+    }
+    if (pendingStop === request) pendingStop = undefined;
   }
 
   const server = NodeHttp.createServer((request, response) => {
@@ -846,6 +876,9 @@ export async function startChromeBridgeServer(
                 version: CHROME_BRIDGE_PROTOCOL_VERSION,
               }),
             );
+            // Reassert only the user's Stop, never a browser action. A failed
+            // acknowledgement leaves the bridge closed to further actions.
+            if (pendingStop) void confirmStop(pendingStop).catch(() => undefined);
           }
           return;
         }
@@ -966,6 +999,9 @@ export async function startChromeBridgeServer(
         }),
       ),
     stopAllSessions: async () => {
+      const request = Symbol();
+      pendingStop = request;
+      lastStopAt = Date.now();
       // Immediately reject any in-flight agent commands in the bridge and mark their sessions stopped.
       // Exclude desktop-internal observation requests so Settings status polling keeps working.
       for (const [id, command] of pending) {
@@ -980,48 +1016,7 @@ export async function startChromeBridgeServer(
           ),
         );
       }
-      if (!extension?.hello || extension.socket.readyState !== WebSocket.OPEN) return;
-      const sessions = await executeCommand(
-        parseCommand({
-          sessionId: "harness-desktop-control",
-          operation: "session.list",
-          args: {},
-          deadlineMs: Date.now() + 5_000,
-        }),
-      ).catch(() => null);
-      const activeIds: string[] = [];
-      if (Array.isArray(sessions)) {
-        for (const entry of sessions) {
-          if (isRecord(entry) && entry.ended !== true && typeof entry.sessionId === "string") {
-            rememberStopped(entry.sessionId);
-            activeIds.push(entry.sessionId);
-          }
-        }
-      }
-      try {
-        await executeCommand({
-          type: "command",
-          id: NodeCrypto.randomUUID(),
-          sessionId: "harness-desktop-control",
-          operation: "session.stop",
-          args: { all: true },
-          deadlineMs: Date.now() + 20_000,
-        });
-      } catch {
-        // Fallback for older extension builds without immediate `session.stop`.
-        await Promise.all(
-          activeIds.map((sessionId) =>
-            executeCommand(
-              parseCommand({
-                sessionId,
-                operation: "session.end",
-                args: {},
-                deadlineMs: Date.now() + 15_000,
-              }),
-            ).catch(() => undefined),
-          ),
-        );
-      }
+      await confirmStop(request);
     },
     close: () => {
       closePromise ??= (async () => {
@@ -1459,12 +1454,16 @@ const make = Effect.gen(function* () {
     enabled: boolean,
   ) {
     const bridge = yield* Ref.get(runningRef);
-    if (bridge) {
-      yield* Effect.tryPromise({
-        try: () => bridge.stopAllSessions(),
-        catch: (cause) => new DesktopChromeBridgeError({ operation: "command", cause }),
-      }).pipe(Effect.ignore);
+    if (!bridge) {
+      return yield* new DesktopChromeBridgeError({
+        operation: "command",
+        cause: "Chrome bridge is off.",
+      });
     }
+    yield* Effect.tryPromise({
+      try: () => bridge.stopAllSessions(),
+      catch: (cause) => new DesktopChromeBridgeError({ operation: "command", cause }),
+    });
     return yield* getState(enabled);
   });
 

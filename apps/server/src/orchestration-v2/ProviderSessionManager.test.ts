@@ -20,7 +20,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
+  ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -40,6 +42,7 @@ import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import * as ChromeBrowser from "../chromeBrowser/ChromeBrowserService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -1780,6 +1783,80 @@ it.effect("ProviderSessionManagerV2 resumes a thread natively again after its st
         }),
       ),
     );
+  }),
+);
+
+it.effect("only direct user input can resume Chrome after Stop", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const resumed: ThreadId[] = [];
+    const chrome = Layer.mock(ChromeBrowser.ChromeBrowserService)({
+      isConfigured: Effect.succeed(true),
+      clearUserStop: (id) =>
+        Effect.sync(() => {
+          resumed.push(id);
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-chrome-stop");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const message: ProviderAdapter.ProviderAdapterV2TurnMessage = {
+        createdBy: "user",
+        creationSource: "web",
+        messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+        text: "turn",
+        attachments: [],
+      };
+      const turn = {
+        appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+        threadId,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+        rootNodeId: idAllocator.derive.rootNode({ runId }),
+        providerThread,
+        message,
+        modelSelection,
+        runtimePolicy,
+      };
+      const steer = {
+        threadId,
+        runId,
+        providerThread,
+        providerTurnId: ProviderTurnId.make("steer"),
+        message,
+      };
+      const scheduled = { ...message, scheduledTaskId: ScheduledTaskId.make("nightly") };
+      yield* runtime.startTurn({ ...turn, message: scheduled });
+      yield* runtime.steerTurn({ ...steer, message: scheduled });
+      yield* runtime.startTurn({ ...turn, restartContinuationOfRunId: runId });
+      yield* runtime.startTurn({ ...turn, resume: true });
+      yield* runtime.steerTurn({ ...steer, message: { ...message, createdBy: "agent" } });
+      yield* runtime.steerTurn({ ...steer, message: { ...message, creationSource: "mcp" } });
+      assert.deepEqual(resumed, []);
+      yield* runtime.startTurn(turn);
+      yield* runtime.steerTurn({ ...steer, message: { ...message, creationSource: "mobile" } });
+      assert.deepEqual(resumed, [threadId, threadId]);
+    }).pipe(Effect.provide(layerTest({ state }).pipe(Layer.provide(chrome))));
   }),
 );
 

@@ -22,6 +22,7 @@ function usesStore(state: DesktopChromeBrowserState) {
 
 export function ChromeBrowserSetting() {
   const gt = useGT();
+  const statusFailure = gt("Could not check Chrome browser status.");
   const searchableSetting = useSearchableSetting();
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   const supported =
@@ -51,9 +52,7 @@ export function ChromeBrowserSetting() {
         setStatusError(null);
       } catch (cause) {
         if (!active) return;
-        setStatusError(
-          cause instanceof Error ? cause.message : gt("Could not check Chrome browser status."),
-        );
+        setStatusError(cause instanceof Error ? cause.message : statusFailure);
       }
     };
     void poll();
@@ -62,7 +61,7 @@ export function ChromeBrowserSetting() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [bridge, gt, pending, supported]);
+  }, [bridge, pending, statusFailure, supported]);
 
   if (!supported || !bridge) return null;
 
@@ -155,8 +154,8 @@ export function ChromeBrowserSetting() {
     setError(null);
     try {
       setState(await bridge.stopChromeBrowserTasks());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Could not stop Chrome browser tasks."));
+    } catch {
+      setError(gt("Could not stop Chrome browser tasks."));
     }
   };
 

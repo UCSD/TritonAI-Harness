@@ -487,6 +487,32 @@ export const layerWithOptions = (
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const chromeBrowser = yield* Effect.serviceOption(ChromeBrowserService.ChromeBrowserService);
+      // A scheduled delivery retains its author's identity even when no one is at the keyboard.
+      const resumeChromeOnUserInput = (
+        threadId: ThreadId,
+        message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+      ) =>
+        Option.isSome(chromeBrowser) &&
+        message.createdBy === "user" &&
+        message.scheduledTaskId === undefined &&
+        message.senderThreadId === undefined &&
+        (message.creationSource === "web" || message.creationSource === "mobile")
+          ? chromeBrowser.value.clearUserStop(
+              threadId,
+              // Read the persisted submission time only when a new Stop needs acknowledgement.
+              projectionStore
+                .getThreadRecords(threadId, ["messages"], {
+                  messageIds: [message.messageId],
+                })
+                .pipe(
+                  Effect.map(({ messages }) => {
+                    const original = messages.find((entry) => entry.id === message.messageId);
+                    return original ? DateTime.toEpochMillis(original.createdAt) : undefined;
+                  }),
+                  Effect.orElseSucceed(() => undefined),
+                ),
+            )
+          : Effect.void;
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -2774,10 +2800,8 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              (input.message.createdBy === "user" &&
-              input.restartContinuationOfRunId === undefined &&
-              Option.isSome(chromeBrowser)
-                ? chromeBrowser.value.clearUserStop(input.threadId)
+              (input.restartContinuationOfRunId === undefined && !input.resume
+                ? resumeChromeOnUserInput(input.threadId, input.message)
                 : Effect.void
               ).pipe(
                 Effect.andThen(agentFeedbackMode),
@@ -2808,11 +2832,7 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(
-                input.message.createdBy === "user" && Option.isSome(chromeBrowser)
-                  ? chromeBrowser.value.clearUserStop(input.threadId)
-                  : Effect.void,
-              ),
+              Effect.andThen(resumeChromeOnUserInput(input.threadId, input.message)),
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
