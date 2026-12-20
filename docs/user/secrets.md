@@ -1,8 +1,26 @@
 # Secrets
 
-Keep credentials in 1Password instead of storing raw values in T3 Code, and let agents request one-off secrets in a private card instead of chat history.
+## Save a secret
 
-> Note: **Settings → Secrets** is in preview and may not appear in every build. In-thread secret request cards from agents work everywhere.
+In the web or desktop app, select the environment that should hold the secret. Open **Settings → Secrets → Add secret**. Enter a name such as `Campus reports` and type or paste the secret. You can paste multiple lines. Agents can list the names, so keep private information out of the name.
+
+Harness encrypts the value in that environment. You can replace the value in Settings but cannot reveal it there. You can store any text secret, including a file password or database key. The built-in tool currently supports authenticated HTTPS requests. Saving a password alone does not let an agent open files, connect to databases or read the value in a shell.
+
+## Approve a request
+
+Ask the agent to use a saved secret by name. For example, “Use Campus reports to get the first page from https://api.example.org/v1/reports using a Bearer token.” The agent proposes the request based on your instructions or the service’s documentation. Harness adds the header. A Bearer token goes in `Authorization`, while `X-API-Key` and `Api-Key` take the value directly. HTTP use requires a single line of 8 to 4,096 printable ASCII characters without spaces.
+
+Check the **full address, authentication header and request body** in the thread, even in Full Access mode. Approve only services you trust. The service receives the secret, and the agent receives the response, which may include sensitive data. Harness blocks redirects and private network addresses. It also withholds responses that visibly repeat the secret in common formats.
+
+- **Allow once** approves just the displayed request.
+- **Allow reads for 4 hours** or **Allow reads across the thread** lets the main thread and all its active local subagents repeat GET and HEAD requests with that secret at the same host, port, path and header. This includes the parent and other local subagents when a subagent asks first. Query parameters can change, for example to fetch the next page. A different path or header needs a new approval. Writes always ask.
+- **Deny** cancels the request. An unanswered request expires after five minutes.
+
+Approvals stay in the originating environment. Other threads, forks, linked agents, scheduled tasks and workflows do not inherit them. Start with a fresh message from the app if a turn was interrupted, edited by another agent or mixed with automated messages.
+
+Settling or archiving the thread, changing modes or restarting the server ends reuse. **Revoke approvals** keeps the secret and ends access. Editing or deleting a secret also cancels approvals. Existing secrets with a saved destination and header keep those restrictions. Revoking access cannot undo a request already sent. To invalidate the secret itself, revoke it with the service that issued it.
+
+The following 1Password features are available in builds with secret providers enabled.
 
 ## Connect 1Password
 

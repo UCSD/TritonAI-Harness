@@ -1,3 +1,4 @@
+import { credentialManagerSubmission } from "./CredentialProvenance.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -91,6 +92,7 @@ export type ThreadLaunchWorkspaceStrategy =
     };
 
 export interface ThreadLaunchInitialMessage {
+  readonly [credentialManagerSubmission]?: true;
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
@@ -1544,6 +1546,9 @@ const make = Effect.gen(function* () {
                   (yield* ids.allocate
                     .message({ threadId: candidateThreadId, ordinal: 1 })
                     .pipe(Effect.mapError(mapError(input, "dispatch-message", candidateThreadId)))),
+                ...(input.initialMessage[credentialManagerSubmission]
+                  ? { [credentialManagerSubmission]: true }
+                  : {}),
                 text: input.initialMessage.text,
                 ...(input.initialMessage.scheduledTaskId === undefined
                   ? {}

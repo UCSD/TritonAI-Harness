@@ -482,6 +482,13 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  ManageCredentialsInput,
+  ReviewCredentialInput,
+  CredentialError,
+  CredentialPreview,
+  CustomCredential,
+} from "./customCredentials.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -772,6 +779,8 @@ export const WS_METHODS = {
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
+  credentialsManage: "credentials.manage",
+  credentialsReview: "credentials.review",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
@@ -2859,6 +2868,17 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
+const WsCredentialsManageRpc = Rpc.make(WS_METHODS.credentialsManage, {
+  payload: ManageCredentialsInput,
+  success: Schema.Array(CustomCredential),
+  error: Schema.Union([CredentialError, EnvironmentAuthorizationError]),
+});
+const WsCredentialsReviewRpc = Rpc.make(WS_METHODS.credentialsReview, {
+  payload: ReviewCredentialInput,
+  success: Schema.NullOr(CredentialPreview),
+  error: Schema.Union([CredentialError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -3052,6 +3072,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
+  WsCredentialsManageRpc,
+  WsCredentialsReviewRpc,
   WsSecretsAnswerRequestRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,

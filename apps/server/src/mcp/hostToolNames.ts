@@ -3,6 +3,8 @@ export const HOST_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "ci_logs",
   "ci_rerun",
   "create_threads",
+  "credential_list",
+  "credential_request",
   "delegate_task",
   "delete_scheduled_task",
   "device_close",

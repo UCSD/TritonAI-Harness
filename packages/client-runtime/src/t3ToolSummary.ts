@@ -460,6 +460,40 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "credential-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Listed saved secrets {count} time} other {Listed saved secrets {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to list saved secrets {count} time} other {Tried to list saved secrets {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "credential-request": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Made {count} request with a saved secret} other {Made {count} requests with a saved secret}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried {count} request with a saved secret} other {Tried {count} requests with a saved secret}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "secret-request": {
       const count = selected.length;
       label = done

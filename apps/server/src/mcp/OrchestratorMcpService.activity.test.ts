@@ -1674,3 +1674,205 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
+
+it("saved secrets follow live child tasks back to their user-initiated thread", async () => {
+  const userMessageId = MessageId.make("message-mcp-credential-user");
+  let turnStart = now;
+  const typed = {
+    id: userMessageId,
+    submittedByCredentialManager: true,
+    role: "user",
+    createdBy: "user",
+    creationSource: "web",
+    text: "Fetch the report",
+  };
+  const steered = {
+    id: MessageId.make("message-mcp-credential-steer"),
+    submittedByCredentialManager: true,
+    role: "user",
+    text: "And the next page",
+  };
+  let lineage: Partial<OrchestrationV2ThreadProjection["thread"]["lineage"]> = {};
+  let messages: ReadonlyArray<Record<string, unknown>> = [typed];
+  let subagents: ReadonlyArray<Record<string, unknown>> = [];
+  let contextTransfers: ReadonlyArray<Record<string, unknown>> = [];
+  let status: "running" | "waiting" = "running";
+  const agentWrites = new ThreadManagementService.AgentThreadWrites();
+  const filters: Array<unknown> = [];
+  const projection = () => {
+    const thread = baseThread({
+      threadId: parentThreadId,
+      title: "Parent",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    });
+    return {
+      thread: { ...thread, lineage: { ...thread.lineage, ...lineage } },
+      runs: [
+        {
+          ...makeRun({ id: activeRunId, ordinal: 1, status }),
+          requestedAt: turnStart,
+          rootNodeId: taskId,
+          userMessageId,
+        },
+      ],
+      messages,
+      subagents,
+      contextTransfers,
+    } as unknown as OrchestrationV2ThreadProjection;
+  };
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          agentWrites,
+          getThreadRecords: (id, fields, filter) =>
+            Effect.sync(() => {
+              if ((fields as ReadonlyArray<string>).includes("messages")) filters.push(filter);
+              const root = projection();
+              if (id !== childThreadId) return root;
+              return {
+                ...root,
+                thread: {
+                  ...root.thread,
+                  id: childThreadId,
+                  lineage: {
+                    ...root.thread.lineage,
+                    parentThreadId,
+                    relationshipToParent: "subagent",
+                  },
+                },
+                runs: root.runs.map((r) => ({
+                  ...r,
+                  delegatedTaskId: taskId,
+                  status: "running" as const,
+                })),
+              };
+            }),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({
+          listCredentials: Effect.succeed([]),
+        }),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const denied = service.listCredentials(makeScope()).pipe(
+      Effect.flip,
+      Effect.map((error) => error.code),
+    );
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+    // The whole run is read, so a message steered in after the first one counts.
+    expect(filters).toEqual([{ messageRunIds: [activeRunId], messageRoles: ["user"] }]);
+
+    for (const added of [
+      { createdBy: "agent", creationSource: "mcp", senderThreadId: childThreadId },
+      { createdBy: "agent", creationSource: "mcp" },
+      { createdBy: "user", creationSource: "server" },
+      { createdBy: "user", creationSource: "web", notification: { summary: "Task finished" } },
+      { createdBy: "user", creationSource: "web", delegatedCompletion: { taskIds: [taskId] } },
+      // A guest wrote it; the owner only forwarded it.
+      { createdBy: "user", creationSource: "web", context: { guest: { name: "Guest" } } },
+    ]) {
+      messages = [typed, { ...steered, ...added }];
+      expect(yield* denied).toBe("capability_denied");
+    }
+    messages = [{ ...steered, createdBy: "user", creationSource: "web" }];
+    expect(yield* denied).toBe("capability_denied");
+    messages = [typed, { ...steered, createdBy: "user", creationSource: "mobile" }];
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+
+    // The token's subagent flag can be missing, so the thread's own lineage decides too.
+    for (const child of [{ relationshipToParent: "subagent" }, { workflowStep: true }] as const) {
+      lineage = child;
+      expect(yield* denied).toBe("capability_denied");
+    }
+    lineage = {};
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+
+    // Matching words, including a repeated steer, never confer another sender's authority.
+    messages = [{ ...typed, submittedByCredentialManager: undefined }];
+    expect(yield* denied).toBe("capability_denied");
+    messages = [typed, { ...typed, id: steered.id, submittedByCredentialManager: undefined }];
+    expect(yield* denied).toBe("capability_denied");
+    messages = [typed];
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+
+    // An agent's merge-back puts another thread's context into the person's next turn.
+    for (const type of ["merge_back", "fork"]) {
+      contextTransfers = [{ type, targetRunId: activeRunId, createdBy: "agent" }];
+      expect(yield* denied).toBe("capability_denied");
+    }
+    contextTransfers = [
+      { type: "merge_back", targetRunId: activeRunId, createdBy: "user" },
+      {
+        type: "merge_back",
+        targetRunId: RunId.make("run-mcp-credential-earlier"),
+        createdBy: "agent",
+      },
+      // A delegated task reporting back is this turn's own work, not another thread's.
+      { type: "subagent_result", targetRunId: activeRunId, createdBy: "system" },
+      { type: "provider_handoff", targetRunId: activeRunId, createdBy: "system" },
+    ];
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+
+    // A turn holding for background work has no main agent, only what it left running.
+    status = "waiting";
+    expect(yield* denied).toBe("capability_denied");
+    status = "running";
+
+    // A provider's own subagent shares this session, so its calls look like the parent's.
+    const native = { origin: "provider_native", status: "running" };
+    subagents = [native];
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+    const caller = makeScope();
+    const child = {
+      ...caller,
+      thread: { ...caller.thread!, threadId: childThreadId, subagent: true },
+    };
+    const childCall = service.listCredentials(child);
+    expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    const local = {
+      origin: "app_owned",
+      id: taskId,
+      childThreadId,
+      threadId: parentThreadId,
+      runId: activeRunId,
+      status: "running",
+    };
+    subagents = [local];
+    expect(yield* childCall).toEqual([]);
+    status = "waiting";
+    expect(yield* childCall).toEqual([]);
+    status = "running";
+    for (const override of [
+      { status: "completed" },
+      { runId: "old" },
+      { remoteChild: {} },
+      { id: "different" },
+    ]) {
+      subagents = [{ ...local, ...override }];
+      expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    }
+
+    // Another agent can edit a queued message or answer a question and leave no message behind.
+    const requestedAt = DateTime.toEpochMillis(now);
+    agentWrites.record(parentThreadId, requestedAt);
+    expect(yield* denied).toBe("capability_denied");
+    agentWrites.record(parentThreadId, requestedAt - 1);
+    expect(yield* denied).toBe("capability_denied");
+    turnStart = DateTime.makeUnsafe(requestedAt + 1);
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});

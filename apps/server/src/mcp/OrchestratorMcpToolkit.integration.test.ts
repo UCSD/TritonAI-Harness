@@ -1,3 +1,4 @@
+import { credentialManagerSubmission } from "../orchestration-v2/CredentialProvenance.ts";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,8 +21,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -309,10 +312,11 @@ describe("orchestrator MCP toolkit", () => {
           branch: null,
           worktreePath: cwd,
         });
-        yield* orchestrator.dispatch({
+        const parentMessage = {
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
+          [credentialManagerSubmission]: true,
           commandId: CommandId.make("command:mcp-replay-parent:start"),
           threadId: parentThreadId,
           messageId: MessageId.make("message:mcp-replay-parent:start"),
@@ -320,7 +324,8 @@ describe("orchestrator MCP toolkit", () => {
           attachments: [],
           modelSelection: codexSelection,
           dispatchMode: { type: "start_immediately" },
-        });
+        } as const;
+        yield* orchestrator.dispatch(parentMessage);
         yield* orchestrator
           .streamStoredEventsFrom({
             threadId: parentThreadId,
@@ -361,6 +366,56 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpSchema.McpServerClient, client),
             );
 
+        // Even a Full Access provider must wait for a person. Neither tool can answer the card.
+        const secrets = yield* SecretRequests.SecretRequests;
+        yield* secrets.manageCredentials({
+          action: "create",
+          name: "reports",
+          value: "synthetic-private-value",
+        });
+        const listing = yield* invoke("credential_list", {});
+        expect(listing.structuredContent).toEqual({ credentials: [{ name: "reports" }] });
+        expect(listing.structuredContent).toEqual({
+          credentials: [expect.not.objectContaining({ value: expect.anything() })],
+        });
+        const before = yield* orchestrator.getThreadEventSequence(parentThreadId);
+        const request = {
+          name: "reports",
+          method: "POST",
+          url: "https://api.example.org/reports?view=private",
+          header: "Authorization",
+          body: '{"draft":true}',
+        };
+        const child = yield* invoke("credential_request", request, {
+          ...invocation,
+          thread: { ...invocation.thread!, subagent: true },
+        });
+        expect(child.isError).toBe(true);
+        const pending = yield* invoke("credential_request", request).pipe(Effect.forkChild);
+        const card = yield* orchestrator
+          .streamStoredEventsFrom({ threadId: parentThreadId, afterSequence: before })
+          .pipe(
+            Stream.filterMap(({ event }) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === "secret_request" &&
+              event.payload.credentialUse !== undefined
+                ? Result.succeed(event.payload)
+                : Result.fail(undefined),
+            ),
+            Stream.runHead,
+            Effect.flatMap(Effect.fromOption),
+            Effect.timeout("5 seconds"),
+          );
+        expect(card.secretStatus).toBe("pending");
+        expect(card.reason).toBe("POST https://api.example.org/reports");
+        const key = { threadId: parentThreadId, turnItemId: card.id };
+        yield* Effect.flip(secrets.answer({ ...key, answer: { type: "save", secret: "once" } }));
+        expect(yield* secrets.reviewCredential({ ...key, action: "preview" }, "desktop")).toEqual({
+          url: "https://api.example.org/reports?view=private",
+          body: request.body,
+        });
+        yield* secrets.reviewCredential({ ...key, action: "deny" }, "desktop");
+        expect((yield* Fiber.join(pending)).isError).toBe(true);
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,

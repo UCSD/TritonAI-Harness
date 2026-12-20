@@ -18,13 +18,15 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  type CredentialPreview,
+  type ReviewCredentialInput,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View, type ColorValue } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -52,6 +54,8 @@ export function SecretRequestCard(props: {
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
+    if (item.credentialUse)
+      return <CredentialApproval key={item.id} item={item} environmentId={props.environmentId} />;
     return (
       <PendingSecretRequestForm
         environmentId={props.environmentId}
@@ -72,6 +76,136 @@ export function SecretRequestCard(props: {
       <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
         {item.label} · {display.label}
       </Text>
+    </View>
+  );
+}
+
+function CredentialApproval({
+  environmentId,
+  item,
+}: {
+  environmentId: EnvironmentId;
+  item: SecretRequestItem;
+}) {
+  const gt = useGT();
+  const use = item.credentialUse!;
+  const allowed = useAtomValue(serverEnvironment.reviewCredential.permissionAtom(environmentId));
+  const review = useAtomCommand(serverEnvironment.reviewCredential, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [preview, setPreview] = useState<CredentialPreview | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // An answer stays sent until the server moves the card out of pending.
+  const [decided, setDecided] = useState(false);
+  const [error, setError] = useState(false);
+  const inFlight = useRef(false);
+  const opening = useRef<AbortController | null>(null);
+  const input = { threadId: item.threadId, turnItemId: item.id };
+  const send = async (action: ReviewCredentialInput["action"]) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    // An answer sent first ends the request, so the opening fetch would report it expired.
+    opening.current?.abort();
+    setLoaded(true);
+    setBusy(true);
+    const result = await review({ environmentId, input: { ...input, action } });
+    inFlight.current = false;
+    setBusy(false);
+    setError(result._tag !== "Success");
+    if (result._tag !== "Success") return;
+    if (action === "preview") setPreview(result.value);
+    else setDecided(true);
+  };
+  const load = useEffectEvent(async (signal: AbortSignal) => {
+    const result = await review(
+      { environmentId, input: { ...input, action: "preview" } },
+      { signal },
+    );
+    if (signal.aborted) return;
+    setLoaded(true);
+    if (result._tag === "Success") setPreview(result.value);
+    else setError(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The server holds the exact URL and body outside thread history. Fetch them for a reviewer as the card opens.
+  useEffect(() => {
+    if (!allowed) return;
+    const controller = new AbortController();
+    opening.current = controller;
+    // oxlint-disable-next-line react/set-state-in-effect -- The request appears only when the server answers.
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [allowed]);
+  const disabled = busy || decided;
+  const reads = use.method === "GET" || use.method === "HEAD";
+  const title = gt("Send {name} to this address?", { name: item.label });
+  const scope = gt(
+    "The main thread and all its active local subagents can read {path} with different query parameters. Writes always ask.",
+    { path: use.scope },
+  );
+  const unavailable = gt("An authorized user must review this request.");
+  const failed = gt("This request expired or could not be reviewed.");
+  return (
+    <View className="mb-3 gap-2 rounded-lg border border-border p-3">
+      <Text className="font-sans text-sm text-foreground">{title}</Text>
+      <Text selectable className="font-mono text-xs text-foreground">
+        {use.method} {preview?.url ?? use.scope}
+      </Text>
+      <Text className="font-sans text-xs text-foreground-muted">
+        {gt("Harness sends the secret in the {header} header.", { header: use.header })}
+      </Text>
+      {preview?.body !== undefined && (
+        <Text selectable className="font-mono text-xs text-foreground">
+          {preview.body}
+        </Text>
+      )}
+      {preview && reads && <Text className="font-sans text-xs text-foreground-muted">{scope}</Text>}
+      {error && <Text className="font-sans text-sm text-danger-foreground">{failed}</Text>}
+      {!allowed ? (
+        <Text>{unavailable}</Text>
+      ) : (
+        <>
+          {preview ? (
+            <>
+              <Button
+                label={gt("Allow once")}
+                tone="primary"
+                disabled={disabled}
+                onPress={() => void send("once")}
+              />
+              {reads && (
+                <>
+                  <Button
+                    label={gt("Allow reads for 4 hours")}
+                    disabled={disabled}
+                    onPress={() => void send("session")}
+                  />
+                  <Button
+                    label={gt("Allow reads across the thread")}
+                    disabled={disabled}
+                    onPress={() => void send("thread")}
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            loaded && (
+              <Button
+                label={gt("Review request")}
+                disabled={disabled}
+                onPress={() => void send("preview")}
+              />
+            )
+          )}
+          <Button
+            label={gt("Deny")}
+            tone="text"
+            disabled={disabled}
+            onPress={() => void send("deny")}
+          />
+        </>
+      )}
     </View>
   );
 }

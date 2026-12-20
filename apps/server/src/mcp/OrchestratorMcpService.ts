@@ -1,5 +1,9 @@
 import {
   CommandId,
+  CredentialError,
+  type CredentialRequest,
+  type CredentialResponse,
+  type CustomCredential,
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
@@ -138,6 +142,7 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
+import { isUserCredentialTurn } from "../secrets/CustomCredentials.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -214,6 +219,13 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDeleteScheduledTaskInput,
   ) => Effect.Effect<OrchestratorMcpDeleteScheduledTaskResult, OrchestratorMcpFailure>;
+  readonly listCredentials: (
+    scope: McpInvocationScope,
+  ) => Effect.Effect<ReadonlyArray<CustomCredential>, OrchestratorMcpFailure>;
+  readonly requestWithCredential: (
+    scope: McpInvocationScope,
+    input: CredentialRequest,
+  ) => Effect.Effect<CredentialResponse, OrchestratorMcpFailure>;
   /** Only status reaches the agent, never this value. */
   readonly requestSecret: (
     scope: McpInvocationScope,
@@ -1472,6 +1484,122 @@ const make = Effect.gen(function* () {
     return { scope: threadScope, parent } as const;
   });
 
+  const credentialCaller = Effect.fn("OrchestratorMcpService.credentialCaller")(function* (
+    scope: McpInvocationScope,
+  ) {
+    const {
+      scope: { thread },
+      parent,
+    } = yield* loadThreadCaller(scope, "credential_request");
+    const run = ThreadManagementService.latestActiveRun(parent);
+    const denied = failure(
+      "capability_denied",
+      "Saved credentials require an active, user-initiated turn in this environment.",
+    );
+    if (
+      !run ||
+      run.status !== "running" ||
+      !run.rootNodeId ||
+      scope.client ||
+      run.providerInstanceId !== thread.providerInstanceId ||
+      ((thread.subagent || run.delegatedTaskId) &&
+        parent.thread.lineage.relationshipToParent !== "subagent")
+    )
+      return yield* denied;
+
+    // A fork can share a root id without sharing permission. Follow only live, local
+    // parent/child records, and verify both ends of every delegation.
+    let owner = parent;
+    let ownerRun = run;
+    const visited = new Set<ThreadId>();
+    while (true) {
+      const current = owner.thread;
+      if (
+        visited.has(current.id) ||
+        current.delegatedFrom ||
+        current.linkOrigin ||
+        current.lineage.workflowStep ||
+        current.workflowRun ||
+        current.archivedAt ||
+        current.deletedAt
+      )
+        return yield* denied;
+      visited.add(current.id);
+      if (current.lineage.relationshipToParent !== "subagent") break;
+      const parentId = current.lineage.parentThreadId;
+      if (!parentId) return yield* denied;
+      const next = yield* loadThreadRecords(parentId, ["runs", "subagents"], {
+        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+        omitSettledSubagents: true,
+      });
+      const active = ThreadManagementService.latestActiveRun(next);
+      const taskId = ownerRun.delegatedTaskId;
+      if (
+        !active ||
+        (active.status !== "running" && active.status !== "waiting") ||
+        !next.subagents.some(
+          (task) =>
+            task.threadId === parentId &&
+            task.childThreadId === current.id &&
+            task.runId === active.id &&
+            !task.remoteChild &&
+            (task.origin === "provider_native" || task.id === taskId) &&
+            (task.status === "running" || task.status === "waiting"),
+        )
+      )
+        return yield* denied;
+      owner = next;
+      ownerRun = active;
+    }
+    const ownerThreadId = owner.thread.id;
+    // A provider-native helper can share the parent's MCP session. Check the initiating
+    // user turn for the whole delegation, including calls that arrive on that session.
+    const { messages, contextTransfers } = yield* loadThreadRecords(
+      ownerThreadId,
+      ["messages", "contextTransfers"],
+      { messageRunIds: [ownerRun.id], messageRoles: ["user"] },
+    );
+    if (
+      !threadManagement.agentWrites ||
+      !isUserCredentialTurn(
+        ownerThreadId,
+        ownerRun,
+        { messages, contextTransfers },
+        threadManagement.agentWrites,
+      )
+    )
+      return yield* denied;
+    if (scope.expiresAt !== undefined && (yield* Clock.currentTimeMillis) >= scope.expiresAt)
+      return yield* denied;
+    if (scope.revalidate) {
+      const fresh = yield* scope.revalidate();
+      if (
+        !fresh?.capabilities.has("orchestration") ||
+        fresh.thread?.threadId !== thread.threadId ||
+        fresh.thread.providerSessionId !== thread.providerSessionId ||
+        Boolean(fresh.thread.subagent) !== Boolean(thread.subagent)
+      )
+        return yield* denied;
+    }
+    const session = [
+      scope.environmentId,
+      thread.providerSessionId,
+      run.providerThreadId,
+      parent.thread.runtimeMode,
+      parent.thread.interactionMode,
+    ]
+      .map((value) => encodeURIComponent(value ?? ""))
+      .join("/");
+    return {
+      threadId: thread.threadId,
+      ownerThreadId,
+      ownerRunId: ownerRun.id,
+      session,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+    };
+  });
+
   const resolveProjectTarget = (
     parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
     projectId: ProjectId | undefined,
@@ -2644,6 +2772,64 @@ const make = Effect.gen(function* () {
             ),
           );
         return { scheduledTaskId: existing.id, deleted: true };
+      },
+    ),
+    listCredentials: Effect.fn("OrchestratorMcpService.listCredentials")(function* (scope) {
+      yield* credentialCaller(scope);
+      return yield* secretRequests.listCredentials.pipe(
+        Effect.mapError((e) => failure("orchestration_error", e.message)),
+      );
+    }),
+    requestWithCredential: Effect.fn("OrchestratorMcpService.requestWithCredential")(
+      function* (scope, input) {
+        const owner = yield* credentialCaller(scope);
+        const { threadId, runId, nodeId } = owner;
+        const turnItemId = TurnItemId.make("turn-item:credential:" + (yield* random.uuidV4()));
+        const stopped = () =>
+          new CredentialError({ message: "The requesting session is no longer active." });
+        return yield* secretRequests
+          .requestWithCredential(
+            {
+              ...owner,
+              turnItemId,
+              active: credentialCaller(scope).pipe(
+                Effect.mapError(stopped),
+                Effect.flatMap((current) =>
+                  current.ownerThreadId === owner.ownerThreadId &&
+                  current.ownerRunId === owner.ownerRunId &&
+                  current.session === owner.session &&
+                  current.runId === runId &&
+                  current.nodeId === nodeId
+                    ? Effect.void
+                    : Effect.fail(stopped()),
+                ),
+              ),
+              record: (entry, destination, secretStatus) =>
+                threadManagement
+                  .dispatch({
+                    type: "secret_request.record",
+                    commandId: CommandId.make(turnItemId + ":" + secretStatus),
+                    threadId,
+                    runId,
+                    nodeId,
+                    turnItemId,
+                    label: entry.name,
+                    reason: input.method + " " + destination,
+                    credentialUse: {
+                      method: input.method,
+                      scope: destination,
+                      header:
+                        input.header.toLowerCase() === "authorization"
+                          ? "Authorization: Bearer"
+                          : input.header,
+                    },
+                    secretStatus,
+                  })
+                  .pipe(Effect.asVoid, Effect.mapError(stopped)),
+            },
+            input,
+          )
+          .pipe(Effect.mapError((e) => failure("capability_denied", e.message)));
       },
     ),
     requestSecret: Effect.fn("OrchestratorMcpService.requestSecret")(function* (scope, input) {

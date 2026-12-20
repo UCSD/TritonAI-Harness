@@ -25,8 +25,10 @@ import {
 /** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
 export function useHasSecretProvidersEnvironment() {
   const { environments } = useEnvironments();
-  return environments.some((environment) =>
-    hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  return environments.some(
+    (environment) =>
+      environment.serverConfig?.customCredentials === true ||
+      hasFeatureFlag(environment.serverConfig, "secretProviders"),
   );
 }
 
@@ -62,7 +64,12 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig !== null &&
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
-  const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasSecretProvidersEnvironment = environments.some((environment) =>
+    hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+  const hasCustomCredentials = environments.some(
+    (environment) => environment.serverConfig?.customCredentials === true,
+  );
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -99,5 +106,6 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasCustomCredentials,
   });
 }
