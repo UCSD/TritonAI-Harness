@@ -114,7 +114,7 @@ export function ChromeBrowserSetting() {
       if (!opened) setError(gt("Could not open the Chrome Web Store listing."));
     } else {
       setPageOpened(Boolean(opened));
-      await revealExtension();
+      if (!opened) await revealExtension();
     }
     setSettingUp(false);
   };

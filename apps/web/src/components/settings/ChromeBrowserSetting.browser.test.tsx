@@ -42,20 +42,21 @@ const setup = (next: DesktopChromeBrowserState, alreadyEnabled = false) => {
 
 const toggle = { name: "Chrome background browser" };
 
-it("opens setup and selects the unpacked folder once on enable without overwriting the clipboard", async () => {
+it("opens the drag helper once on enable without launching Finder or overwriting the clipboard", async () => {
   using bridge = setup(unpacked);
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await using screen = await render(<ChromeBrowserSetting />);
   const control = screen.getByRole("switch", toggle);
   await control.click();
-  await expect.poll(() => bridge.reveal.mock.calls.length).toBe(1);
+  await expect.element(control).toBeChecked();
+  await expect.element(control).toBeEnabled();
   expect(bridge.open).toHaveBeenCalledTimes(1);
   expect(write).not.toHaveBeenCalled();
   await expect.element(screen.getByText(unpacked.extensionPath!)).not.toBeVisible();
   await control.click();
   await expect.element(control).not.toBeChecked();
   expect(bridge.open).toHaveBeenCalledTimes(1);
-  expect(bridge.reveal).toHaveBeenCalledTimes(1);
+  expect(bridge.reveal).not.toHaveBeenCalled();
 });
 
 it("opens only the listing on Store builds and lets the user reopen it", async () => {

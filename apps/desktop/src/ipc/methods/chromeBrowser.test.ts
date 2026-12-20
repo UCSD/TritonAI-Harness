@@ -10,6 +10,13 @@ const { openExtensions, openStore, selectFolder, revealFinder, openExternal } = 
   revealFinder: vi.fn(async (_path: string) => true),
   openExternal: vi.fn((_url: unknown) => Effect.succeed(true)),
 }));
+const showPanel = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../permissions/MacPermissionHelper.ts", () => ({
+  MacPermissionHelper: class {
+    showChromeExtension = showPanel;
+    close = vi.fn();
+  },
+}));
 vi.mock("electron", () => ({ shell: { showItemInFolder: selectFolder } }));
 vi.mock("../../chromeBrowser/DesktopChromeNativeHost.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../chromeBrowser/DesktopChromeNativeHost.ts")>()),
@@ -20,6 +27,7 @@ vi.mock("../../chromeBrowser/DesktopChromeNativeHost.ts", async (importOriginal)
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopChromeBridge from "../../chromeBrowser/DesktopChromeBridge.ts";
+import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import { openChromeBrowserSetup, revealChromeBrowserExtension } from "./chromeBrowser.ts";
@@ -33,6 +41,7 @@ const services = (overrides: Partial<DesktopChromeBrowserState> = {}) =>
         running: true,
         connected: false,
         extensionAvailable: true,
+        extensionPath,
         distribution: "unpacked",
         storeUrl: null,
         ...overrides,
@@ -45,7 +54,12 @@ const openSetup = (overrides: Partial<DesktopChromeBrowserState> = {}) =>
     services(overrides),
     Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
       platform: "darwin",
-    } as DesktopEnvironment.DesktopEnvironment["Service"]),
+      dirname: "/desktop",
+      path: { join: (...parts: string[]) => parts.join("/") },
+    } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+    Effect.provideService(ElectronWindow.ElectronWindow, {
+      main: Effect.succeedSome({ id: 1 }),
+    } as unknown as ElectronWindow.ElectronWindow["Service"]),
     Effect.provideService(ElectronShell.ElectronShell, { ...ElectronShell.make, openExternal }),
     Effect.provide(
       DesktopAppSettings.layerTest({
@@ -70,6 +84,14 @@ it.effect("only launches setup for an enabled, waiting bridge with an available 
     assert.isFalse(yield* openSetup());
     assert.deepEqual(openExtensions.mock.calls, [["darwin"], ["darwin"]]);
     assert.deepEqual(openExternal.mock.calls, []);
+    assert.strictEqual(showPanel.mock.calls.length, 1);
+    assert.deepEqual(showPanel.mock.calls[0]?.slice(0, 3), [
+      "/desktop/mac-permission-preload.cjs",
+      { id: 1 },
+      extensionPath,
+    ]);
+    showPanel.mockRejectedValueOnce(new Error("helper unavailable"));
+    assert.isFalse(yield* openSetup());
   }),
 );
 

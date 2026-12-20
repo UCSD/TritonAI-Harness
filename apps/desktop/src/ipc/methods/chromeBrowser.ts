@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Electron from "electron";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -18,9 +19,12 @@ import {
 } from "../../chromeBrowser/DesktopChromeNativeHost.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
+import { MacPermissionHelper } from "../../permissions/MacPermissionHelper.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
+
+const chromeSetup = new MacPermissionHelper();
 
 export const installChromeAccessForwarding = Effect.gen(function* () {
   const bridge = yield* DesktopChromeBridge.DesktopChromeBridge;
@@ -29,7 +33,12 @@ export const installChromeAccessForwarding = Effect.gen(function* () {
   const unsubscribe = bridge.onAccessChanged(() => {
     runFork(windows.sendAll(IpcChannels.CHROME_ACCESS_CHANGED_CHANNEL));
   });
-  yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      unsubscribe();
+      chromeSetup.close();
+    }),
+  );
 });
 
 export const getChromeAccess = makeIpcMethod({
@@ -83,6 +92,7 @@ export const setChromeBrowserEnabled = makeIpcMethod({
         ),
       );
     } else {
+      chromeSetup.close();
       yield* chromeBridge.stop.pipe(
         Effect.catch((error) =>
           Effect.logWarning("Could not stop Chrome background browser bridge", error),
@@ -136,8 +146,26 @@ export const openChromeBrowserSetup = makeIpcMethod({
     if (!state.enabled || !state.running || state.connected) return false;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (state.distribution === "unpacked") {
-      if (!state.extensionAvailable) return false;
-      return yield* Effect.promise(() => tryOpenChromeExtensions(environment.platform));
+      const folder = state.extensionPath;
+      if (!state.extensionAvailable || !folder) return false;
+      const opened = yield* Effect.promise(() => tryOpenChromeExtensions(environment.platform));
+      if (!opened) return false;
+      const owner = yield* (yield* ElectronWindow.ElectronWindow).main;
+      if (Option.isNone(owner)) return false;
+      const bridge = yield* DesktopChromeBridge.DesktopChromeBridge;
+      const preload = environment.path.join(environment.dirname, "mac-permission-preload.cjs");
+      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+      const isComplete = async () => {
+        const current = await runPromise(bridge.getState(true));
+        return !current.running || current.connected;
+      };
+      return yield* Effect.tryPromise({
+        try: () => chromeSetup.showChromeExtension(preload, owner.value, folder, isComplete),
+        catch: () => false,
+      }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
     }
     const storeUrl = state.storeUrl;
     if (!storeUrl) return false;
