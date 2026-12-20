@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopChromeBridge from "../../chromeBrowser/DesktopChromeBridge.ts";
 import {
+  revealChromeExtensionInFinder,
   tryOpenChromeExtensions,
   tryOpenUrlInChrome,
 } from "../../chromeBrowser/DesktopChromeNativeHost.ts";
@@ -110,6 +111,11 @@ export const revealChromeBrowserExtension = makeIpcMethod({
     const chromeBridge = yield* DesktopChromeBridge.DesktopChromeBridge;
     const extensionPath = yield* chromeBridge.getExtensionPath;
     if (extensionPath === null) return false;
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.platform === "darwin") {
+      const revealed = yield* Effect.promise(() => revealChromeExtensionInFinder(extensionPath));
+      if (revealed) return true;
+    }
     // Select the folder itself so the user can drop it onto Chrome's Extensions page.
     return yield* Effect.try({
       try: () => Electron.shell.showItemInFolder(extensionPath),

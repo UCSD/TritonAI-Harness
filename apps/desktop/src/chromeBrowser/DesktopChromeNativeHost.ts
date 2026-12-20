@@ -590,7 +590,11 @@ export async function tryOpenChromeExtensions(platform: NodeJS.Platform): Promis
   const script = `tell application id "com.google.Chrome"
   activate
   if (count of windows) is 0 then make new window
-  tell front window to make new tab with properties {URL:"chrome://extensions/"}
+  tell front window to set setupTab to make new tab with properties {URL:"chrome://extensions/"}
+  repeat 20 times
+    if frontmost and not (loading of setupTab) then exit repeat
+    delay 0.05
+  end repeat
 end tell
 return true`;
   return new Promise((resolve) => {
@@ -601,6 +605,23 @@ return true`;
       (error) => resolve(error === null),
     );
   });
+}
+
+// A background Electron process can reveal the right item behind Chrome. Ask
+// Launch Services to select it and bring Finder forward without scripting Finder.
+export async function revealChromeExtensionInFinder(extensionPath: string): Promise<boolean> {
+  const open = (args: string[]) =>
+    new Promise<boolean>((resolve) => {
+      NodeChildProcess.execFile(
+        "/usr/bin/open",
+        args,
+        { timeout: 5_000, env: { PATH: "/usr/bin:/bin" } },
+        (error) => resolve(error === null),
+      );
+    });
+  if (!(await open(["-R", extensionPath]))) return false;
+  await open(["-b", "com.apple.finder"]);
+  return true;
 }
 
 /**
