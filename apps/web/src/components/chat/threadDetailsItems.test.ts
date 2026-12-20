@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isDefaultThreadDetailsVisibility,
+  resetThreadDetailsItems,
+  threadDetailsItems,
   resolveThreadDetailsVisibility,
   setThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
@@ -23,6 +26,43 @@ describe("thread details items", () => {
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
+  });
+
+  it("keeps file review available and restores saved choices after leaving basic mode", () => {
+    const settings = {
+      threadDetailsItems: { scripts: true, branch: false },
+      threadDetailsUsageEnabled: false,
+    };
+    expect(resolveThreadDetailsVisibility(settings, false)).toMatchObject({
+      scripts: false,
+      branch: false,
+      gitActions: false,
+      changes: true,
+    });
+    expect(resolveThreadDetailsVisibility(settings, true)).toMatchObject({
+      scripts: true,
+      branch: false,
+      gitActions: true,
+      changes: true,
+    });
+  });
+
+  it("keeps hidden choices when resetting the basic thread details menu", () => {
+    const basic = threadDetailsItems(false);
+    const reset = resetThreadDetailsItems(
+      {
+        threadDetailsItems: { branch: false, changes: false },
+        threadDetailsUsageEnabled: true,
+      },
+      basic,
+    );
+    expect(reset).toEqual({
+      threadDetailsItems: { branch: false },
+      threadDetailsUsageEnabled: false,
+    });
+    const visibility = resolveThreadDetailsVisibility(reset);
+    expect(isDefaultThreadDetailsVisibility(visibility, basic)).toBe(true);
+    expect(isDefaultThreadDetailsVisibility(visibility, threadDetailsItems(true))).toBe(false);
   });
 
   it("stores only choices that differ from the default", () => {

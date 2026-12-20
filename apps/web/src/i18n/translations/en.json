@@ -13381,5 +13381,8 @@
   "c1db85b395bcbdcf": "Harness could not verify this update, so it was not installed. Your threads and settings stay.",
   "c738bf390d7a5062": "Reinstall Harness",
   "a25ef497af7e6835": "Reinstall",
-  "1f4e429b52dc4756": "Harness could not verify this update, so it was not installed. Reinstall from the TritonAI site; your threads and settings stay."
+  "1f4e429b52dc4756": "Harness could not verify this update, so it was not installed. Reinstall from the TritonAI site; your threads and settings stay.",
+  "23b90885b86b75bd": "Developer Mode",
+  "8fe86e427b40498e": "Show Git controls, Issues, Pull Requests, the terminal and developer settings. Agents can still write and run code when this is off.",
+  "6696edb7adb48d77": "git branches terminal source control issues pull requests worktrees diffs devices simulators scripts"
 }

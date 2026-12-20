@@ -112,6 +112,45 @@ describe("searchSettings", () => {
     }
   });
 
+  it.each([false, true])(
+    "keeps navigation and discovery aligned with developer mode %s",
+    (developerMode) => {
+      const paths = settingsNavGroups(false, developerMode).flatMap((group) => group.paths);
+      const items = filterAvailableSettingsSearchItems({
+        developerMode,
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+      });
+      for (const path of [
+        "/settings/worktrees",
+        "/settings/diffs",
+        "/settings/source-control",
+        "/settings/devices",
+      ] as const) {
+        expect(paths.includes(path)).toBe(developerMode);
+        expect(items.some((item) => item.to === path)).toBe(developerMode);
+      }
+      expect(paths).toContain("/settings/projects");
+      expect(paths).toContain("/settings/developer");
+      for (const [query, target] of [
+        ["tracked folders", "project-repositories"],
+        ["t3.json", "project-actions"],
+        ["review guide instructions", "review-guide-instructions"],
+      ] as const) {
+        const matches = searchSettings(query, items).map((item) => item.id);
+        expect(matches).toContain(developerMode ? target : "developer-mode");
+        expect(matches).not.toContain(developerMode ? "developer-mode" : target);
+      }
+      expect(searchSettings("worktrees", items).some((item) => item.id === "developer-mode")).toBe(
+        true,
+      );
+    },
+  );
+
   it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
     const availability = {
       hasCloudPublicConfig: false,

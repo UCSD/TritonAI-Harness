@@ -13366,5 +13366,8 @@
   "c1db85b395bcbdcf": "Harness no pudo verificar esta actualización, por lo que no se instaló. Tus hilos y ajustes se conservan.",
   "c738bf390d7a5062": "Reinstalar Harness",
   "a25ef497af7e6835": "Reinstalar",
-  "1f4e429b52dc4756": "Harness no pudo verificar esta actualización, por lo que no se instaló. Reinstala desde el sitio de TritonAI; tus hilos y ajustes se conservan."
+  "1f4e429b52dc4756": "Harness no pudo verificar esta actualización, por lo que no se instaló. Reinstala desde el sitio de TritonAI; tus hilos y ajustes se conservan.",
+  "23b90885b86b75bd": "Modo de desarrollador",
+  "8fe86e427b40498e": "Muestra los controles de Git, las incidencias, las solicitudes de incorporación de cambios, la terminal y los ajustes de desarrollo. Los agentes pueden escribir y ejecutar código aunque este modo esté desactivado.",
+  "6696edb7adb48d77": "git ramas terminal control de versiones incidencias pull requests worktrees diferencias dispositivos simuladores scripts"
 }

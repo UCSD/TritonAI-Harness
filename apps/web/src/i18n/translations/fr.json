@@ -13370,5 +13370,8 @@
   "c1db85b395bcbdcf": "Harness n'a pas pu vérifier cette mise à jour, elle n'a donc pas été installée. Vos fils et paramètres sont conservés.",
   "c738bf390d7a5062": "Réinstaller Harness",
   "a25ef497af7e6835": "Réinstaller",
-  "1f4e429b52dc4756": "Harness n'a pas pu vérifier cette mise à jour, elle n'a donc pas été installée. Réinstallez depuis le site TritonAI ; vos fils et paramètres sont conservés."
+  "1f4e429b52dc4756": "Harness n'a pas pu vérifier cette mise à jour, elle n'a donc pas été installée. Réinstallez depuis le site TritonAI ; vos fils et paramètres sont conservés.",
+  "23b90885b86b75bd": "Mode développeur",
+  "8fe86e427b40498e": "Afficher les commandes Git, les tickets, les pull requests, le terminal et les paramètres de développement. Les agents peuvent écrire et exécuter du code même si ce mode est désactivé.",
+  "6696edb7adb48d77": "git branches terminal gestion de versions tickets pull requests worktrees différences appareils simulateurs scripts"
 }

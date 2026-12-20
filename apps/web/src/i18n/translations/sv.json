@@ -13379,5 +13379,8 @@
   "c1db85b395bcbdcf": "Harness kunde inte verifiera den här uppdateringen, så den installerades inte. Dina trådar och inställningar finns kvar.",
   "c738bf390d7a5062": "Installera om Harness",
   "a25ef497af7e6835": "Installera om",
-  "1f4e429b52dc4756": "Harness kunde inte verifiera den här uppdateringen, så den installerades inte. Installera om från TritonAI-webbplatsen; dina trådar och inställningar finns kvar."
+  "1f4e429b52dc4756": "Harness kunde inte verifiera den här uppdateringen, så den installerades inte. Installera om från TritonAI-webbplatsen; dina trådar och inställningar finns kvar.",
+  "23b90885b86b75bd": "Utvecklarläge",
+  "8fe86e427b40498e": "Visa Git-kontroller, ärenden, pull requests, terminalen och utvecklarinställningar. Agenter kan skriva och köra kod även när läget är avstängt.",
+  "6696edb7adb48d77": "git grenar terminal versionshantering ärenden pull requests worktrees skillnader enheter simulatorer skript"
 }
