@@ -136,6 +136,15 @@ describe("searchSettings", () => {
       }
       expect(paths).toContain("/settings/projects");
       expect(paths).toContain("/settings/developer");
+      for (const [query, target] of [
+        ["tracked folders", "project-repositories"],
+        ["t3.json", "project-actions"],
+        ["review guide instructions", "review-guide-instructions"],
+      ] as const) {
+        const matches = searchSettings(query, items).map((item) => item.id);
+        expect(matches).toContain(developerMode ? target : "developer-mode");
+        expect(matches).not.toContain(developerMode ? "developer-mode" : target);
+      }
       expect(searchSettings("worktrees", items).some((item) => item.id === "developer-mode")).toBe(
         true,
       );

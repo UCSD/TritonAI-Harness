@@ -1768,12 +1768,8 @@ export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
-  return items.filter(
+  const available = items.filter(
     (item) =>
-      (availability.developerMode === true ||
-        (!DEVELOPER_SETTINGS_PATHS.includes(item.to) &&
-          item.id !== "project-actions" &&
-          item.id !== "project-repositories")) &&
       (item.id !== "welcome-page" || WELCOME_WIZARD_ENABLED) &&
       (!item.feature || isFeatureAvailable(item.feature)) &&
       (item.id !== "environment-identification" || availability.hasStageArtwork === true) &&
@@ -1793,6 +1789,24 @@ export function filterAvailableSettingsSearchItems(
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );
+  if (availability.developerMode) return available;
+
+  // Search for a hidden control by its usual name or keywords to find the switch.
+  const developerOnly = (item: SettingsSearchItem) =>
+    DEVELOPER_SETTINGS_PATHS.includes(item.to) ||
+    item.id === "project-actions" ||
+    item.id === "project-repositories";
+  const aliases = settingsForThisPlatform(available.filter(developerOnly)).flatMap((item) => [
+    item.title,
+    ...(item.searchTerms ?? []),
+  ]);
+  return available
+    .filter((item) => !developerOnly(item))
+    .map((item) =>
+      item.id === "developer-mode"
+        ? { ...item, searchTerms: [...(item.searchTerms ?? []), ...aliases] }
+        : item,
+    );
 }
 
 /** The settings that exist on this platform and app channel. */
