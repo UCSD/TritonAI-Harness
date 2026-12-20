@@ -1526,6 +1526,97 @@ it.effect.each(["complete", "stop-before-end"] as const)(
     }),
 );
 
+it.effect("a rejected cross-thread send does not claim the user's unread steer", () =>
+  Effect.gen(function* () {
+    const { layer, startFirstTurn } = yield* nextTurnSelectionHarness("steer-requeue-writer");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startFirstTurn;
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const messageId = MessageId.make("message:unread");
+      const steer = {
+        type: "message.dispatch",
+        commandId: CommandId.make("steer"),
+        threadId,
+        messageId,
+        text: "fetch the next page",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: run.id },
+        createdBy: "user",
+        creationSource: "web",
+        [credentialManagerSubmission]: true,
+      } as const;
+      yield* orchestrator.dispatch(steer);
+      const unread = (yield* orchestrator.getThreadProjection(threadId)).turnItems.find(
+        (item) => item.type === "user_message" && item.messageId === messageId,
+      )!;
+      const writes = new ThreadManagementService.AgentThreadWrites();
+      const send = orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("invalid-send"),
+          threadId,
+          messageId: MessageId.make("message:invalid-send"),
+          text: "/compact",
+          outputSchema: { type: "object" },
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("thread:other"),
+        })
+        .pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            onThreadWrite: (id, at) => writes.record(id, at),
+          }),
+          Effect.flip,
+        );
+      // Put the incoming send ahead of the run-end listener on the same FIFO lock.
+      const lock = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const sending = yield* lock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const fiber = yield* send.pipe(Effect.forkChild({ startImmediately: true }));
+          const now = yield* DateTime.now;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                type: "turn-item.updated",
+                id: EventId.make("unread-steer"),
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...unread, status: "pending", completedAt: null, updatedAt: now },
+              },
+              {
+                type: "run.updated",
+                id: EventId.make("end-before-steer"),
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          return fiber;
+        }),
+      );
+      const rejected = yield* Fiber.join(sending);
+      assert.include(
+        userFacingDispatchErrorMessage(rejected),
+        "A command cannot be asked for a result",
+      );
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const followUp = after.runs.find((candidate) => candidate.userMessageId === messageId);
+      assert.isDefined(followUp);
+      assert.isTrue(after.messages.find((m) => m.id === messageId)?.submittedByCredentialManager);
+      assert.isFalse(writes.since(threadId, DateTime.toEpochMillis(followUp!.requestedAt)));
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 const declinedSteerTimings = [
   "complete",
   "stop-before-decline",
