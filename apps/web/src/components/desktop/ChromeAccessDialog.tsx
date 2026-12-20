@@ -66,17 +66,17 @@ function useChromeAccess() {
   const gt = useGT();
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<DesktopChromeAccessChange | null>(null);
   const send = async (change: DesktopChromeAccessChange) => {
     const bridge = window.desktopBridge;
     if (sending.current || !bridge?.changeChromeAccess) return;
     sending.current = true;
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await bridge.changeChromeAccess(change);
     } catch {
-      setFailed(true);
+      setFailed(change);
     }
     await refresh();
     sending.current = false;
@@ -87,30 +87,61 @@ function useChromeAccess() {
       {gt("Could not update website access. Check the Chrome connection and try again.")}
     </p>
   ) : null;
-  return { state, send, busy, error };
+  return { state, send, busy, error, failed, clearError: () => setFailed(null) };
 }
 
 export function ChromeAccessDialog() {
-  const { state } = useChromeAccess();
+  const gt = useGT();
+  const access = useChromeAccess();
+  const { state, failed, error, clearError } = access;
   const request = state?.pending[0];
+  // A restrictive decision can remove the request before Chrome reports a
+  // storage failure. Do not attach that failure to a different site's prompt.
+  if (failed?.action === "decide" && failed.requestId !== request?.requestId) {
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) clearError();
+        }}
+      >
+        <DialogPopup className="max-w-md" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>{gt("Chrome background browser")}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            {error}
+            {state?.warning && <p className="mt-2 text-sm">{state.warning}</p>}
+          </DialogPanel>
+          <DialogFooter>
+            <Button onClick={clearError}>{gt("Close")}</Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    );
+  }
   if (!state || !request) return null;
-  return <ChromeRequest key={request.requestId} request={request} state={state} />;
+  return <ChromeRequest key={request.requestId} request={request} state={state} access={access} />;
 }
 
 function ChromeRequest({
   request,
   state,
+  access,
 }: {
+  access: ReturnType<typeof useChromeAccess>;
   request: DesktopChromeAccessState["pending"][number];
   state: DesktopChromeAccessState;
 }) {
   const gt = useGT();
-  const { send, busy, error } = useChromeAccess();
+  const { send, busy, error } = access;
   const [remember, setRemember] = useState(false);
   const deny = useRef<HTMLButtonElement>(null);
   const debug = request.capability === "debug";
   const saved = state.sites.find((site) => site.origin === request.origin);
-  const canRemember = !debug || saved?.ordinary === "allow" || (!saved && state.allowAll);
+  // Older extensions collapse absent and explicitly revoked browsing into "ask".
+  const canRemember =
+    !debug || (request.canRemember ?? (saved?.ordinary === "allow" || (!saved && state.allowAll)));
   const decide = (allow: boolean, persist = false) => {
     void send({
       action: "decide",

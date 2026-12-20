@@ -65,6 +65,11 @@ export class WebsiteAccess {
     }
   }
 
+  canRememberDebug(origin) {
+    const ordinary = this.policy.sites[origin]?.ordinary;
+    return ordinary === 'allow' || (ordinary === undefined && this.policy.allowAll);
+  }
+
   decision(origin, id, kind) {
     const site = this.policy.sites[origin];
     if (site?.ordinary === 'block' || site?.[kind] === 'block') return 'block';
@@ -97,7 +102,7 @@ export class WebsiteAccess {
     if (this.approvalApp) {
       const request = this.pending.get(key);
       if (!request) fail('ACCESS_LIMIT', 'Too many pending website requests.');
-      const error = new BrowserFault('SITE_ACCESS_REQUIRED', origin + ' needs approval in ' + this.approvalApp + '. Inspect the page before retrying.');
+      const error = new BrowserFault('SITE_ACCESS_REQUIRED', origin + ' needs approval in ' + this.approvalApp + '. After approval, retry opening or claiming a tab only if no tab was opened or claimed. Inspect an existing task tab before retrying an action.');
       error.request = request;
       throw error;
     }
@@ -110,7 +115,8 @@ export class WebsiteAccess {
     return {
       version: 1, allowAll: this.policy.allowAll, revision: this.revision, warning: this.warning,
       sites: Object.entries(this.policy.sites).sort(([a], [b]) => a.localeCompare(b)).map(([origin, decisions]) => ({ origin, ordinary: decisions.ordinary ?? 'ask', debug: decisions.debug ?? 'ask' })),
-      once, pending: [...this.pending.values()].map(item => ({ ...item })),
+      once, pending: [...this.pending.values()].map(item =>
+        this.approvalApp && item.capability === 'debug' ? { ...item, canRemember: this.canRememberDebug(item.origin) } : { ...item }),
     };
   }
 
@@ -179,7 +185,7 @@ export class WebsiteAccess {
     return this.serialize(async () => {
       this.assertGrantCurrent(restrictionRevision, scope === 'once' ? id : undefined, generation);
       if (requestId && this.pending.get(JSON.stringify([id, origin, kind]))?.requestId !== requestId) fail('ACCESS_CHANGED', 'The request is no longer active.');
-      if (kind === 'debug' && (scope === 'once' ? this.decision(origin, id, 'ordinary') !== 'allow' : this.policy.sites[origin]?.ordinary !== 'allow' && !(this.policy.allowAll && this.policy.sites[origin]?.ordinary === undefined))) fail('SITE_ACCESS_REQUIRED', 'Allow ordinary website access before enabling debugging.');
+      if (kind === 'debug' && (scope === 'once' ? this.decision(origin, id, 'ordinary') !== 'allow' : !this.canRememberDebug(origin))) fail('SITE_ACCESS_REQUIRED', 'Allow ordinary website access before enabling debugging.');
       if (scope === 'once') {
         if (this.policy.sites[origin]?.ordinary === 'block' || this.policy.sites[origin]?.[kind] === 'block') fail('SITE_BLOCKED', 'Remove the saved block before granting temporary access.');
         let count = 0; for (const sites of this.once.values()) for (const kinds of sites.values()) count += kinds.size;

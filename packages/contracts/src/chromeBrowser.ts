@@ -16,6 +16,7 @@ export const DesktopChromeBrowserStateSchema = Schema.Struct({
   nativeHostRegistered: Schema.Boolean,
   nativeHostError: Schema.NullOr(Schema.String),
   activeSessionCount: Schema.Int,
+  cleanupPending: Schema.optional(Schema.Boolean),
   pendingAccessCount: Schema.Int,
   error: Schema.NullOr(Schema.String),
 });
@@ -88,6 +89,7 @@ export const ChromeAccessSnapshotSchema = Schema.Struct({
     Schema.Struct({
       ...ChromeGrantFields,
       requestId: ChromeAccessId,
+      canRemember: Schema.optional(Schema.Boolean),
       taskName: Schema.String.check(Schema.isMaxLength(80)),
     }),
   ).check(Schema.isMaxLength(100)),

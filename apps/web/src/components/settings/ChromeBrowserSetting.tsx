@@ -185,7 +185,7 @@ export function ChromeBrowserSetting() {
     <SettingsRow
       {...searchableSetting("chrome-background-browser")}
       description={gt(
-        "Let agents use your signed-in Chrome in background tabs. You approve website access in Harness.",
+        "Agents can see open tab titles and URLs. You approve site access in Harness before agents use your signed-in Chrome in background tabs.",
       )}
       control={
         <Switch
@@ -327,7 +327,7 @@ export function ChromeBrowserSetting() {
                 {testing ? gt("Testing…") : gt("Test connection")}
               </Button>
             )}
-            {state.connected && state.activeSessionCount > 0 && (
+            {state.connected && (state.activeSessionCount > 0 || state.cleanupPending) && (
               <Button size="xs" variant="destructive-outline" onClick={() => void stopTasks()}>
                 {gt("Stop all tasks")}
               </Button>
@@ -390,6 +390,13 @@ export function ChromeBrowserSetting() {
             className={`mt-2 text-xs ${testResult.ok ? "text-success" : "text-warning-foreground"}`}
           >
             {testResult.message}
+          </p>
+        )}
+        {state?.cleanupPending && (
+          <p role="alert" className="text-sm text-destructive">
+            {gt(
+              "Automation stopped. Check Chrome for tabs that could not be closed or released. Reconnect the original profile and try Stop all tasks again.",
+            )}
           </p>
         )}
         {(error || statusError || state?.error) && (

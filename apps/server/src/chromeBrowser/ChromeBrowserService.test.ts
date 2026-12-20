@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses loopback HTTP server and temp file for bridge integration test.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -17,6 +17,11 @@ const THREAD_ID = ThreadId.make("thread-chrome-int-1");
 const TEST_TOKEN = "a".repeat(48);
 
 async function startFakeBridge() {
+  const profile = {
+    id: "fe581a8a-06c3-42b1-9bd6-89a6e72ec9af",
+    sessions: [] as Array<{ sessionId: string; ended?: boolean }>,
+    endResult: { closed: [], released: [], retained: [], errors: [] } as Record<string, unknown>,
+  };
   const received: Array<{
     readonly sessionId: string;
     readonly operation: string;
@@ -70,7 +75,12 @@ async function startFakeBridge() {
         }
         if (body.operation === "session.list") {
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ result: [] }));
+          res.end(JSON.stringify({ result: profile.sessions, profileId: profile.id }));
+          return;
+        }
+        if (body.operation === "session.end") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ result: profile.endResult }));
           return;
         }
         if (body.operation === "tabs.list") {
@@ -104,7 +114,12 @@ async function startFakeBridge() {
           return;
         }
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ result: { ok: true, operation: body.operation, tabId: 10 } }));
+        res.end(
+          JSON.stringify({
+            result: { ok: true, operation: body.operation, tabId: 10 },
+            profileId: profile.id,
+          }),
+        );
       });
       return;
     }
@@ -117,6 +132,7 @@ async function startFakeBridge() {
   const port = typeof address === "object" && address ? address.port : 0;
   return {
     port,
+    profile,
     received,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
@@ -172,6 +188,8 @@ it.effect(
           assert.equal(approvalExit._tag, "Failure");
           assert.include(String(approvalExit), "Review the website request in TritonAI Harness");
           assert.notInclude(String(approvalExit), "in Chrome.");
+          assert.include(String(approvalExit), "chrome_open or chrome_use");
+          assert.include(String(approvalExit), "inspect the existing task tab");
 
           const shot = yield* service.screenshot({
             threadId: THREAD_ID,
@@ -364,7 +382,9 @@ it.effect(
                 }
               }
               res.writeHead(200, { "content-type": "application/json" });
-              res.end(JSON.stringify({ result: { closed: [], released: [], retained: [] } }));
+              res.end(
+                JSON.stringify({ result: { closed: [], released: [], retained: [], errors: [] } }),
+              );
               return;
             }
             if (sessions.get(body.sessionId)?.stopped) {
@@ -502,6 +522,10 @@ it.effect(
           disconnected = true;
           yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
           disconnected = false;
+          // A missing pointer during the turn has the same diagnostic as a dropped socket.
+          yield* Effect.promise(() => NodeFSP.rename(bridgeFile, bridgeFile + ".offline"));
+          yield* service.clearUserStop(THREAD_ID, Effect.succeed(1_000));
+          yield* Effect.promise(() => NodeFSP.rename(bridgeFile + ".offline", bridgeFile));
           const starts = received.filter((entry) => entry.operation === "session.start").length;
           const blockedAgain = yield* Effect.result(
             service.execute({
@@ -653,6 +677,94 @@ it.effect(
         assert.equal(new Set(startIds).size, 8);
       } finally {
         yield* Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve())));
+        yield* Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }));
+      }
+    }),
+);
+
+it.effect(
+  "keeps deferred cleanup with the owning task across a restart, an empty profile and partial cleanup",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-cleanup-")),
+      );
+      const bridgeFile = NodePath.join(dir, "chrome-browser-bridge.json");
+      const bridge = yield* Effect.promise(startFakeBridge);
+      const makeLayer = () =>
+        ChromeBrowserService.layer.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), dir, {
+              chromeBrowserBridgeFile: bridgeFile,
+              stateDir: dir,
+            }).pipe(Layer.provide(NodeServices.layer)),
+          ),
+        );
+      const queued = () =>
+        NodeFSP.readFile(NodePath.join(dir, "chrome-browser-cleanup.json"), "utf8");
+      const waitForEmpty = () =>
+        Effect.promise(async () => {
+          await expect.poll(async () => JSON.parse(await queued())).toEqual([]);
+        });
+      const ends = () =>
+        bridge.received.filter((r) => r.operation === "session.end").map((r) => r.sessionId);
+      try {
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(bridgeFile, JSON.stringify({ port: bridge.port, token: TEST_TOKEN }), {
+            mode: 0o600,
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ChromeBrowserService.ChromeBrowserService;
+          yield* service.execute({ threadId: THREAD_ID, operation: "tabs.list" });
+          bridge.profile.id = "9214184a-6c3d-4052-9361-ecc09de3a4f1";
+          bridge.profile.endResult = { owned: false, closed: [], retained: [], released: [] };
+          yield* service.cleanupThread(THREAD_ID);
+        }).pipe(Effect.provide(makeLayer()));
+        const original = ends()[0];
+        assert.isDefined(original);
+        yield* Effect.gen(function* () {
+          const service = yield* ChromeBrowserService.ChromeBrowserService;
+          const status = service.status(THREAD_ID, { includeTabs: false });
+          // The other profile does not list the task and cannot retire it.
+          yield* status;
+          yield* status;
+          bridge.profile.id = "fe581a8a-06c3-42b1-9bd6-89a6e72ec9af";
+          bridge.profile.sessions = [{ sessionId: original }];
+          bridge.profile.endResult = {
+            closed: [],
+            released: [],
+            retained: [],
+            errors: [{ tabId: 2, message: "Still open" }],
+          };
+          yield* status.pipe(Effect.repeat({ until: () => ends().length >= 2, times: 50 }));
+          assert.isAtLeast(ends().length, 2);
+          bridge.profile.sessions = [{ sessionId: original, ended: true }];
+          bridge.profile.endResult = { closed: [2], released: [], retained: [], errors: [] };
+          yield* status.pipe(Effect.repeat({ until: () => ends().length >= 3, times: 50 }));
+          assert.isAtLeast(ends().length, 3);
+          assert.isTrue(ends().every((id) => id === original));
+          yield* waitForEmpty();
+          yield* service.execute({ threadId: THREAD_ID, operation: "tabs.list" });
+          bridge.profile.id = "9214184a-6c3d-4052-9361-ecc09de3a4f1";
+          bridge.profile.sessions = [];
+          bridge.profile.endResult = { owned: false };
+          yield* service.cleanupThread(THREAD_ID);
+          const next = ends().at(-1);
+          assert(next && next !== original);
+          yield* status;
+          yield* status;
+          assert.include(yield* Effect.promise(queued), next);
+        }).pipe(Effect.provide(makeLayer()));
+        // Chrome restarted and the owning installation no longer owns tabs.
+        bridge.profile.id = "fe581a8a-06c3-42b1-9bd6-89a6e72ec9af";
+        yield* Effect.gen(function* () {
+          const service = yield* ChromeBrowserService.ChromeBrowserService;
+          yield* service.status(THREAD_ID);
+          yield* waitForEmpty();
+        }).pipe(Effect.provide(makeLayer()));
+      } finally {
+        yield* Effect.promise(bridge.close);
         yield* Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }));
       }
     }),

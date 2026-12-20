@@ -296,8 +296,10 @@ export class BrowserController {
       }
       if (args.all === true && args.sessionId !== undefined) fail('INVALID_ARGUMENT', 'Specify either all or sessionId, not both.');
       const target = args.all === true ? undefined : (args.sessionId ?? sessionId);
-      await this.stop(target);
-      return { stopped: true };
+      const results = await this.stop(target);
+      // Do not expose per-tab diagnostics to a Stop caller. Revocation is
+      // immediate even when a temporary tab could not be closed or released.
+      return { stopped: true, ...(results.some(result => result.errors?.length) ? { cleanupPending: true } : {}) };
     }
     const barrier = ['session.start', 'session.end', 'groups.update'].includes(operation);
     const observation = ['status', 'session.list'].includes(operation);
@@ -403,7 +405,7 @@ export class BrowserController {
   }
   async end(id) {
     const session = this.storedSession(id);
-    if (!session) return { closed: [], released: [], retained: [] };
+    if (!session) return { owned: false, closed: [], released: [], retained: [] };
     session.ended = true; const result = { closed: [], released: [], retained: [], errors: [] };
     for (const [key, record] of Object.entries(this.state.tabs)) {
       if (record.sessionId !== id) continue;

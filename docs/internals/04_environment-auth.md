@@ -142,6 +142,14 @@ Each environment hashes the value into its own database record and keeps indepen
 signing keys, and revocation state. Normal credentials always take precedence: a rejected normal
 credential never falls back to the reusable dev credential.
 
+## Chrome website decisions
+
+The optional desktop bridge pairs with one Chrome extension connection at a time. The desktop checks the extension origin and the two peers prove possession of the pairing secret. The server uses a private, authenticated loopback command endpoint. Provider tools require a thread and the Chrome capability. Listing non-private tabs exposes titles and URLs before a website decision, so treat that metadata as signed-in account data.
+
+A person approves an origin and capability in the local Harness dialog. Desktop IPC binds the decision to the current authenticated connection and request. The bridge rejects approval operations on the agent command path. The managed extension rejects approval messages from its popup and options page. It checks the live task and request, enforces site and debugging policy before dispatch, and cancels outstanding decisions on task end or disconnect. Remote prompts and pages cannot submit a decision. A later approval does not replay an expired operation.
+
+Chrome clears task ownership on a browser restart. A managed extension stores a random installation ID in local extension storage and sends it only after the desktop proves its identity. The server keeps a private list of unfinished task IDs and a one-way tag per task to recognize the original installation. Neither the ID nor the tag appears in tool results. A different profile cannot confirm cleanup by returning an empty list. When the original profile loses ownership, Harness leaves any browser-restored tabs alone. The running desktop bridge retains Stop decisions across Chrome restarts.
+
 ## The environment is the filesystem boundary
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading

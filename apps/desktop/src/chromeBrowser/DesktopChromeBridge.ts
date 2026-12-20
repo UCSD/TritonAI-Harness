@@ -45,7 +45,11 @@ const CHROME_EXTENSION_DIR_ENV = "TRITONAI_CHROME_EXTENSION_PATH";
 const CONNECTION_DIRNAME = "chrome-browser";
 const CONNECTION_FILENAME = "connection.json";
 const RUNTIME_BRIDGE_FILENAME = "chrome-browser-bridge.json";
-const DESKTOP_INTERNAL_SESSION_IDS = new Set(["harness-desktop-status", "harness-desktop-control"]);
+const DESKTOP_INTERNAL_SESSION_IDS = new Set([
+  "harness-desktop-status",
+  "harness-desktop-control",
+  "harness-server-inspect",
+]);
 
 const SUPPORTED_OPERATIONS = new Set<string>([
   "status",
@@ -122,6 +126,7 @@ interface ExtensionHello {
   readonly version: number;
   readonly browser: string;
   readonly profile?: string;
+  readonly profileId?: string;
 }
 
 function approvalProof(secret: string, role: string, clientNonce: string, serverNonce: string) {
@@ -176,6 +181,7 @@ export interface RunningChromeBridge {
   readonly getAccess: () => DesktopChromeAccessState | null;
   readonly changeAccess: (change: DesktopChromeAccessChange) => Promise<void>;
   readonly getStatus: () => {
+    readonly cleanupPending: boolean;
     readonly connected: boolean;
     readonly browser: string | null;
     readonly profile: string | null;
@@ -395,11 +401,10 @@ export async function startChromeBridgeServer(
   };
 
   const pending = new Map<string, PendingCommand>();
-  const stoppedSessions = new Set<string>();
+  const activeSessions = new Map<string, string | undefined>();
+  const stoppedSessions = new Map<string, number>();
+  const cleanupPending = new Map<string, string | undefined>();
   let stoppedSessionsOverflowed = false;
-  // Older extensions and restored tasks may lack the time of a Chrome-side Stop.
-  // First observation is a conservative upper bound, stable across later polls.
-  const legacyStopTimes = new Map<string, number>();
   let pendingStop: symbol | undefined;
   const pairingTickets = new Map<string, PairingTicketRecord>();
   const handshakingConnections = new Set<ExtensionConnection>();
@@ -459,37 +464,102 @@ export async function startChromeBridgeServer(
     }
   }
 
-  function rememberStopped(sessionId: string): void {
-    if (DESKTOP_INTERNAL_SESSION_IDS.has(sessionId)) return;
-    if (stoppedSessions.has(sessionId)) return;
-    if (stoppedSessions.size >= MAX_STOPPED_SESSIONS) {
-      // Fail closed rather than silently evicting a stopped session ID.
+  // Keep only opaque IDs and Stop times. Chrome drops storage.session on
+  // restart, and another profile cannot confirm cleanup for a missing ID.
+  function rememberActive(id: string) {
+    if (DESKTOP_INTERNAL_SESSION_IDS.has(id) || stoppedSessions.has(id)) return;
+    if (activeSessions.size >= MAX_STOPPED_SESSIONS && !activeSessions.has(id)) {
       stoppedSessionsOverflowed = true;
       return;
     }
-    stoppedSessions.add(sessionId);
+    activeSessions.set(id, extension?.hello?.profileId);
   }
 
-  function withStopTime(entry: unknown, observedAt: number): unknown {
-    if (!isRecord(entry) || entry.stopped !== true || !validIdentity(entry.sessionId)) return entry;
-    const { stoppedAt, startedAt, sessionId } = entry;
-    if (
-      typeof stoppedAt === "number" &&
-      Number.isSafeInteger(stoppedAt) &&
-      stoppedAt > 0 &&
-      stoppedAt <= observedAt &&
-      !(typeof startedAt === "number" && stoppedAt < startedAt)
-    ) {
-      return entry;
+  function rememberStopped(id: string, at: number, pendingCleanup: boolean) {
+    if (DESKTOP_INTERNAL_SESSION_IDS.has(id)) return;
+    const owner = activeSessions.has(id) ? activeSessions.get(id) : extension?.hello?.profileId;
+    activeSessions.delete(id);
+    if (!stoppedSessions.has(id)) {
+      if (stoppedSessions.size >= MAX_STOPPED_SESSIONS) {
+        stoppedSessionsOverflowed = true;
+        return;
+      }
+      stoppedSessions.set(id, at);
     }
-    if (!legacyStopTimes.has(sessionId) && legacyStopTimes.size < MAX_STOPPED_SESSIONS) {
-      legacyStopTimes.set(sessionId, observedAt);
-    }
-    // A missing time fails closed in clearUserStop if the cache is full.
-    return { ...entry, stoppedAt: legacyStopTimes.get(sessionId) };
+    if (pendingCleanup && !cleanupPending.has(id)) cleanupPending.set(id, owner);
   }
 
-  function executeCommand(command: ChromeBridgeCommand): Promise<unknown> {
+  function observeSessions(
+    entries: unknown[],
+    reconnect: boolean,
+    knownAtDispatch: ReadonlySet<string>,
+  ) {
+    const profileId = extension?.hello?.profileId;
+    // A complete list from the original installation can retire ownership,
+    // never the Stop itself. Ignore sessions started after dispatch.
+    if (profileId && entries.every((entry) => isRecord(entry) && validIdentity(entry.sessionId))) {
+      const present = new Set(
+        entries.map((entry) => (isRecord(entry) ? entry.sessionId : undefined)),
+      );
+      for (const id of knownAtDispatch) {
+        if (present.has(id)) continue;
+        if (activeSessions.get(id) === profileId) activeSessions.delete(id);
+        if (cleanupPending.get(id) === profileId) cleanupPending.delete(id);
+      }
+    }
+    const missing = new Set(stoppedSessions.keys());
+    const now = Date.now();
+    const result = entries.map((entry) => {
+      if (!isRecord(entry) || !validIdentity(entry.sessionId)) return entry;
+      const { sessionId, startedAt, stoppedAt } = entry;
+      missing.delete(sessionId);
+      if (entry.stopped === true) {
+        rememberStopped(sessionId, now, false);
+        // Preserve the actual Chrome-side cancellation time. On old builds
+        // without a timestamp, use the first observation and never move it.
+        if (
+          typeof stoppedAt === "number" &&
+          Number.isSafeInteger(stoppedAt) &&
+          stoppedAt > 0 &&
+          stoppedAt <= now &&
+          !(typeof startedAt === "number" && stoppedAt < startedAt) &&
+          stoppedSessions.has(sessionId)
+        )
+          stoppedSessions.set(sessionId, stoppedAt);
+        if (entry.ended === true && entry.tabCount === 0) cleanupPending.delete(sessionId);
+        else if (
+          typeof entry.tabCount === "number" &&
+          entry.tabCount > 0 &&
+          stoppedSessions.has(sessionId)
+        )
+          cleanupPending.set(sessionId, profileId);
+        return { ...entry, stoppedAt: stoppedSessions.get(sessionId) };
+      }
+      if (entry.ended === true) activeSessions.delete(sessionId);
+      if (!stoppedSessions.has(sessionId)) {
+        if (entry.ended !== true) rememberActive(sessionId);
+        return entry;
+      }
+      // A different profile may have acknowledged Stop all while the owner
+      // was offline. Never rediscover that old task as a resumable session.
+      if (reconnect && cleanupPending.has(sessionId)) {
+        void sendStop({ sessionId }).catch(() => undefined);
+      }
+      return { sessionId, stopped: true, ended: true, stoppedAt: stoppedSessions.get(sessionId) };
+    });
+    for (const sessionId of missing) {
+      result.push({
+        sessionId,
+        stopped: true,
+        ended: true,
+        absent: true,
+        stoppedAt: stoppedSessions.get(sessionId),
+      });
+    }
+    return result;
+  }
+
+  function executeCommand(command: ChromeBridgeCommand, reconnect = false): Promise<unknown> {
     if (
       command.type === "command" &&
       command.operation !== "session.end" &&
@@ -531,6 +601,10 @@ export async function startChromeBridgeServer(
         bridgeProtocolError("BRIDGE_BUSY", "Too many browser commands are pending."),
       );
     }
+    const observed =
+      command.operation === "session.list"
+        ? new Set([...activeSessions.keys(), ...cleanupPending.keys()])
+        : undefined;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(command.id);
@@ -546,9 +620,20 @@ export async function startChromeBridgeServer(
         sessionId: command.sessionId,
         timer,
         resolve: (value) => {
-          if (command.operation !== "session.list" || !Array.isArray(value)) return resolve(value);
-          const observedAt = Date.now();
-          resolve(value.map((entry) => withStopTime(entry, observedAt)));
+          if (command.operation === "session.start") rememberActive(command.sessionId);
+          if (
+            command.operation === "session.end" &&
+            isRecord(value) &&
+            value.owned !== false &&
+            Array.isArray(value.errors) &&
+            value.errors.length === 0
+          ) {
+            activeSessions.delete(command.sessionId);
+            cleanupPending.delete(command.sessionId);
+          }
+          resolve(
+            observed && Array.isArray(value) ? observeSessions(value, reconnect, observed) : value,
+          );
         },
         reject,
       });
@@ -564,17 +649,43 @@ export async function startChromeBridgeServer(
     });
   }
 
-  async function confirmStop(request: symbol): Promise<void> {
+  function readSessionsAfterStop(reconnect = false) {
+    return executeCommand(
+      {
+        type: "command",
+        id: NodeCrypto.randomUUID(),
+        sessionId: "harness-desktop-control",
+        operation: "session.list",
+        args: {},
+        deadlineMs: Date.now() + 5_000,
+      },
+      reconnect,
+    );
+  }
+
+  async function sendStop(args: { all: true } | { sessionId: string }) {
     const result = await executeCommand({
       type: "command",
       id: NodeCrypto.randomUUID(),
       sessionId: "harness-desktop-control",
       operation: "session.stop",
-      args: { all: true },
+      args,
       deadlineMs: Date.now() + 20_000,
     });
     if (!isRecord(result) || result.stopped !== true) {
       throw bridgeProtocolError("STOP_UNCONFIRMED", "Chrome did not confirm that tasks stopped.");
+    }
+    // The verified session list is authoritative for per-task failures, so
+    // the warning can clear when a tab is released by another cleanup path.
+    if (!("all" in args)) await readSessionsAfterStop();
+  }
+
+  async function confirmStop(request: symbol): Promise<void> {
+    await sendStop({ all: true });
+    // Capture idle and restored sessions before returning success. Preserve the
+    // guard if the connection disappears before Chrome can confirm the list.
+    if (!Array.isArray(await readSessionsAfterStop())) {
+      throw bridgeProtocolError("STOP_UNCONFIRMED", "Chrome did not return its stopped tasks.");
     }
     if (pendingStop === request) pendingStop = undefined;
   }
@@ -665,8 +776,15 @@ export async function startChromeBridgeServer(
         );
       }
       const command = parseCommand(await readJson(request));
+      // Keep the opaque installation marker outside the tool result. Bind it
+      // to the socket at dispatch, even if a new profile connects later.
+      const profileId =
+        command.operation === "session.start" ||
+        (command.operation === "session.list" && command.sessionId === "harness-server-inspect")
+          ? extension?.hello?.profileId
+          : undefined;
       const result = await executeCommand(command);
-      sendJson(response, 200, { result: result === undefined ? null : result });
+      sendJson(response, 200, { result: result === undefined ? null : result, profileId });
     })().catch((error: unknown) => {
       const protocolError = isChromeBridgeProtocolError(error) ? error : null;
       const code = protocolError ? protocolError.code : "BRIDGE_ERROR";
@@ -881,6 +999,10 @@ export async function startChromeBridgeServer(
             version: value.version,
             browser: value.browser,
             ...(typeof value.profile === "string" ? { profile: value.profile } : {}),
+            ...(typeof value.profileId === "string" &&
+            /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value.profileId)
+              ? { profileId: value.profileId }
+              : {}),
           };
           clearTimeout(connection.helloTimer);
           if (websocket.readyState === WebSocket.OPEN) {
@@ -893,6 +1015,7 @@ export async function startChromeBridgeServer(
             // Reassert only the user's Stop, never a browser action. A failed
             // acknowledgement leaves the bridge closed to further actions.
             if (pendingStop) void confirmStop(pendingStop).catch(() => undefined);
+            else if (cleanupPending.size) void readSessionsAfterStop(true).catch(() => undefined);
           }
           return;
         }
@@ -998,6 +1121,7 @@ export async function startChromeBridgeServer(
       });
     },
     getStatus: () => ({
+      cleanupPending: cleanupPending.size > 0,
       connected: Boolean(extension?.hello),
       browser: extension?.hello?.browser ?? null,
       profile: extension?.hello?.profile ?? null,
@@ -1015,11 +1139,13 @@ export async function startChromeBridgeServer(
     stopAllSessions: async () => {
       const request = Symbol();
       pendingStop = request;
+      const now = Date.now();
+      for (const id of activeSessions.keys()) rememberStopped(id, now, true);
       // Immediately reject any in-flight agent commands in the bridge and mark their sessions stopped.
       // Exclude desktop-internal observation requests so Settings status polling keeps working.
       for (const [id, command] of pending) {
         if (DESKTOP_INTERNAL_SESSION_IDS.has(command.sessionId)) continue;
-        rememberStopped(command.sessionId);
+        rememberStopped(command.sessionId, now, true);
         clearTimeout(command.timer);
         pending.delete(id);
         command.reject(
@@ -1447,6 +1573,7 @@ const make = Effect.gen(function* () {
       nativeHostRegistered,
       nativeHostError,
       activeSessionCount,
+      cleanupPending: bridge?.getStatus().cleanupPending ?? false,
       pendingAccessCount: bridge?.getAccess()?.pending.length ?? 0,
       error,
     } satisfies DesktopChromeBrowserState;

@@ -16,6 +16,16 @@ const access = new WebsiteAccess({
 });
 installAccessControl(controller, pages, access);
 controller.paused = true;
+// A local installation marker distinguishes a restarted browser (which loses
+// storage.session) from a different profile. Only a verified companion sees it.
+async function loadHostProfileId() {
+  const { hostProfileId } = await chrome.storage.local.get('hostProfileId');
+  if (typeof hostProfileId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(hostProfileId)) return hostProfileId;
+  const id = crypto.randomUUID();
+  await chrome.storage.local.set({ hostProfileId: id });
+  return id;
+}
+const hostProfile = APPROVAL_APP ? loadHostProfileId().catch(() => undefined) : null;
 const ready = Promise.all([
   chrome.storage.session.get(STATE_KEY).then(saved => controller.restore(saved[STATE_KEY])),
   chrome.storage.local.get(ACCESS_KEY).then(saved => access.restore(saved[ACCESS_KEY])),
@@ -219,9 +229,10 @@ async function connect() {
           candidate.close(); return;
         }
         const proof = await hostProof(ticket || token, 'extension', nonce, serverNonce);
+        const profileId = await hostProfile;
         if (candidate !== socket || candidate.readyState !== WebSocket.OPEN) return;
         proved = true;
-        candidate.send(JSON.stringify({ type: 'hello', version: 1, browser: 'Chrome', proof }));
+        candidate.send(JSON.stringify({ type: 'hello', version: 1, browser: 'Chrome', proof, profileId }));
         return;
       }
       if (command.type === 'hello_ack') {

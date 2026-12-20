@@ -443,9 +443,138 @@ describe("DesktopChromeBridge", () => {
       ]);
       clock.mockReturnValue(5_000);
       await bridge.stopAllSessions();
-      expect(await list()).toEqual(first);
+      assert(Array.isArray(first));
+      expect(await list()).toEqual([
+        ...first.slice(0, 4),
+        { sessionId: "active", stopped: true, ended: true, stoppedAt: 5_000 },
+      ]);
     } finally {
       socket.terminate();
+      await bridge.close();
+    }
+  });
+
+  it("retains idle Stops across a profile switch and Chrome restart, including incomplete cleanup", async () => {
+    const bridge = await startChromeBridgeServer({ port: 0, requestTimeoutMs: 2_000 });
+    using clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const connect = async (
+      sessions: Array<{
+        sessionId: string;
+        stopped?: boolean;
+        ended?: boolean;
+        tabCount?: number;
+        stoppedAt?: number;
+      }>,
+      failClose = false,
+      profileId = "fe581a8a-06c3-42b1-9bd6-89a6e72ec9af",
+    ) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, {
+        origin: EXTENSION_ORIGIN,
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      });
+      socket.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type !== "command") return;
+        if (msg.operation === "session.stop") {
+          for (const item of sessions) {
+            if (msg.args.all || item.sessionId === msg.args.sessionId) {
+              item.stopped = true;
+              item.ended = true;
+              item.tabCount = failClose ? 1 : 0;
+              item.stoppedAt ??= 2_000;
+            }
+          }
+        }
+        const result =
+          msg.operation === "session.list"
+            ? sessions
+            : msg.operation === "session.stop"
+              ? { stopped: true, cleanupPending: failClose }
+              : { ok: true };
+        socket.send(JSON.stringify({ type: "result", id: msg.id, result }));
+      });
+      socket.send(
+        JSON.stringify({
+          type: "hello",
+          version: 1,
+          browser: "Chrome",
+          token: bridge.token,
+          profileId,
+        }),
+      );
+      await expect.poll(() => bridge.getStatus().connected).toBe(true);
+      return async () => {
+        socket.close();
+        await expect.poll(() => bridge.getStatus().connected).toBe(false);
+      };
+    };
+    const list = () =>
+      bridge.execute({ sessionId: "harness-server-inspect", operation: "session.list" });
+    const start = (sessionId: string) =>
+      bridge.execute({ sessionId, operation: "session.start", args: { name: "Task" } });
+    const owner = [{ sessionId: "idle" }];
+    try {
+      const leaveOwner = await connect(owner);
+      await start("idle");
+      await leaveOwner();
+      const leaveOther = await connect([], false, "9214184a-6c3d-4052-9361-ecc09de3a4f1");
+      clock.mockReturnValue(2_000);
+      await bridge.stopAllSessions();
+      expect(await list()).toMatchObject([
+        { sessionId: "idle", stopped: true, ended: true, stoppedAt: 2_000 },
+      ]);
+      expect(bridge.getStatus().cleanupPending).toBe(true);
+      await expect(start("idle")).rejects.toMatchObject({ code: "SESSION_STOPPED" });
+      await leaveOther();
+      const leaveReturned = await connect(owner, true);
+      await expect.poll(() => owner[0]).toMatchObject({ stopped: true, ended: true, tabCount: 1 });
+      expect(bridge.getStatus().cleanupPending).toBe(true);
+      await bridge.stopAllSessions();
+      expect(bridge.getStatus().cleanupPending).toBe(true);
+      // A later successful release can happen without a second user Stop.
+      for (const item of owner) Object.assign(item, { tabCount: 0 });
+      await list();
+      expect(bridge.getStatus().cleanupPending).toBe(false);
+      await leaveReturned();
+      const leaveClean = await connect(owner);
+      await bridge.stopAllSessions();
+      expect(bridge.getStatus().cleanupPending).toBe(false);
+      await leaveClean();
+      // Browser session storage is empty after restart.
+      clock.mockReturnValue(3_000);
+      const leaveRestarted = await connect([]);
+      expect(await list()).toMatchObject([
+        { sessionId: "idle", stopped: true, ended: true, stoppedAt: 2_000 },
+      ]);
+      await expect(start("idle")).rejects.toMatchObject({ code: "SESSION_STOPPED" });
+      await expect(start("fresh")).resolves.toEqual({ ok: true });
+      // Chrome quits while a task is active, before Stop can be applied.
+      await leaveRestarted();
+      const leaveEmpty = await connect([]);
+      await bridge.stopAllSessions();
+      expect(bridge.getStatus().cleanupPending).toBe(false);
+      await expect(start("fresh")).rejects.toMatchObject({ code: "SESSION_STOPPED" });
+      await leaveEmpty();
+
+      // Chrome quits with tab cleanup still pending. Only the returning owner
+      // can establish that it no longer has a task to clean up.
+      const leavePartial = await connect([{ sessionId: "partial" }], true);
+      await start("partial");
+      await bridge.stopAllSessions();
+      expect(bridge.getStatus().cleanupPending).toBe(true);
+      await leavePartial();
+      const leaveWrong = await connect([], false, "9214184a-6c3d-4052-9361-ecc09de3a4f1");
+      await list();
+      expect(bridge.getStatus().cleanupPending).toBe(true);
+      await leaveWrong();
+      await connect([]);
+      await list();
+      expect(bridge.getStatus().cleanupPending).toBe(false);
+      await expect(start("partial")).rejects.toMatchObject({ code: "SESSION_STOPPED" });
+    } finally {
       await bridge.close();
     }
   });
@@ -493,6 +622,8 @@ describe("DesktopChromeBridge", () => {
       await expect(start()).rejects.toMatchObject({ code: "SESSION_STOPPED" });
       assert.deepEqual(received, ["session.stop"]);
       socket.send(JSON.stringify({ type: "result", id: stopId, result: { stopped: true } }));
+      // Stop now verifies the owning profile's session list before it releases the gate.
+      await expect.poll(() => received).toContain("session.list");
       const listed = await bridge.execute({
         sessionId: "harness-desktop-status",
         operation: "session.list",

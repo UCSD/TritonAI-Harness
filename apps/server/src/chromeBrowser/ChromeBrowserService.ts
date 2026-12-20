@@ -28,13 +28,27 @@ interface BridgeConnection {
   readonly token: string;
 }
 
+interface SessionSource {
+  profileId?: string;
+}
+
+// The server only persists a per-task tag, never a reusable profile identifier.
+function ownerTag(sessionId: string, source: SessionSource): string | undefined {
+  return source.profileId
+    ? NodeCrypto.createHash("sha256")
+        .update(sessionId + ":" + source.profileId)
+        .digest("hex")
+    : undefined;
+}
+
 interface ThreadChromeSession {
+  readonly owner?: string | undefined;
   readonly sessionId: string;
   readonly started: boolean;
   readonly stopped: boolean;
 }
 
-interface ThreadChromeSessionSnapshot {
+interface ThreadChromeSessionSnapshot extends SessionSource {
   readonly listed: boolean;
   readonly activeIds: ReadonlyArray<string>;
   readonly stoppedIds: ReadonlyArray<string>;
@@ -53,11 +67,7 @@ function hasUnacknowledgedStoppedSession(
   return stoppedIds.some((sessionId) => !acknowledgedStoppedIds.has(sessionId));
 }
 
-async function readStopAcksFile(
-  filePath: string,
-  platform: NodeJS.Platform,
-): Promise<Map<ThreadId, ReadonlySet<string>>> {
-  const result = new Map<ThreadId, ReadonlySet<string>>();
+async function readPrivateState(filePath: string, platform: NodeJS.Platform): Promise<unknown> {
   try {
     const handle = await NodeFSP.open(
       filePath,
@@ -65,31 +75,40 @@ async function readStopAcksFile(
     );
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > 262144) return result;
-      if (platform !== "win32" && (stat.mode & 0o077) !== 0) return result;
+      if (!stat.isFile() || stat.size > 262144) return null;
+      if (platform !== "win32" && (stat.mode & 0o077) !== 0) return null;
       const parsed: unknown = JSON.parse(await handle.readFile("utf8"));
-      if (!isRecord(parsed)) return result;
-      for (const [rawThreadId, rawIds] of Object.entries(parsed)) {
-        if (result.size >= MAX_ACKNOWLEDGED_STOP_THREADS) break;
-        if (!rawThreadId || !Array.isArray(rawIds)) continue;
-        const ids = new Set<string>();
-        for (const entry of rawIds) {
-          if (ids.size >= MAX_ACKNOWLEDGED_STOPS_PER_THREAD) break;
-          if (typeof entry === "string" && entry.length > 0 && entry.length <= 160) {
-            ids.add(entry);
-          }
-        }
-        if (ids.size > 0) {
-          result.set(ThreadId.make(rawThreadId), ids);
-        }
-      }
-      return result;
+      return parsed;
     } finally {
       await handle.close();
     }
   } catch {
-    return result;
+    return null;
   }
+}
+
+async function readStopAcksFile(
+  filePath: string,
+  platform: NodeJS.Platform,
+): Promise<Map<ThreadId, ReadonlySet<string>>> {
+  const result = new Map<ThreadId, ReadonlySet<string>>();
+  const parsed = await readPrivateState(filePath, platform);
+  if (!isRecord(parsed)) return result;
+  for (const [rawThreadId, rawIds] of Object.entries(parsed)) {
+    if (result.size >= MAX_ACKNOWLEDGED_STOP_THREADS) break;
+    if (!rawThreadId || !Array.isArray(rawIds)) continue;
+    const ids = new Set<string>();
+    for (const entry of rawIds) {
+      if (ids.size >= MAX_ACKNOWLEDGED_STOPS_PER_THREAD) break;
+      if (typeof entry === "string" && entry.length > 0 && entry.length <= 160) {
+        ids.add(entry);
+      }
+    }
+    if (ids.size > 0) {
+      result.set(ThreadId.make(rawThreadId), ids);
+    }
+  }
+  return result;
 }
 
 async function writeStopAcksFile(
@@ -104,12 +123,13 @@ async function writeStopAcksFile(
     payload[threadId] = Array.from(ids).slice(-MAX_ACKNOWLEDGED_STOPS_PER_THREAD);
     threadCount += 1;
   }
+  await writePrivateState(filePath, payload);
+}
+
+async function writePrivateState(filePath: string, payload: unknown) {
   const directory = NodePath.dirname(filePath);
   await NodeFSP.mkdir(directory, { recursive: true });
-  const temporary = NodePath.join(
-    directory,
-    `.tmp-chrome-stop-acks-${NodeCrypto.randomUUID()}.json`,
-  );
+  const temporary = NodePath.join(directory, `.tmp-chrome-state-${NodeCrypto.randomUUID()}.json`);
   try {
     const handle = await NodeFSP.open(temporary, "wx", 0o600);
     try {
@@ -206,7 +226,7 @@ function formatBridgeError(code: string, message: string): ChromeBrowserToolErro
     return new ChromeBrowserToolError({
       code,
       message:
-        "Review the website request in TritonAI Harness. Do not call chrome_finish while it is pending. After approval, inspect the page before retrying. No action was replayed.",
+        "Review the website request in TritonAI Harness. Do not call chrome_finish while it is pending. After approval, retry chrome_open or chrome_use only if no tab was opened or claimed. Otherwise, inspect the existing task tab before retrying an action. No action was replayed.",
     });
   }
   if (code === "EXTENSION_DISCONNECTED") {
@@ -225,6 +245,7 @@ function callBridgeHttp(
   path: string,
   body?: unknown,
   timeoutMs = 60_000,
+  source?: SessionSource,
 ): Effect.Effect<unknown, ChromeBrowserToolError> {
   return Effect.callback<unknown, ChromeBrowserToolError>((resume) => {
     const payload = body === undefined ? undefined : encodeJson(body);
@@ -304,6 +325,14 @@ function callBridgeHttp(
                 : `Chrome bridge request failed (${statusCode}).`;
             finish(Effect.fail(formatBridgeError(code, message)));
             return;
+          }
+          if (
+            source &&
+            isRecord(parsed) &&
+            typeof parsed.profileId === "string" &&
+            /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(parsed.profileId)
+          ) {
+            source.profileId = parsed.profileId;
           }
           finish(Effect.succeed(isRecord(parsed) && "result" in parsed ? parsed.result : parsed));
         });
@@ -397,8 +426,23 @@ const make = Effect.gen(function* () {
   // to clear a Stop that may have happened after the user's message.
   const missedStopChecks = new Set<ThreadId>();
   const persistSemaphore = yield* Semaphore.make(1);
-  const pendingCleanupRef = yield* Ref.make(new Set<string>());
+  // Keep only opaque task IDs. Tab IDs and page data belong to the extension.
+  const cleanupPath = NodePath.join(config.stateDir, "chrome-browser-cleanup.json");
+  const saved = yield* Effect.promise(() => readPrivateState(cleanupPath, platform));
+  const restored = new Map<string, string | undefined>();
+  if (Array.isArray(saved)) {
+    for (const entry of saved.slice(-4096)) {
+      const [id, owner] = Array.isArray(entry) ? entry : [entry];
+      if (typeof id !== "string" || !/^t3-[a-f0-9]{20}(?:-[a-f0-9]{8})?$/u.test(id)) continue;
+      restored.set(
+        id,
+        typeof owner === "string" && /^[a-f0-9]{64}$/u.test(owner) ? owner : undefined,
+      );
+    }
+  }
+  const pendingCleanupRef = yield* Ref.make(restored);
   const drainInFlightRef = yield* Ref.make(false);
+  let nextToolDrainAt = 0;
 
   const persistStopAcks = persistSemaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -445,10 +489,11 @@ const make = Effect.gen(function* () {
       return [created, next] as const;
     });
 
-  const setActiveSession = (threadId: ThreadId, sessionId: string) =>
+  const setActiveSession = (threadId: ThreadId, sessionId: string, source: SessionSource) =>
     Ref.modify(sessionsRef, (sessions) => {
       const active: ThreadChromeSession = {
         sessionId,
+        owner: ownerTag(sessionId, source),
         started: true,
         stopped: false,
       };
@@ -471,6 +516,7 @@ const make = Effect.gen(function* () {
     operation: string,
     args: Record<string, unknown>,
     timeoutMs?: number,
+    source?: SessionSource,
   ) {
     const now = yield* Clock.currentTimeMillis;
     return yield* callBridgeHttp(
@@ -484,6 +530,7 @@ const make = Effect.gen(function* () {
         ...(timeoutMs === undefined ? {} : { deadlineMs: now + timeoutMs }),
       },
       timeoutMs,
+      source,
     ).pipe(
       Effect.mapError((error) =>
         isChromeBrowserToolError(error)
@@ -548,14 +595,16 @@ const make = Effect.gen(function* () {
 
   const inspectThreadSessionsStrict = Effect.fn("ChromeBrowserService.inspectThreadSessionsStrict")(
     function* (connection: BridgeConnection, threadId: ThreadId, timeoutMs = 5_000) {
+      const source: SessionSource = {};
       const listed = yield* runCommand(
         connection,
         "harness-server-inspect",
         "session.list",
         {},
         timeoutMs,
+        source,
       );
-      return parseThreadSessionSnapshot(listed, threadId);
+      return { ...parseThreadSessionSnapshot(listed, threadId), ...source };
     },
   );
 
@@ -582,7 +631,7 @@ const make = Effect.gen(function* () {
       ? yield* inspectThreadSessions(connection, threadId, 2_000)
       : ({ listed: false, activeIds: [], stoppedIds: [] } satisfies ThreadChromeSessionSnapshot);
     missedStopChecks.delete(threadId);
-    if (connection && !inspected.listed) {
+    if (!inspected.listed) {
       if (missedStopChecks.size >= MAX_ACKNOWLEDGED_STOP_THREADS) {
         const oldest = missedStopChecks.values().next().value;
         if (oldest !== undefined) missedStopChecks.delete(oldest);
@@ -655,11 +704,16 @@ const make = Effect.gen(function* () {
     }
     if (session.started) return session;
     // Reattach to an existing active Chrome session or restore a user-initiated Stop across server restarts.
+    // The drain can finish while a list response is in flight. Never reattach
+    // an ID that was being cleaned up when this snapshot was requested.
+    const before = yield* Ref.get(pendingCleanupRef);
     const threadSessions = yield* inspectThreadSessionsStrict(connection, threadId);
     const pendingCleanups = yield* Ref.get(pendingCleanupRef);
-    const existingActiveId = threadSessions.activeIds.find((id) => !pendingCleanups.has(id));
+    const existingActiveId = threadSessions.activeIds.find(
+      (id) => !before.has(id) && !pendingCleanups.has(id),
+    );
     if (existingActiveId !== undefined) {
-      return yield* setActiveSession(threadId, existingActiveId);
+      return yield* setActiveSession(threadId, existingActiveId, threadSessions);
     }
     const acknowledged = (yield* Ref.get(acknowledgedStopsRef)).get(threadId);
     if (hasUnacknowledgedStoppedSession(threadSessions.stoppedIds, acknowledged)) {
@@ -670,12 +724,14 @@ const make = Effect.gen(function* () {
       });
     }
     const taskName = (threadTitle?.trim() || "Harness task").slice(0, 80);
+    const source: SessionSource = {};
     yield* runCommand(
       connection,
       session.sessionId,
       "session.start",
       { name: taskName },
       15_000,
+      source,
     ).pipe(
       Effect.tapError((error) =>
         error.code === "SESSION_STOPPED"
@@ -683,62 +739,92 @@ const make = Effect.gen(function* () {
           : Effect.void,
       ),
     );
-    return yield* setActiveSession(threadId, session.sessionId);
+    return yield* setActiveSession(threadId, session.sessionId, source);
   });
 
   const isConfigured = readConnection.pipe(Effect.map((connection) => connection !== null));
 
-  const enqueuePendingCleanup = (sessionId: string) =>
-    Ref.update(pendingCleanupRef, (current) => {
-      if (current.has(sessionId)) return current;
-      const next = new Set(current);
-      if (next.size >= 64) {
-        const oldest = next.values().next().value;
-        if (oldest !== undefined) next.delete(oldest);
-      }
-      next.add(sessionId);
-      return next;
-    });
+  const updateCleanup = (sessionId: string, pending: boolean, owner?: string) =>
+    persistSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* Ref.get(pendingCleanupRef);
+        if (current.has(sessionId) === pending) return;
+        const next = new Map(current);
+        if (pending) {
+          if (next.size >= 4096) {
+            const oldest = next.keys().next().value;
+            if (oldest !== undefined) next.delete(oldest);
+          }
+          next.set(sessionId, owner);
+        } else next.delete(sessionId);
+        yield* Ref.set(pendingCleanupRef, next);
+        yield* Effect.tryPromise({
+          try: () => writePrivateState(cleanupPath, Array.from(next)),
+          catch: () => undefined,
+        }).pipe(
+          Effect.catch(() =>
+            Effect.logWarning(
+              "Could not save pending Chrome tab cleanup. Retrying in this server session.",
+            ),
+          ),
+        );
+      }),
+    );
 
-  const removePendingCleanup = (sessionId: string) =>
-    Ref.update(pendingCleanupRef, (current) => {
-      if (!current.has(sessionId)) return current;
-      const next = new Set(current);
-      next.delete(sessionId);
-      return next;
-    });
+  // Only the owning extension reports per-tab errors (including an empty
+  // array on full success). Older profiles return empty arrays without
+  // "errors" for an unknown task. Neither that nor SESSION_INACTIVE is proof.
+  const cleaned = (result: unknown) =>
+    isRecord(result) &&
+    result.owned !== false &&
+    Array.isArray(result.errors) &&
+    result.errors.length === 0;
 
   const drainPendingCleanups = Effect.fn("ChromeBrowserService.drainPendingCleanups")(function* (
     connection: BridgeConnection,
   ) {
-    const queued = Array.from(yield* Ref.get(pendingCleanupRef));
-    for (const sessionId of queued) {
-      const outcome = yield* Effect.exit(
-        runCommand(connection, sessionId, "session.end", {}, 5_000),
-      );
-      if (
-        outcome._tag === "Success" ||
-        (outcome._tag === "Failure" &&
-          outcome.cause.reasons.some(
-            (reason) =>
-              reason._tag === "Fail" &&
-              isChromeBrowserToolError(reason.error) &&
-              reason.error.code === "SESSION_INACTIVE",
-          ))
-      ) {
-        yield* removePendingCleanup(sessionId);
+    const queued = yield* Ref.get(pendingCleanupRef);
+    const source: SessionSource = {};
+    const listed = yield* runCommand(
+      connection,
+      "harness-server-inspect",
+      "session.list",
+      {},
+      5_000,
+      source,
+    );
+    if (!Array.isArray(listed)) return;
+    const present = new Set<string>();
+    for (const entry of listed) {
+      if (!isRecord(entry) || typeof entry.sessionId !== "string") return;
+      // The desktop retains synthetic Stop records after Chrome drops a task.
+      if (entry.absent !== true) present.add(entry.sessionId);
+    }
+    for (const [id, owner] of queued) {
+      if (!present.has(id)) {
+        // Missing on the original installation means Chrome has lost ownership.
+        // Never guess from absence on a different or legacy profile.
+        if (owner && owner === ownerTag(id, source)) yield* updateCleanup(id, false);
+        continue;
       }
+      const result = yield* runCommand(connection, id, "session.end", {}, 5_000).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (cleaned(result)) yield* updateCleanup(id, false);
     }
   });
 
   const schedulePendingCleanupDrain = Effect.fn("ChromeBrowserService.schedulePendingCleanupDrain")(
-    function* (connection: BridgeConnection) {
-      const hasPending = (yield* Ref.get(pendingCleanupRef)).size > 0;
-      if (!hasPending) return;
+    function* (connection: BridgeConnection, fromStatus = false) {
+      if (!(yield* Ref.get(pendingCleanupRef)).size) return;
+      // Don't issue an extra list for every tool call while an owner is offline.
+      const now = yield* Clock.currentTimeMillis;
+      if (!fromStatus && now < nextToolDrainAt) return;
       const acquired = yield* Ref.modify(drainInFlightRef, (inFlight) =>
         inFlight ? ([false, true] as const) : ([true, true] as const),
       );
       if (!acquired) return;
+      nextToolDrainAt = now + 5_000;
       yield* Effect.forkIn(
         drainPendingCleanups(connection).pipe(
           Effect.ignore,
@@ -817,7 +903,7 @@ const make = Effect.gen(function* () {
           "Bridge is running, waiting for the TritonAI Browser Chrome extension to connect in Chrome.",
       };
     }
-    yield* schedulePendingCleanupDrain(connection);
+    yield* schedulePendingCleanupDrain(connection, true);
     const sessions = yield* Ref.get(sessionsRef);
     const session = sessions.get(threadId);
     let stoppedByUser = session?.stopped === true;
@@ -955,7 +1041,7 @@ const make = Effect.gen(function* () {
       return { finished: true, stoppedByUser: true, closedTabs: 0 };
     }
     const connection = yield* requireConnection;
-    const threadSessions = yield* inspectThreadSessions(connection, input.threadId);
+    const threadSessions = yield* inspectThreadSessionsStrict(connection, input.threadId);
     if (session?.started === true && threadSessions.stoppedIds.includes(session.sessionId)) {
       yield* markSessionStopped(input.threadId, session.sessionId);
       return { finished: true, stoppedByUser: true, closedTabs: 0 };
@@ -1004,7 +1090,20 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.tapError(handleFinishStop));
     }
     const result = yield* runCommand(connection, targetSessionId, "session.end", {}, 15_000);
+    yield* updateCleanup(
+      targetSessionId,
+      !cleaned(result),
+      session?.sessionId === targetSessionId
+        ? session.owner
+        : ownerTag(targetSessionId, threadSessions),
+    );
     yield* resetSession(input.threadId);
+    if (!isRecord(result) || result.owned === false || !Array.isArray(result.errors)) {
+      return yield* new ChromeBrowserToolError({
+        code: "CLEANUP_PENDING",
+        message: "Chrome could not confirm task cleanup. Reconnect the original Chrome profile.",
+      });
+    }
     return result;
   });
 
@@ -1044,7 +1143,7 @@ const make = Effect.gen(function* () {
 
     if (!connection) {
       if (session?.started) {
-        yield* enqueuePendingCleanup(session.sessionId);
+        yield* updateCleanup(session.sessionId, true, session.owner);
       }
       yield* resetSession(threadId);
       return;
@@ -1059,21 +1158,14 @@ const make = Effect.gen(function* () {
       idsToEnd.add(activeId);
     }
     for (const sessionId of idsToEnd) {
-      const outcome = yield* Effect.exit(
-        runCommand(connection, sessionId, "session.end", {}, 5_000),
+      const result = yield* runCommand(connection, sessionId, "session.end", {}, 5_000).pipe(
+        Effect.orElseSucceed(() => null),
       );
-      const cleaned =
-        outcome._tag === "Success" ||
-        (outcome._tag === "Failure" &&
-          outcome.cause.reasons.some(
-            (reason) =>
-              reason._tag === "Fail" &&
-              isChromeBrowserToolError(reason.error) &&
-              reason.error.code === "SESSION_INACTIVE",
-          ));
-      if (!cleaned) {
-        yield* enqueuePendingCleanup(sessionId);
-      }
+      yield* updateCleanup(
+        sessionId,
+        !cleaned(result),
+        session?.sessionId === sessionId ? session.owner : ownerTag(sessionId, threadSessions),
+      );
     }
     yield* resetSession(threadId);
     if (threadSessions.listed) {

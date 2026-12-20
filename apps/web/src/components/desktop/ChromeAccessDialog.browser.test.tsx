@@ -17,7 +17,7 @@ const request = {
   capability: "ordinary",
 } as const;
 
-function stubAccess() {
+function stubAccess(failSave = false) {
   let state: DesktopChromeAccessState | null = {
     connectionId: "profile",
     pending: [request],
@@ -45,6 +45,7 @@ function stubAccess() {
           once: change.action === "decide" && change.decision === "once" ? [request] : [],
         };
       notify();
+      if (failSave) throw new Error("Cannot save");
     },
   });
   return {
@@ -53,11 +54,20 @@ function stubAccess() {
       state = null;
       notify();
     },
-    debug: () => {
+    debug: (canRemember?: boolean) => {
       if (state)
         state = {
           ...state,
-          pending: [{ ...request, requestId: "debug", capability: "debug" }],
+          pending: [
+            {
+              ...request,
+              requestId: "debug",
+              capability: "debug",
+              ...(canRemember === undefined ? {} : { canRemember }),
+            },
+          ],
+          allowAll: canRemember !== undefined,
+          sites: [{ origin: request.origin, ordinary: "ask", debug: "ask" }],
           once: [request],
         };
       notify();
@@ -117,3 +127,40 @@ it("persists a block only when explicitly requested", async () => {
     { connectionId: "profile", action: "decide", decision: "block", requestId: "request" },
   ]);
 });
+
+it("keeps a failed block visible after the final request disappears", async () => {
+  using bridge = stubAccess(true);
+  await using _screen = await render(<ChromeAccessDialog />);
+  const dialog = page.getByRole("dialog", { name: "Allow website access?" });
+  await dialog.getByRole("checkbox").click();
+  await dialog.getByRole("button", { name: "Always block" }).click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent(
+      "Could not update website access. Check the Chrome connection and try again.",
+    );
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(bridge.changes).toHaveLength(1);
+});
+
+it.each([true, false])(
+  "uses the extension’s debug eligibility under allow-all (%s)",
+  async (eligible) => {
+    using bridge = stubAccess();
+    await using _screen = await render(<ChromeAccessDialog />);
+    await expect.element(page.getByRole("dialog", { name: "Allow website access?" })).toBeVisible();
+    bridge.debug(eligible);
+    const dialog = page.getByRole("dialog", { name: "Allow Chrome debugging?" });
+    await expect.element(dialog).toBeVisible();
+    if (eligible) {
+      await dialog.getByRole("checkbox").click();
+      await dialog.getByRole("button", { name: "Always allow" }).click();
+      expect(bridge.changes).toEqual([
+        { action: "decide", connectionId: "profile", requestId: "debug", decision: "always" },
+      ]);
+    } else {
+      await expect.element(dialog.getByRole("checkbox")).not.toBeInTheDocument();
+    }
+  },
+);

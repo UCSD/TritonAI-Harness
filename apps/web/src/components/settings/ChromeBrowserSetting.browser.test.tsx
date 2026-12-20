@@ -144,3 +144,14 @@ it.each([
   expect(bridge.open).not.toHaveBeenCalled();
   expect(bridge.reveal).not.toHaveBeenCalled();
 });
+
+it("shows incomplete tab cleanup after automation has stopped", async () => {
+  using _bridge = setup({ ...unpacked, connected: true, cleanupPending: true }, true);
+  await using screen = await render(<ChromeBrowserSetting />);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent(
+      "Automation stopped. Check Chrome for tabs that could not be closed or released. Reconnect the original profile and try Stop all tasks again.",
+    );
+  await expect.element(screen.getByRole("button", { name: "Stop all tasks" })).toBeVisible();
+});
