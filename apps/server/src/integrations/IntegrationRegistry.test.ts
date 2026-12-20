@@ -6522,6 +6522,37 @@ describe("IntegrationRegistry tool availability reasons", () => {
     );
   });
 
+  // regression: #521 Discovery must honor service restrictions independently of local access.
+  it("keeps service restrictions when a capability is off or ungranted", async () => {
+    const state = connectedState(["records.read"]);
+    const connected = state.status;
+    const name = "test.events.list";
+    await withRegistry(
+      "tritonai-tool-restrictions-",
+      [packaged(optInEventsManifest, provider("test-connected-provider", state))],
+      async (registry) => {
+        state.status = { ...connected, unavailableTools: { [name]: "paused" } };
+        await registry.install(optInEventsManifest.id);
+        expect(registry.toolAvailabilitySync(name)).toMatchObject({
+          reason: "capability_not_selected",
+        });
+        expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set([name]));
+
+        state.status = { ...connected, unavailableTools: { [name]: "not_offered" } };
+        await registry.setCapabilityEnabled(optInEventsManifest.id, "events.read", true);
+        expect(registry.toolAvailabilitySync(name)).toMatchObject({
+          reason: "capability_not_granted",
+        });
+        expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set([name]));
+
+        state.status = connected;
+        await registry.list();
+        expect(registry.getServiceRestrictedToolNamesSync().size).toBe(0);
+        expect(registry.isToolAvailableSync(name)).toBe(false);
+      },
+    );
+  });
+
   it("updates discovery when preparing one call reveals a paused sibling", async () => {
     const state = connectedState(["records.read", "events.read"]);
     const connected = state.status;

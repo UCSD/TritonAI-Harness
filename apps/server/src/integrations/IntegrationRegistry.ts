@@ -2633,6 +2633,17 @@ export class RegistryRuntime {
     return [...this.#catalog.values()].flatMap(({ provider }) => provider?.tools ?? []);
   }
 
+  /** Service restrictions remain relevant to discovery even when a permission check fails first. */
+  getServiceRestrictedToolNamesSync(): ReadonlySet<string> {
+    const names = new Set<string>();
+    for (const summary of this.#summaries.values()) {
+      for (const tool of summary.tools) {
+        if (tool.unavailableReason) names.add(tool.name);
+      }
+    }
+    return names;
+  }
+
   getAvailableToolDefinitionsSync(): ReadonlyArray<IntegrationProviderTool> {
     return this.toolDefinitions().filter(({ name }) => this.isToolAvailableSync(name));
   }

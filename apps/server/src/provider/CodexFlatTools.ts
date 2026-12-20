@@ -34,10 +34,6 @@ import {
 } from "./CodexDynamicTools.ts";
 import { makePluginToolBrowser, PLUGIN_TOOL_DISCOVERY_NAME } from "./CodexPluginToolDiscovery.ts";
 
-function serviceWithheldTool(status: CodexDynamicToolAvailability): boolean {
-  return !status.available && (status.reason === "paused" || status.reason === "not_offered");
-}
-
 class CodexFlatToolSetupError extends Schema.TaggedError<CodexFlatToolSetupError>()(
   "CodexFlatToolSetupError",
   { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
@@ -169,6 +165,10 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
               : Effect.void,
         )
       : null;
+  const directRestrictions =
+    integrationAccess && input.disclosedToolNames === undefined && input.deferPluginTools !== true
+      ? registry?.getServiceRestrictedToolNamesSync()
+      : undefined;
   const bindings =
     registry && integrationAccess
       ? registry.toolDefinitions().flatMap((definition) => {
@@ -176,11 +176,12 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
           // Deferred tools cost nothing until loaded, so keep disabled writes: enabling one later
           // works in this thread, and a call before then gets the reason. The campus gateway turns
           // a call to an unlisted tool into a listed one (a reply draft became a mail read).
-          if (input.disclosedToolNames === undefined && input.deferPluginTools !== true) {
-            const status = registryToolAvailability(registry, definition.name);
-            if (serviceWithheldTool(status) || (!definition.readOnly && !status.available))
-              return [];
-          }
+          if (
+            directRestrictions &&
+            (directRestrictions.has(definition.name) ||
+              (!definition.readOnly && !registry.isToolAvailableSync(definition.name)))
+          )
+            return [];
           return [
             {
               canonicalName: definition.name,
@@ -284,10 +285,11 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
         if (!current.capabilities?.has("integrations.invoke"))
           throw new IntegrationToolUnavailableError("This provider session cannot use plugins.");
         // Keep registered names stable for this thread, but hide withdrawn operations from search.
+        const restricted = registry?.getServiceRestrictedToolNamesSync();
         return pluginBrowser.browse(args, (toolName) => {
           const status = availability(toolName);
-          if (!status.available && status.transient) return status.disclosable === true;
-          return !serviceWithheldTool(status);
+          if (!status.canonicalName || restricted?.has(status.canonicalName)) return false;
+          return status.available || !status.transient || status.disclosable === true;
         });
       }
       if (name === TRITONAI_COMMONS_SUBMIT_TOOL_NAME) {

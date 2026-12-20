@@ -57,9 +57,11 @@ vi.mock("../integrations/IntegrationRegistry.ts", async (importOriginal) => ({
         openWorld: true,
       },
     ],
+    getServiceRestrictedToolNamesSync: () =>
+      new Set(plugins.jiraPaused ? ["jira.changes.prepare_create_issue"] : []),
     isToolAvailableSync: () => plugins.draftsEnabled,
     toolAvailabilitySync: (name: string) =>
-      plugins.jiraPaused && name.startsWith("jira.")
+      plugins.draftsEnabled && plugins.jiraPaused && name.startsWith("jira.")
         ? { available: false, reason: "paused", detail: "Update this plugin." }
         : plugins.draftsEnabled
           ? { available: true }
@@ -213,35 +215,42 @@ describe("deferred plugin catalog", () => {
     }).pipe(Effect.provide(catalogLayer)),
   );
 
-  it.effect("withholds paused reads from direct tools and updates deferred search in place", () =>
-    Effect.gen(function* () {
-      yield* startSession;
-      plugins.jiraPaused = true;
-      try {
-        const direct = yield* makeCodexFlatToolCatalog({ threadId, instanceId });
-        expect(direct.options.dynamicTools?.some((tool) => tool.name.startsWith("jira_"))).toBe(
-          false,
-        );
-        const deferred = yield* makeCodexFlatToolCatalog({
-          threadId,
-          instanceId,
-          deferPluginTools: true,
-        });
-        const browse = () =>
-          Effect.promise((signal) =>
-            deferred.options.invokeDynamicTool!({
-              name: "plugin_tools",
-              arguments: { namespace: "jira" },
-              signal,
-            }),
+  // regression: #521 A permission refusal can mask the service restriction on the same read.
+  it.effect(
+    "hides paused reads even when their capability is off and updates search in place",
+    () =>
+      Effect.gen(function* () {
+        yield* startSession;
+        plugins.draftsEnabled = false;
+        plugins.jiraPaused = true;
+        try {
+          const direct = yield* makeCodexFlatToolCatalog({ threadId, instanceId });
+          expect(direct.options.dynamicTools?.some((tool) => tool.name.startsWith("jira_"))).toBe(
+            false,
           );
-        expect(yield* browse()).toMatchObject({ total: 0 });
-        plugins.jiraPaused = false;
-        expect(yield* browse()).toMatchObject({ total: 1 });
-      } finally {
-        plugins.jiraPaused = false;
-      }
-    }).pipe(Effect.provide(catalogLayer)),
+          const deferred = yield* makeCodexFlatToolCatalog({
+            threadId,
+            instanceId,
+            deferPluginTools: true,
+          });
+          const browse = () =>
+            Effect.promise((signal) =>
+              deferred.options.invokeDynamicTool!({
+                name: "plugin_tools",
+                arguments: { namespace: "jira" },
+                signal,
+              }),
+            );
+          expect(yield* browse()).toMatchObject({ total: 0 });
+          plugins.draftsEnabled = true;
+          expect(yield* browse()).toMatchObject({ total: 0 });
+          plugins.draftsEnabled = false;
+          plugins.jiraPaused = false;
+          expect(yield* browse()).toMatchObject({ total: 1 });
+        } finally {
+          plugins.jiraPaused = false;
+        }
+      }).pipe(Effect.provide(catalogLayer)),
   );
 
   // regression: Codex drops patternProperties, so Jira custom fields reached the model as an
