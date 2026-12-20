@@ -25,6 +25,25 @@ describe("thread details items", () => {
     expect(visibility.servers).toBe(true);
   });
 
+  it("keeps file review available and restores saved choices after leaving basic mode", () => {
+    const settings = {
+      threadDetailsItems: { scripts: true, branch: false },
+      threadDetailsUsageEnabled: false,
+    };
+    expect(resolveThreadDetailsVisibility(settings, false)).toMatchObject({
+      scripts: false,
+      branch: false,
+      gitActions: false,
+      changes: true,
+    });
+    expect(resolveThreadDetailsVisibility(settings, true)).toMatchObject({
+      scripts: true,
+      branch: false,
+      gitActions: true,
+      changes: true,
+    });
+  });
+
   it("stores only choices that differ from the default", () => {
     const legacyOn = { threadDetailsItems: {}, threadDetailsUsageEnabled: true };
     expect(setThreadDetailsItem(legacyOn, usage, false)).toEqual({ usage: false });

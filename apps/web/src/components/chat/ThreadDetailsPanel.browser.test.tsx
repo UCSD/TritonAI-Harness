@@ -16,6 +16,11 @@ const state = vi.hoisted(() => ({
   folder: "",
   pullRequests: [] as unknown[],
   configLoaded: true,
+  developerMode: false,
+}));
+
+vi.mock(import("~/hooks/useDeveloperMode"), () => ({
+  useDeveloperMode: () => state.developerMode,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -151,7 +156,9 @@ function setup(input: {
   folder: string;
   pullRequests?: ThreadPullRequestLink[];
   configLoaded?: boolean;
+  developerMode?: boolean;
 }) {
+  state.developerMode = input.developerMode ?? false;
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
@@ -274,6 +281,7 @@ it("shows a linked pull request in a folder that is not a git repository", async
   using fixture = setup({
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
+    developerMode: true,
     pullRequests: [linkedPullRequest],
   });
   await using _screen = await render(<Panel fixture={fixture} />);
@@ -287,6 +295,7 @@ it("offers no Initialize Git before the server config says where No project live
     workspaceRoot: SCRATCH_ROOT,
     folder: `${SCRATCH_ROOT}/thread`,
     configLoaded: false,
+    developerMode: true,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
@@ -296,7 +305,11 @@ it("offers no Initialize Git before the server config says where No project live
 });
 
 it("lists the t3.json actions on disk when the actions menu opens again after the file changed", async () => {
-  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    developerMode: true,
+  });
   const t3Json = (name: string) =>
     JSON.stringify({ scripts: [{ name, command: `npm run dev -- --port ${name.slice(-4)}` }] });
   t3File.disk = t3Json("Dev 4100");

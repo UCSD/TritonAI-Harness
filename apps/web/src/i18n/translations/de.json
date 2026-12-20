@@ -13369,5 +13369,8 @@
   "c1db85b395bcbdcf": "Harness konnte dieses Update nicht verifizieren, daher wurde es nicht installiert. Ihre Threads und Einstellungen bleiben erhalten.",
   "c738bf390d7a5062": "Harness neu installieren",
   "a25ef497af7e6835": "Neu installieren",
-  "1f4e429b52dc4756": "Harness konnte dieses Update nicht verifizieren, daher wurde es nicht installiert. Installieren Sie es von der TritonAI-Website neu; Ihre Threads und Einstellungen bleiben erhalten."
+  "1f4e429b52dc4756": "Harness konnte dieses Update nicht verifizieren, daher wurde es nicht installiert. Installieren Sie es von der TritonAI-Website neu; Ihre Threads und Einstellungen bleiben erhalten.",
+  "23b90885b86b75bd": "Entwicklermodus",
+  "8fe86e427b40498e": "Git-Steuerelemente, Issues, Pull Requests, das Terminal und Entwicklereinstellungen anzeigen. Agenten können auch bei deaktiviertem Modus Code schreiben und ausführen.",
+  "6696edb7adb48d77": "git branches zweige terminal versionsverwaltung issues pull requests worktrees diffs geräte simulatoren skripte"
 }

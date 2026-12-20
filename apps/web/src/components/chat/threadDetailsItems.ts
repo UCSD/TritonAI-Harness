@@ -32,6 +32,18 @@ export const THREAD_DETAILS_ITEMS = [
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
 export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
 
+const developerItems = new Set<ThreadDetailsItemId>([
+  "openIn",
+  "scripts",
+  "branch",
+  "gitActions",
+  "servers",
+]);
+
+export function threadDetailsItems(developerMode: boolean) {
+  return THREAD_DETAILS_ITEMS.filter((item) => developerMode || !developerItems.has(item.id));
+}
+
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
 type ThreadDetailsItemSettings = Pick<
   ClientSettings,
@@ -47,11 +59,13 @@ function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSett
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
+  developerMode = true,
 ): ThreadDetailsVisibility {
   return Object.fromEntries(
     THREAD_DETAILS_ITEMS.map((item) => [
       item.id,
-      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings),
+      (developerMode || !developerItems.has(item.id)) &&
+        (settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings)),
     ]),
   ) as Record<ThreadDetailsItemId, boolean>;
 }
