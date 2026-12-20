@@ -449,7 +449,15 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Could not sweep expired secret files", cause)),
     Effect.withSpan("SecretRequests.sweepExpiredFiles"),
   );
-  const sweep = Effect.andThen(sweepExpired, sweepExpiredFiles);
+  const credentials = yield* makeCredentials(store);
+  const sweep = sweepExpired.pipe(
+    Effect.andThen(sweepExpiredFiles),
+    Effect.andThen(
+      credentials.sweepRetired.pipe(
+        Effect.catch(() => Effect.logWarning("Could not check retired credential revisions")),
+      ),
+    ),
+  );
   yield* sweep;
   yield* sweep.pipe(
     Effect.delay("1 hour"),
@@ -457,7 +465,6 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  const credentials = yield* makeCredentials(store);
   yield* threadManagement.streamDomainEvents.pipe(
     Stream.runForEach((event) =>
       Effect.sync(() => {

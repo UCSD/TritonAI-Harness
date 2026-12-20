@@ -396,9 +396,7 @@ describe("orchestrator MCP toolkit", () => {
           .streamStoredEventsFrom({ threadId: parentThreadId, afterSequence: before })
           .pipe(
             Stream.filterMap(({ event }) =>
-              event.type === "turn-item.updated" &&
-              event.payload.type === "secret_request" &&
-              event.payload.credentialUse !== undefined
+              event.type === "turn-item.updated" && event.payload.type === "credential_request"
                 ? Result.succeed(event.payload)
                 : Result.fail(undefined),
             ),
@@ -407,6 +405,7 @@ describe("orchestrator MCP toolkit", () => {
             Effect.timeout("5 seconds"),
           );
         expect(card.secretStatus).toBe("pending");
+        expect(card.credentialUse.method).toBe("POST");
         expect(card.reason).toBe("POST https://api.example.org/reports");
         const key = { threadId: parentThreadId, turnItemId: card.id };
         yield* Effect.flip(secrets.answer({ ...key, answer: { type: "save", secret: "once" } }));
@@ -416,6 +415,11 @@ describe("orchestrator MCP toolkit", () => {
         });
         yield* secrets.reviewCredential({ ...key, action: "deny" }, "desktop");
         expect((yield* Fiber.join(pending)).isError).toBe(true);
+        const afterDeny = yield* orchestrator.getThreadProjection(parentThreadId);
+        expect(afterDeny.turnItems.find((item) => item.id === card.id)).toMatchObject({
+          type: "credential_request",
+          secretStatus: "declined",
+        });
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,

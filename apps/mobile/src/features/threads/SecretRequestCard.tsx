@@ -51,7 +51,7 @@ export function SecretRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
-  if (item.type !== "secret_request") return null;
+  if (item.type !== "secret_request" && item.type !== "credential_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
     if (item.credentialUse)

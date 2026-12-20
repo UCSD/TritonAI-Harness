@@ -9999,7 +9999,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const runId = RunId.make(`run:${suffix}:rolled-back`);
       const nodeId = NodeId.make(`node:${suffix}:rolled-back`);
       const now = yield* DateTime.now;
-      const addSecret = (id: string, ordinal: number, status: "waiting" | "completed") =>
+      const addSecret = (
+        id: string,
+        ordinal: number,
+        status: "waiting" | "completed",
+        approval = false,
+      ) =>
         projectionStore.apply({
           id: EventId.make(`event:${id}`),
           type: "turn-item.updated",
@@ -10023,14 +10028,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             startedAt: now,
             completedAt: null,
             updatedAt: DateTime.add(now, { seconds: ordinal }),
-            type: "secret_request",
+            ...(approval
+              ? {
+                  type: "credential_request" as const,
+                  credentialUse: {
+                    method: "GET" as const,
+                    scope: "https://example.org/",
+                    header: "Authorization",
+                  },
+                }
+              : { type: "secret_request" as const }),
             label: "Test credential",
             reason: "Test pending input",
             secretStatus: status === "waiting" ? "pending" : "saved",
           },
         });
       yield* addSecret("secret:a", 2, "waiting");
-      yield* addSecret("secret:b", 3, "waiting");
+      yield* addSecret("secret:b", 3, "waiting", true);
       yield* addSecret("secret:c", 4, "completed");
 
       yield* sql`

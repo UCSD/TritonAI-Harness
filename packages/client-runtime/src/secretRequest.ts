@@ -16,7 +16,7 @@ import type { MFunctionType } from "gt-i18n/types";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
-  { readonly type: "secret_request" }
+  { readonly type: "secret_request" | "credential_request" }
 >;
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */

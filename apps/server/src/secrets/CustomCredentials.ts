@@ -25,8 +25,14 @@ import { credentialTarget, sendCredentialRequest } from "./credentialHttp.ts";
 
 // The encrypted index holds policy only. Values have immutable, server-generated addresses.
 const INDEX = "custom-credential--index";
-const address = (entry: CustomCredential) => "custom-credential--value--" + entry.revision;
-const indexSchema = Schema.fromJsonString(Schema.Array(CustomCredential));
+const address = (revision: string) => "custom-credential--value--" + revision;
+const entriesSchema = Schema.Array(CustomCredential);
+const indexWithRetirements = Schema.Struct({
+  entries: entriesSchema,
+  retired: Schema.Array(CustomCredential.fields.revision),
+});
+// Existing indexes are plain arrays. Keep that format when there's no cleanup to retry.
+const indexSchema = Schema.fromJsonString(Schema.Union([entriesSchema, indexWithRetirements]));
 const decodeIndex = Schema.decodeUnknownEffect(indexSchema);
 const encodeIndex = Schema.encodeEffect(indexSchema);
 const fail = (message: string) => new CredentialError({ message });
@@ -141,12 +147,38 @@ export const makeCredentials = Effect.fn("Credentials.make")(function* (
   };
   const endSession = (threadId: ThreadId) =>
     invalidate((item) => item.threadId === threadId || item.ownerThreadId === threadId);
-  const list = Effect.gen(function* () {
+  const readIndex = Effect.gen(function* () {
     const index = yield* store.get(INDEX);
-    return Option.isNone(index) ? [] : yield* decodeIndex(decoder.decode(index.value));
+    const data = Option.isNone(index) ? [] : yield* decodeIndex(decoder.decode(index.value));
+    return "retired" in data ? data : { entries: data, retired: [] };
   }).pipe(Effect.mapError(unavailable));
+  const list = readIndex.pipe(Effect.map((index) => index.entries));
+  const publish = (entries: ReadonlyArray<CustomCredential>, retired: ReadonlyArray<string>) =>
+    encodeIndex(retired.length ? { entries, retired } : entries).pipe(
+      Effect.flatMap((json) => store.set(INDEX, encoder.encode(json))),
+      Effect.mapError(unavailable),
+    );
+  // Retire the old revision in the same atomic update that revokes its access. Removal is
+  // idempotent, so a crash before clearing the record only causes an extra attempt.
+  const removeRetired = Effect.fn("Credentials.removeRetired")(function* ({
+    entries,
+    retired,
+  }: typeof indexWithRetirements.Type) {
+    const remaining: string[] = [];
+    for (const revision of retired) {
+      if (entries.some((entry) => entry.revision === revision)) continue;
+      if (!(yield* Effect.isSuccess(store.remove(address(revision))))) remaining.push(revision);
+    }
+    if (remaining.length !== retired.length) yield* publish(entries, remaining).pipe(Effect.ignore);
+    return remaining;
+  });
+  const sweepRetired = readIndex.pipe(
+    Effect.flatMap(removeRetired),
+    Effect.asVoid,
+    lock.withPermits(1),
+  );
   const read = (entry: CustomCredential) =>
-    store.get(address(entry)).pipe(
+    store.get(address(entry.revision)).pipe(
       Effect.mapError(unavailable),
       Effect.flatMap(
         Option.match({
@@ -157,7 +189,7 @@ export const makeCredentials = Effect.fn("Credentials.make")(function* (
     );
   const manage = Effect.fn("Credentials.manage")(
     function* (input: ManageCredentialsInput) {
-      const entries = yield* list;
+      const { entries, retired } = yield* readIndex;
       if (input.action === "list") return entries;
       const current =
         input.action === "create"
@@ -183,45 +215,43 @@ export const makeCredentials = Effect.fn("Credentials.make")(function* (
           updatedAt: now,
         };
         const bytes = edit?.value ? encoder.encode(edit.value) : yield* read(current!);
-        yield* store.create(address(replacement), bytes).pipe(Effect.mapError(unavailable));
+        yield* store
+          .create(address(replacement.revision), bytes)
+          .pipe(Effect.mapError(unavailable));
         next.push(replacement);
       }
       // Publish after the new value exists. Until publication the old revision remains usable.
       const created = replacement;
-      yield* store
-        .set(INDEX, encoder.encode(yield* encodeIndex(next).pipe(Effect.mapError(unavailable))))
-        .pipe(
-          Effect.mapError(unavailable),
-          Effect.tapError(() =>
-            Effect.gen(function* () {
-              // A permission or directory sync error can follow the atomic rename.
-              // Only discard a staged value if the index proves it is unused.
-              const published = yield* Effect.option(list);
-              if (
-                current &&
-                (Option.isNone(published) ||
-                  !published.value.some((item) => item.revision === current.revision))
-              ) {
-                invalidate((item) => item.revision === current.revision);
-              }
-              if (
-                created &&
-                Option.isSome(published) &&
-                !published.value.some((item) => item.revision === created.revision)
-              ) {
-                yield* store.remove(address(created)).pipe(Effect.ignore);
-              }
-            }),
-          ),
-        );
+      const retiring = current ? [...retired, current.revision] : retired;
+      yield* publish(next, retiring).pipe(
+        Effect.tapError(() =>
+          Effect.gen(function* () {
+            // A permission or directory sync error can follow the atomic rename.
+            // Only discard a staged value if the index proves it is unused.
+            const published = yield* Effect.option(list);
+            if (
+              current &&
+              (Option.isNone(published) ||
+                !published.value.some((item) => item.revision === current.revision))
+            ) {
+              invalidate((item) => item.revision === current.revision);
+            }
+            if (
+              created &&
+              Option.isSome(published) &&
+              !published.value.some((item) => item.revision === created.revision)
+            ) {
+              yield* store.remove(address(created.revision)).pipe(Effect.ignore);
+            }
+          }),
+        ),
+      );
       if (current) {
         invalidate((item) => item.revision === current.revision);
-        yield* store
-          .remove(address(current))
-          .pipe(
-            Effect.mapError(() =>
-              fail("Access was revoked but the old encrypted value could not be removed."),
-            ),
+        const remaining = yield* removeRetired({ entries: next, retired: retiring });
+        if (remaining.includes(current.revision))
+          return yield* fail(
+            "Access was revoked. Harness will retry removing the old encrypted value.",
           );
       }
       return next;
@@ -371,5 +401,5 @@ export const makeCredentials = Effect.fn("Credentials.make")(function* (
       () => Effect.sync(() => running.delete(call)),
     );
   });
-  return { manage, review, request, list, endSession };
+  return { manage, review, request, list, endSession, sweepRetired };
 });

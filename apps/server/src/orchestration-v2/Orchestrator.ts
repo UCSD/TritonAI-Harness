@@ -11189,8 +11189,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "secret_request.record" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
+      const cardType =
+        command.credentialUse === undefined ? "secret_request" : "credential_request";
       const projection = yield* projectionStore
-        .getRunCardRecords(command.threadId, command.runId, command.nodeId, "secret_request")
+        .getRunCardRecords(command.threadId, command.runId, command.nodeId, cardType)
         .pipe(
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -11214,7 +11216,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Node ${command.nodeId} is not the root of run ${command.runId}.`,
         });
       }
-      if (existing !== undefined && existing.type !== "secret_request") {
+      if (existing !== undefined && existing.type !== cardType) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -11263,7 +11265,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             startedAt: existing?.startedAt ?? now,
             completedAt: pending ? null : now,
             updatedAt: now,
-            type: "secret_request",
             label: command.label,
             reason: command.reason,
             ...(command.url === undefined ? {} : { url: command.url }),
@@ -11271,8 +11272,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
             ...(command.credentialUse === undefined
-              ? {}
-              : { credentialUse: command.credentialUse }),
+              ? { type: "secret_request" as const }
+              : { type: "credential_request" as const, credentialUse: command.credentialUse }),
             secretStatus: command.secretStatus,
           };
       if (

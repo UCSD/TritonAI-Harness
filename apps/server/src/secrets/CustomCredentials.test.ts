@@ -121,6 +121,41 @@ it.effect("stores only secret metadata in the index and removes superseded value
   }),
 );
 
+it.effect("retries removal after a restart without deleting any live revision", () =>
+  Effect.gen(function* () {
+    for (const action of ["delete", "edit"] as const) {
+      const { store, stored, revision } = yield* setup;
+      const oldKey = "custom-credential--value--" + revision.revision;
+      const fault = new ServerSecretStore.SecretStoreRemoveError({
+        resource: "retired revision",
+        cause: new Error("read-only"),
+      });
+      const offline = yield* makeCredentials({ ...store, remove: () => Effect.fail(fault) });
+      yield* Effect.flip(
+        offline.manage(
+          action === "delete"
+            ? { action, ...revision }
+            : { action, ...revision, name: fields.name, value: "replacement" },
+        ),
+      );
+      expect(stored.has(oldKey)).toBe(true);
+      expect((yield* offline.list).some((entry) => entry.revision === revision.revision)).toBe(
+        false,
+      );
+      const restarted = yield* makeCredentials(store);
+      yield* restarted.sweepRetired;
+      yield* restarted.sweepRetired;
+      expect(stored.has(oldKey)).toBe(false);
+      const entries = yield* restarted.list;
+      expect(entries).toHaveLength(action === "edit" ? 1 : 0);
+      if (action === "edit") {
+        const value = stored.get("custom-credential--value--" + entries[0]!.revision);
+        expect(new TextDecoder().decode(value)).toBe("replacement");
+      }
+    }
+  }).pipe(Effect.provide(NodeCrypto.layer)),
+);
+
 it.effect("only removes an unpublished replacement after an index write error", () =>
   Effect.gen(function* () {
     for (const published of [false, true]) {
@@ -144,7 +179,10 @@ it.effect("only removes an unpublished replacement after an index write error", 
       const [listed] = yield* service.list;
       const value = stored.get("custom-credential--value--" + listed!.revision);
       expect(new TextDecoder().decode(value)).toBe(published ? "replacement" : secret);
-      if (!published) expect(stored.size).toBe(2);
+      const restarted = yield* makeCredentials(store);
+      yield* restarted.sweepRetired;
+      expect(stored.size).toBe(2);
+      expect(stored.has("custom-credential--value--" + revision.revision)).toBe(!published);
     }
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
