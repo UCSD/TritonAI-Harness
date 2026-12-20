@@ -1,3 +1,4 @@
+import { credentialManagerSubmission, credentialProvenance } from "./CredentialProvenance.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -120,6 +121,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -3679,6 +3681,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* dispatchWithReceiptEffect({
         type: "message.dispatch",
         commandId: CommandId.make(`command:unread-steer:${run.id}:${message.id}`),
+        ...(message.submittedByCredentialManager ? { [credentialManagerSubmission]: true } : {}),
         threadId,
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
@@ -3702,6 +3705,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
         ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
       }).pipe(
+        // Recovery belongs to the original sender. Keep the incoming tool's mode limits,
+        // but only credit that tool for writes made by its own command.
+        Effect.updateService(DispatchModeLimit, (limit) =>
+          limit?.onThreadWrite ? Struct.omit(limit, ["onThreadWrite"]) : limit,
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to requeue an unread steer", {
             threadId,
@@ -6480,6 +6488,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >;
     readonly modelSelection: ModelSelection;
     readonly targetRunId: OrchestrationV2Run["id"];
+    readonly submittedByCredentialManager?: true;
     readonly messageId: OrchestrationV2ConversationMessage["id"];
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -6633,6 +6642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly ordinal?: number;
       }) {
         const message: OrchestrationV2ConversationMessage = {
+          ...(input.submittedByCredentialManager ? { submittedByCredentialManager: true } : {}),
           createdBy: input.createdBy,
           creationSource: input.creationSource,
           ...(input.delegatedCompletion === undefined
@@ -8037,6 +8047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       yield* dispatchSteerIntoRun({
+        ...credentialProvenance(command),
         command,
         events,
         effects,
@@ -8364,6 +8375,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
       };
       const message: OrchestrationV2ConversationMessage = {
+        ...credentialProvenance(command),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         ...(command.scheduledTaskId === undefined
@@ -8791,6 +8803,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
       };
       const message: OrchestrationV2ConversationMessage = {
+        ...credentialProvenance(command),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         ...(command.scheduledTaskId === undefined
@@ -9613,6 +9626,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completedAt: null,
     };
     const message: OrchestrationV2ConversationMessage = {
+      ...credentialProvenance(command),
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       ...(command.scheduledTaskId === undefined
@@ -11175,8 +11189,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "secret_request.record" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
+      const cardType =
+        command.credentialUse === undefined ? "secret_request" : "credential_request";
       const projection = yield* projectionStore
-        .getRunCardRecords(command.threadId, command.runId, command.nodeId, "secret_request")
+        .getRunCardRecords(command.threadId, command.runId, command.nodeId, cardType)
         .pipe(
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -11200,7 +11216,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Node ${command.nodeId} is not the root of run ${command.runId}.`,
         });
       }
-      if (existing !== undefined && existing.type !== "secret_request") {
+      if (existing !== undefined && existing.type !== cardType) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -11249,13 +11265,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             startedAt: existing?.startedAt ?? now,
             completedAt: pending ? null : now,
             updatedAt: now,
-            type: "secret_request",
             label: command.label,
             reason: command.reason,
             ...(command.url === undefined ? {} : { url: command.url }),
             ...(command.placeholder === undefined ? {} : { placeholder: command.placeholder }),
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
+            ...(command.credentialUse === undefined
+              ? { type: "secret_request" as const }
+              : { type: "credential_request" as const, credentialUse: command.credentialUse }),
             secretStatus: command.secretStatus,
           };
       if (
@@ -12369,6 +12387,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
     yield* dispatchSteerIntoRun({
+      ...(queuedMessage.submittedByCredentialManager ? { submittedByCredentialManager: true } : {}),
       command,
       events,
       effects,
@@ -12700,7 +12719,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    // An edit can retain files and context. Never upgrade an untrusted message through an edit.
+    const { submittedByCredentialManager, ...priorMessage } = queuedMessage;
+    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = priorMessage;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -12709,7 +12730,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...(command.modelSelection === undefined ? priorMessage : pinnedMessage),
+        ...(submittedByCredentialManager ? credentialProvenance(command) : {}),
         text: command.text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),

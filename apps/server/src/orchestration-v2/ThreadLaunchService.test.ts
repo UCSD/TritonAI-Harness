@@ -1,3 +1,4 @@
+import { credentialManagerSubmission } from "./CredentialProvenance.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -2794,6 +2795,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     const input = {
       ...launchInput({ command: "intake-launch", thread: "intake-thread" }),
       initialMessage: {
+        [credentialManagerSubmission]: true as const,
         messageId: MessageId.make("intake-first"),
         text: "First [file](t3-context://v1/file/intake-file)",
         context: {
@@ -2840,6 +2842,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       (message) => message.id === input.initialMessage.messageId,
     );
     assert.isDefined(stored);
+    assert.equal(stored.submittedByCredentialManager, true);
     assert.notEqual(stored.attachments[0]?.id, attachment.id);
     const record = stored.context?.records[0];
     assert.isDefined(record);
@@ -2922,6 +2925,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       (message) => message.id === queuedRun.userMessageId,
     );
     assert.isDefined(queuedMessage);
+    assert.equal(queuedMessage.submittedByCredentialManager, true);
     const file: ChatAttachment = {
       type: "file",
       id: ChatAttachmentId.make(createPendingAttachmentId("pdf")),
@@ -2950,6 +2954,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       (message) => message.id === queuedRun.userMessageId,
     );
     assert.isDefined(editedMessage);
+    assert.equal(editedMessage.submittedByCredentialManager, true);
     assert.equal(editedMessage.attachments.length, 2);
     assert.deepEqual(editedMessage.attachments[0], queuedMessage.attachments[0]);
     assert.notEqual(editedMessage.attachments[1]?.id, file.id);
@@ -2996,6 +3001,27 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       assert.isNotNull(path);
       assert.deepEqual(yield* fs.readFile(path), new Uint8Array([1, 2, 3, 4]));
     }
+
+    const currentMessage = threads
+      .getMessagesById(input.threadId, [queuedRun.userMessageId])
+      .pipe(Effect.map((messages) => messages.get(queuedRun.userMessageId)!));
+    assert.equal((yield* currentMessage).submittedByCredentialManager, true);
+    // Same text and message id, different sender and attachments. An old receipt cannot restore trust.
+    yield* ThreadMessageIntake.dispatchCommand(
+      {
+        type: "queued-run.edit",
+        commandId: CommandId.make("intake-edit-other-session"),
+        threadId: input.threadId,
+        runId: queuedRun.id,
+        text: editedMessage.text,
+        attachments: editedMessage.attachments.slice(1),
+      },
+      { managesProviders: false },
+    );
+    yield* edit;
+    const revised = yield* currentMessage;
+    assert.equal(revised.attachments.length, 1);
+    assert.isUndefined(revised.submittedByCredentialManager);
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
 });
 

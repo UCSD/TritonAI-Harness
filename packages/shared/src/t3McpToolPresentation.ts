@@ -42,6 +42,8 @@ export type T3McpToolSummaryAction =
   | "question-read"
   | "question-respond"
   | "secret-request"
+  | "credential-list"
+  | "credential-request"
   | "worktree-handoff"
   | "worktree-list"
   | "worktree-status"
@@ -227,6 +229,8 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
+  credential_list: tool(["List", "Listing", "Listed", "saved secrets"], "credential-list"),
+  credential_request: tool(["Use", "Using", "Used", "a saved secret"], "credential-request"),
   create_threads: tool(["Create", "Creating", "Created", "TritonAI threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a TritonAI thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "TritonAI threads"], "thread-list"),

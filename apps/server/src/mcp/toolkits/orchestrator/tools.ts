@@ -1,4 +1,6 @@
 import {
+  CredentialRequest,
+  CredentialResponse,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -206,6 +208,31 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
   .annotate(Tool.Title, "Delete a scheduled task")
   .annotate(Tool.Destructive, true);
 
+const ListCredentialsTool = Tool.make("credential_list", {
+  description: "List saved secret names only. Values stay on the server.",
+  parameters: Schema.Struct({ name: Schema.optionalKey(Schema.String) }),
+  success: Schema.Struct({ credentials: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List saved secrets")
+  .annotate(Tool.Readonly, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+const CredentialRequestTool = Tool.make("credential_request", {
+  description:
+    "Use a named saved secret with a public HTTPS URL. Set header to Authorization for Bearer, Api-Key or X-API-Key for a raw key. Confirm the service and header from the user or API docs. Optional JSON body string for writes. Never ask for the secret, guess destinations or retry a denial.",
+  parameters: CredentialRequest,
+  success: CredentialResponse,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Call an API with a saved secret")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const RequestSecretTool = Tool.make("request_secret", {
   description:
     'Ask for secrets in a private card, one value per single-line input; never combine values in one. Open it, don\'t offer it. Returns one-use `secretRef`, or `delivery: "file"` a file read only in its command, e.g. `adb pair <ip:port> "$(cat <file>)"`. Asked how: call now. Sign-in link: `url`. Pasted secret for child/script: `value`. Never from an old thread.',
@@ -373,6 +400,8 @@ export const OrchestratorToolkit = Toolkit.make(
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
+  ListCredentialsTool,
+  CredentialRequestTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,

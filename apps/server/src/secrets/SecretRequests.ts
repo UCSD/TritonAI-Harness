@@ -25,6 +25,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { makeCredentials } from "./CustomCredentials.ts";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -69,9 +71,15 @@ function answerValues(
   return entries;
 }
 
+type Credentials = Effect.Success<ReturnType<typeof makeCredentials>>;
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
+    readonly manageCredentials: Credentials["manage"];
+    readonly reviewCredential: Credentials["review"];
+    readonly requestWithCredential: Credentials["request"];
+    readonly listCredentials: Credentials["list"];
+    /** Records what a credential manager sent to a thread from the app. */
     readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
@@ -168,7 +176,12 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
     const item = records.turnItems.find((candidate) => candidate.id === input.turnItemId);
-    if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) {
+    if (
+      item?.type !== "secret_request" ||
+      item.credentialUse !== undefined ||
+      item.runId === null ||
+      item.nodeId === null
+    ) {
       return yield* new SecretRequestError({ reason: "not_found" });
     }
     if (item.secretStatus !== "pending") {
@@ -436,7 +449,15 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Could not sweep expired secret files", cause)),
     Effect.withSpan("SecretRequests.sweepExpiredFiles"),
   );
-  const sweep = Effect.andThen(sweepExpired, sweepExpiredFiles);
+  const credentials = yield* makeCredentials(store);
+  const sweep = sweepExpired.pipe(
+    Effect.andThen(sweepExpiredFiles),
+    Effect.andThen(
+      credentials.sweepRetired.pipe(
+        Effect.catch(() => Effect.logWarning("Could not check retired credential revisions")),
+      ),
+    ),
+  );
   yield* sweep;
   yield* sweep.pipe(
     Effect.delay("1 hour"),
@@ -444,7 +465,35 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  yield* threadManagement.streamDomainEvents.pipe(
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        switch (event.type) {
+          case "thread.runtime-mode-updated":
+          case "thread.interaction-mode-updated":
+          case "thread.archived":
+          case "thread.settled":
+            credentials.endSession(event.threadId);
+            break;
+          case "thread.deleted":
+            threadManagement.agentWrites?.forget(event.threadId);
+            credentials.endSession(event.threadId);
+        }
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  return SecretRequests.of({
+    manageCredentials: credentials.manage,
+    reviewCredential: credentials.review,
+    requestWithCredential: credentials.request,
+    listCredentials: credentials.list,
+    answer,
+    savedRef,
+    consume,
+    saveToFile,
+    savePasted,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

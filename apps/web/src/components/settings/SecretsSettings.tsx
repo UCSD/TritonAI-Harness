@@ -1,3 +1,5 @@
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { SavedCredentials } from "./SavedCredentials";
 import { TRITONAI_APP_BASE_NAME } from "@t3tools/contracts";
 import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t3tools/contracts";
 import { PlusIcon } from "lucide-react";
@@ -42,9 +44,31 @@ export function SecretsSettingsPanel() {
   const connected = environment?.connection.phase === "connected";
   return (
     <SettingsPageContainer>
+      {connected && environment.serverConfig?.customCredentials === true && (
+        <SavedCredentials
+          key={environment.environmentId}
+          environmentId={environment.environmentId}
+          projectScoped={scope.kind === "project" || scope.kind === "checkout"}
+        />
+      )}
       {connected &&
-      environment.serverConfig !== null &&
-      environment.serverConfig.secretProviderSettings !== true ? (
+        environment.serverConfig !== null &&
+        environment.serverConfig.customCredentials !== true &&
+        !hasFeatureFlag(environment.serverConfig, "secretProviders") && (
+          // Another environment opened this page. This one predates saved credentials.
+          <SettingsSection {...setting("custom-credentials")}>
+            <p className="px-4 py-3 text-sm text-muted-foreground">
+              <T>
+                Update <Var>{TRITONAI_APP_BASE_NAME}</Var> on <Var>{environment.label}</Var> to save
+                secrets there.
+              </T>
+            </p>
+          </SettingsSection>
+        )}
+      {connected &&
+      !hasFeatureFlag(environment.serverConfig, "secretProviders") ? null : connected &&
+        environment.serverConfig !== null &&
+        environment.serverConfig.secretProviderSettings !== true ? (
         <SettingsSection {...setting("secret-providers")}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
