@@ -16,6 +16,11 @@ on:
         required: false
         default: false
         type: boolean
+      plugins_commit:
+        description: "Optional TritonAI-Plugins commit SHA on main (leave blank to follow main)"
+        required: false
+        default: ""
+        type: string
 
 # Keep uploads and publication from racing another controlled release run.
 concurrency:
@@ -47,12 +52,14 @@ jobs:
       is_prerelease: ${{ steps.release_meta.outputs.is_prerelease }}
       make_latest: ${{ steps.release_meta.outputs.make_latest }}
       ref: ${{ steps.release_meta.outputs.ref }}
+      plugins_commit: ${{ steps.release_meta.outputs.plugins_commit }}
     steps:
       - id: release_meta
         name: Resolve release version
         shell: bash
         env:
           DISPATCH_VERSION: ${{ github.event.inputs.version }}
+          DISPATCH_PLUGINS_COMMIT: ${{ github.event.inputs.plugins_commit }}
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             raw="${DISPATCH_VERSION}"
@@ -96,6 +103,17 @@ jobs:
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
             echo "make_latest=false" >> "$GITHUB_OUTPUT"
           fi
+          plugins_commit=""
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            plugins_commit="${DISPATCH_PLUGINS_COMMIT:-}"
+            plugins_commit="${plugins_commit#"${plugins_commit%%[![:space:]]*}"}"
+            plugins_commit="${plugins_commit%"${plugins_commit##*[![:space:]]}"}"
+            if [[ -n "$plugins_commit" && ! "$plugins_commit" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "Invalid plugins_commit override: must be a full lowercase 40-character Git commit SHA." >&2
+              exit 1
+            fi
+          fi
+          echo "plugins_commit=$plugins_commit" >> "$GITHUB_OUTPUT"
 
       # Keep the controlled release private until every Harness artifact and
       # downstream composition check succeeds.
@@ -128,6 +146,7 @@ jobs:
       is_prerelease: ${{ needs.resolve_release.outputs.is_prerelease }}
       make_latest: ${{ needs.resolve_release.outputs.make_latest }}
       ref: ${{ needs.resolve_release.outputs.ref }}
+      plugins_commit: ${{ needs.resolve_release.outputs.plugins_commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -383,11 +402,25 @@ jobs:
           cache: true
           run-install: true
 
-      - name: Prepare pinned managed plugin composition
+      - name: Prepare managed plugin composition
         shell: bash
+        env:
+          PLUGINS_COMMIT: ${{ needs.preflight.outputs.plugins_commit }}
         run: |
           set -euo pipefail
-          node .github/scripts/prepare-managed-plugins.cjs --production
+          if [[ -n "$PLUGINS_COMMIT" ]]; then
+            node .github/scripts/prepare-managed-plugins.cjs --production --plugins-commit "$PLUGINS_COMMIT"
+          else
+            node .github/scripts/prepare-managed-plugins.cjs --production --follow-ref
+          fi
+
+      - name: Verify Plugins CI passed for resolved commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node .github/scripts/controlled-release-plugins.cjs verify-ci .release-input/plugins/manifest.json
 
       - name: Upload exact pinned composition before provider execution
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1048,6 +1081,27 @@ jobs:
           tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
           test "$tag_commit" = "$(git rev-parse HEAD)"
           echo "sha=$tag_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Record verified Plugins commit in draft release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          is_draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')"
+          if [[ "$is_draft" != "true" ]]; then
+            echo "Controlled release $RELEASE_TAG is no longer an unpublished draft; refusing to alter release notes." >&2
+            exit 1
+          fi
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > "$RUNNER_TEMP/release-body-before.md"
+          node .github/scripts/controlled-release-plugins.cjs format-notes \
+            verified-release-assets \
+            "$RUNNER_TEMP/release-body-before.md" \
+            "$RUNNER_TEMP/release-body-after.md"
+          if ! cmp -s "$RUNNER_TEMP/release-body-before.md" "$RUNNER_TEMP/release-body-after.md"; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-body-after.md"
+          fi
 
       - name: Report draft ready for testing
         if: github.event_name != 'workflow_dispatch' || inputs.publish != true

@@ -19,6 +19,7 @@ const {
   validateManagedPluginCatalog,
 } = require("./managed-plugins/plugin-catalog.cjs");
 const {
+  assertRemoteCommitReachableOnBranch,
   assertRemoteRefResolvesToCommit,
   createLocalCandidatePluginCatalog,
   markLocalReleaseCandidate,
@@ -149,6 +150,32 @@ function assertLocalCandidateCatalogSelection() {
       () => readPluginCatalogSelection(env, { production: true, nightly: true }),
       /cannot be combined with --nightly/,
     );
+    assert.throws(
+      () => readPluginCatalogSelection(env, { production: true, followRef: true }),
+      /cannot be combined with --follow-ref or --plugins-commit/,
+    );
+    assert.throws(
+      () => readPluginCatalogSelection(env, { production: true, pluginsCommit: "b".repeat(40) }),
+      /cannot be combined with --follow-ref or --plugins-commit/,
+    );
+    assert.throws(
+      () =>
+        selectPluginSourceInput(
+          readPluginSourceEnvironment(env),
+          { production: true, localCandidate: true, followRef: true },
+          selection.catalog,
+        ),
+      /cannot be combined with --follow-ref or --plugins-commit/,
+    );
+    assert.throws(
+      () =>
+        selectPluginSourceInput(
+          readPluginSourceEnvironment(env),
+          { production: true, localCandidate: true, pluginsCommit: "b".repeat(40) },
+          selection.catalog,
+        ),
+      /cannot be combined with --follow-ref or --plugins-commit/,
+    );
     assert.strictEqual(readPluginCatalogSelection({}, production).localCandidate, false);
     assert.strictEqual(
       readPluginCatalogSelection({}, production).catalogPath,
@@ -163,31 +190,72 @@ function assertLocalCandidateCatalogSelection() {
 
 function assertReleaseModeSelection() {
   const catalog = syntheticCatalog();
+  const overrideSha = "d".repeat(40);
   assert.deepStrictEqual(parseArguments([]), {
     production: false,
     nightly: false,
     followRef: false,
+    pluginsCommit: null,
   });
   assert.deepStrictEqual(parseArguments(["--production"]), {
     production: true,
     nightly: false,
     followRef: false,
+    pluginsCommit: null,
+  });
+  assert.deepStrictEqual(parseArguments(["--production", "--follow-ref"]), {
+    production: true,
+    nightly: false,
+    followRef: true,
+    pluginsCommit: null,
+  });
+  assert.deepStrictEqual(parseArguments(["--production", "--plugins-commit", overrideSha]), {
+    production: true,
+    nightly: false,
+    followRef: false,
+    pluginsCommit: overrideSha,
   });
   assert.deepStrictEqual(parseArguments(["--production", "--nightly"]), {
     production: true,
     nightly: true,
     followRef: false,
+    pluginsCommit: null,
   });
   assert.deepStrictEqual(parseArguments(["--production", "--nightly", "--follow-ref"]), {
     production: true,
     nightly: true,
     followRef: true,
+    pluginsCommit: null,
   });
   assert.throws(() => parseArguments(["--nightly"]), /requires --production/);
-  assert.throws(() => parseArguments(["--follow-ref"]), /requires --production --nightly/);
+  assert.throws(() => parseArguments(["--follow-ref"]), /requires --production/);
+  assert.throws(() => parseArguments(["--plugins-commit", overrideSha]), /requires --production/);
   assert.throws(
-    () => parseArguments(["--production", "--follow-ref"]),
-    /requires --production --nightly/,
+    () => parseArguments(["--production", "--plugins-commit"]),
+    /full lowercase 40-character Git commit SHA/,
+  );
+  assert.throws(
+    () => parseArguments(["--production", "--plugins-commit", "D".repeat(40)]),
+    /full lowercase 40-character Git commit SHA/,
+  );
+  assert.throws(
+    () => parseArguments(["--production", "--plugins-commit", "abc1234"]),
+    /full lowercase 40-character Git commit SHA/,
+  );
+  assert.throws(
+    () => parseArguments(["--production", "--follow-ref", "--plugins-commit", overrideSha]),
+    /cannot be combined/,
+  );
+  assert.throws(
+    () =>
+      parseArguments([
+        "--production",
+        "--plugins-commit",
+        overrideSha,
+        "--plugins-commit",
+        overrideSha,
+      ]),
+    /only once/,
   );
   assert.throws(() => parseArguments(["--production", "--nightly", "--nightly"]), /only once/);
   assert.throws(() => parseArguments(["--production", "--production"]), /only once/);
@@ -200,9 +268,9 @@ function assertReleaseModeSelection() {
   assert.deepStrictEqual(pinnedProduction.selectedIds, catalog.plugins);
 
   let resolverCalls = 0;
-  const followed = selectPluginSourceInput(
+  const stableFollowed = selectPluginSourceInput(
     emptyInput,
-    { production: true, nightly: true, followRef: true },
+    { production: true, nightly: false, followRef: true, pluginsCommit: null },
     catalog,
     (repository, ref) => {
       resolverCalls += 1;
@@ -212,11 +280,31 @@ function assertReleaseModeSelection() {
     },
   );
   assert.strictEqual(resolverCalls, 1);
-  assert.strictEqual(followed.ref, "refs/heads/main");
-  assert.strictEqual(followed.commit, "c".repeat(40));
-  assert.deepStrictEqual(followed.selectedIds, catalog.plugins);
+  assert.strictEqual(stableFollowed.ref, "refs/heads/main");
+  assert.strictEqual(stableFollowed.commit, "c".repeat(40));
+  assert.deepStrictEqual(stableFollowed.selectedIds, catalog.plugins);
 
-  const stableCatalogWithoutBranch = validateManagedPluginCatalog({
+  let ancestryChecks = 0;
+  const overridden = selectPluginSourceInput(
+    emptyInput,
+    { production: true, nightly: false, followRef: false, pluginsCommit: overrideSha },
+    catalog,
+    () => {
+      throw new Error("branch resolver should not run when --plugins-commit is set");
+    },
+    (repository, ref, commit) => {
+      ancestryChecks += 1;
+      assert.strictEqual(repository, CANONICAL_PLUGIN_REPOSITORY_URL);
+      assert.strictEqual(ref, "refs/heads/main");
+      assert.strictEqual(commit, overrideSha);
+    },
+  );
+  assert.strictEqual(ancestryChecks, 1);
+  assert.strictEqual(overridden.ref, overrideSha);
+  assert.strictEqual(overridden.commit, overrideSha);
+  assert.deepStrictEqual(overridden.selectedIds, catalog.plugins);
+
+  const catalogWithoutBranch = validateManagedPluginCatalog({
     ...catalog,
     source: { repository: catalog.source.repository, commit: catalog.source.commit },
   });
@@ -224,15 +312,24 @@ function assertReleaseModeSelection() {
     () =>
       selectPluginSourceInput(
         emptyInput,
-        { production: true, nightly: true, followRef: true },
-        stableCatalogWithoutBranch,
+        { production: true, nightly: false, followRef: true },
+        catalogWithoutBranch,
+      ),
+    /refs\/heads\/\*/,
+  );
+  assert.throws(
+    () =>
+      selectPluginSourceInput(
+        emptyInput,
+        { production: true, nightly: false, pluginsCommit: overrideSha },
+        catalogWithoutBranch,
       ),
     /refs\/heads\/\*/,
   );
 
   const explicit = readPluginSourceEnvironment({
     TRITONAI_PLUGINS_REF: "refs/tags/v1.2.3",
-    TRITONAI_PLUGINS_COMMIT: "d".repeat(40),
+    TRITONAI_PLUGINS_COMMIT: overrideSha,
     TRITONAI_PLUGIN_IDS: "zeta-reader",
   });
   assert.throws(
@@ -249,7 +346,7 @@ function assertReviewedPluginCatalog() {
 
   const catalog = readManagedPluginCatalog(managedPluginCatalogPath);
   assert.strictEqual(validateManagedPluginCatalog(catalog), catalog);
-  assert.strictEqual(catalog.source.ref, undefined);
+  assert.strictEqual(catalog.source.ref, "refs/heads/main");
   assert(!catalog.plugins.includes("tableau"));
 
   const composition = {
@@ -263,6 +360,41 @@ function assertReviewedPluginCatalog() {
     })),
   };
   assert.strictEqual(assertCatalogComposition(catalog, composition), composition);
+
+  const stableFollowed = {
+    version: 2,
+    kind: "tritonai-harness-plugin-composition",
+    source: {
+      repository: catalog.source.repository,
+      ref: "refs/heads/main",
+      commit: "f".repeat(40),
+    },
+    packages: catalog.plugins.map((pluginId) => ({
+      id: pluginId,
+      name: `@tritonai/plugin-${pluginId}`,
+      version: "1.0.0",
+    })),
+  };
+  assert.strictEqual(
+    assertCatalogComposition(catalog, stableFollowed, {
+      followRef: true,
+      expectedCommit: "f".repeat(40),
+    }),
+    stableFollowed,
+  );
+  assert.throws(
+    () =>
+      assertCatalogComposition(catalog, stableFollowed, {
+        followRef: true,
+        expectedCommit: "e".repeat(40),
+      }),
+    /resolved catalog commit/,
+  );
+  assert.throws(
+    () => assertCatalogComposition(catalog, stableFollowed, { followRef: true }),
+    /resolved catalog commit/,
+  );
+  assert.throws(() => assertCatalogComposition(catalog, stableFollowed), /approved catalog source/);
 
   const nightlyFollowed = {
     version: 2,
@@ -279,7 +411,10 @@ function assertReviewedPluginCatalog() {
     })),
   };
   assert.strictEqual(
-    assertCatalogComposition(nightlyCatalog, nightlyFollowed, { followRef: true }),
+    assertCatalogComposition(nightlyCatalog, nightlyFollowed, {
+      followRef: true,
+      expectedCommit: "f".repeat(40),
+    }),
     nightlyFollowed,
   );
   assert.throws(
@@ -391,7 +526,23 @@ function assertImmutableCommitSource() {
       }).trim();
     };
     const pinned = commitFile("pinned");
-    commitFile("branch advanced");
+    const mainHead = commitFile("branch advanced");
+    execFileSync("git", ["branch", "-M", "main"], { cwd: sourceRoot });
+    execFileSync("git", ["checkout", "-qb", "unmerged-pr", pinned], { cwd: sourceRoot });
+    const unmerged = commitFile("unmerged change");
+    execFileSync("git", ["checkout", "-q", "main"], { cwd: sourceRoot });
+
+    assertRemoteCommitReachableOnBranch(sourceRoot, "refs/heads/main", pinned);
+    assertRemoteCommitReachableOnBranch(sourceRoot, "refs/heads/main", mainHead);
+    assert.throws(
+      () => assertRemoteCommitReachableOnBranch(sourceRoot, "refs/heads/main", unmerged),
+      /not reachable from refs\/heads\/main/,
+    );
+    assert.throws(
+      () => assertRemoteCommitReachableOnBranch(sourceRoot, "refs/heads/main", COMMIT),
+      /not reachable from refs\/heads\/main/,
+    );
+
     assertRemoteRefResolvesToCommit(sourceRoot, pinned, pinned);
     assert.throws(
       () => assertRemoteRefResolvesToCommit(sourceRoot, pinned, COMMIT),
