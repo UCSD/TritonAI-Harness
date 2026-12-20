@@ -1,7 +1,9 @@
+import { RegistryContext } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
@@ -107,6 +109,22 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
     expect(event.defaultPrevented, JSON.stringify(init)).toBe(opens);
     if (opens) await expect.element(search).toHaveFocus();
   }
+});
+
+it("keeps developer controls available on desktops without a local server", async () => {
+  using _bridge = stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => false });
+  // Switching the desktop to remote-only relaunches the app with a fresh registry.
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using _screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <SidebarProvider defaultOpen>
+        <SettingsSidebarNav pathname="/settings/general" />
+      </SidebarProvider>
+    </RegistryContext.Provider>,
+    { router: "/settings/general" },
+  );
+  await expect.element(page.getByRole("button", { name: "Worktrees", exact: true })).toBeVisible();
 });
 
 it("moves Tab through every settings section", async () => {

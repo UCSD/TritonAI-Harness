@@ -34,6 +34,7 @@ export type SettingsPath =
   | "/settings/voice"
   | "/settings/appearance"
   | "/settings/chat"
+  | "/settings/developer"
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
@@ -109,6 +110,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasCustomCredentials?: boolean;
+  readonly developerMode?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -120,6 +122,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
+  "/settings/developer": msg("Developer Mode"),
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
@@ -155,6 +158,13 @@ type SettingsNavGroup = {
   readonly paths: ReadonlyArray<SettingsPath>;
 };
 
+const DEVELOPER_SETTINGS_PATHS: readonly SettingsPath[] = [
+  "/settings/source-control",
+  "/settings/worktrees",
+  "/settings/diffs",
+  "/settings/devices",
+];
+
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
@@ -164,7 +174,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/general",
       "/settings/appearance",
       "/settings/chat",
-      "/settings/diffs",
+      "/settings/projects",
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
@@ -178,13 +188,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/skills",
       "/settings/threads",
       "/settings/browser",
-      "/settings/devices",
       "/settings/scheduled-tasks",
     ],
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: ["/settings/developer", ...DEVELOPER_SETTINGS_PATHS],
   },
   {
     heading: msg("Connections"),
@@ -197,16 +206,18 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-  ...group,
-  paths: group.paths.filter((path) => path !== "/settings/secrets"),
-}));
-
-/** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment
-    ? ALL_SETTINGS_NAV_GROUPS
-    : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
+export function settingsNavGroups(hasSecretProvidersEnvironment: boolean, developerMode = false) {
+  return ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    ...(group.paths.includes("/settings/developer") && !developerMode
+      ? { headingHidden: true }
+      : {}),
+    paths: group.paths.filter(
+      (path) =>
+        (hasSecretProvidersEnvironment || path !== "/settings/secrets") &&
+        (developerMode || !DEVELOPER_SETTINGS_PATHS.includes(path)),
+    ),
+  }));
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -273,6 +284,16 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "developer-mode",
+    title: msg("Developer Mode"),
+    to: "/settings/developer",
+    searchTerms: [
+      msg(
+        "git branches terminal source control issues pull requests worktrees diffs devices simulators scripts",
+      ),
+    ],
+  },
   {
     id: "computer-use",
     title: msg("Computer use"),
@@ -1613,6 +1634,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/voice": null,
   "/settings/appearance": null,
   "/settings/chat": null,
+  "/settings/developer": null,
   "/settings/diffs": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
@@ -1753,7 +1775,7 @@ export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
-  return items.filter(
+  const available = items.filter(
     (item) =>
       (item.id !== "welcome-page" || WELCOME_WIZARD_ENABLED) &&
       (!item.feature || isFeatureAvailable(item.feature)) &&
@@ -1775,6 +1797,24 @@ export function filterAvailableSettingsSearchItems(
       (item.id !== "custom-credentials" || availability.hasCustomCredentials === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );
+  if (availability.developerMode) return available;
+
+  // Search for a hidden control by its usual name or keywords to find the switch.
+  const developerOnly = (item: SettingsSearchItem) =>
+    DEVELOPER_SETTINGS_PATHS.includes(item.to) ||
+    item.id === "project-actions" ||
+    item.id === "project-repositories";
+  const aliases = settingsForThisPlatform(available.filter(developerOnly)).flatMap((item) => [
+    item.title,
+    ...(item.searchTerms ?? []),
+  ]);
+  return available
+    .filter((item) => !developerOnly(item))
+    .map((item) =>
+      item.id === "developer-mode"
+        ? { ...item, searchTerms: [...(item.searchTerms ?? []), ...aliases] }
+        : item,
+    );
 }
 
 /** The settings that exist on this platform and app channel. */

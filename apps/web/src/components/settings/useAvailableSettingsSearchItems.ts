@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
@@ -91,6 +92,7 @@ export function useAvailableSettingsSearchItems() {
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
   return filterAvailableSettingsSearchItems({
+    developerMode: useDeveloperMode(),
     localEnvironmentDisabled,
     hasStageArtwork: resolveSidebarStageBackdropVariant(stageLabel) !== null,
     hasCloudPublicConfig: cloudPublicConfig,

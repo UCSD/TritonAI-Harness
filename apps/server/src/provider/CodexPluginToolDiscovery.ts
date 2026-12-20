@@ -22,7 +22,6 @@ export function makePluginToolBrowser(
   const deferred = tools
     .filter((tool) => tool.deferLoading === true && tool.namespace !== undefined)
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  const namespaces = [...new Set(deferred.map((tool) => tool.namespace!))].toSorted();
   return {
     definition: {
       name: PLUGIN_TOOL_DISCOVERY_NAME,
@@ -35,20 +34,25 @@ export function makePluginToolBrowser(
       inputSchema: Schema.toJsonSchemaDocument(BrowseInput, { onExcessProperty: "error" }).schema,
       requiresApproval: false,
     },
-    browse: (arguments_: unknown) => {
+    browse: (arguments_: unknown, isListed?: (name: string) => boolean) => {
       const input = decodeInput(arguments_, { onExcessProperty: "error" });
       const namespace = input.namespace?.trim() || undefined;
       const offset = input.offset ?? 0;
+      const visible = deferred.filter(
+        (tool) =>
+          (namespace === undefined || tool.namespace === namespace) &&
+          (!isListed || isListed(tool.name)),
+      );
       const entries =
         namespace === undefined
-          ? namespaces.map((name) => ({ namespace: name }))
-          : deferred
-              .filter((tool) => tool.namespace === namespace)
-              .map((tool) => ({
-                namespace,
-                name: tool.name,
-                description: tool.description.replace(/\s+/gu, " ").slice(0, 120),
-              }));
+          ? [...new Set(visible.map((tool) => tool.namespace!))]
+              .toSorted()
+              .map((name) => ({ namespace: name }))
+          : visible.map((tool) => ({
+              namespace,
+              name: tool.name,
+              description: tool.description.replace(/\s+/gu, " ").slice(0, 120),
+            }));
       const page = entries.slice(offset, offset + 32);
       return {
         entries: page,
