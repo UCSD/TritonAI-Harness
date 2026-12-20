@@ -35,7 +35,18 @@ describe("TritonAiCodexConfig", () => {
       `model_providers.ucsd.http_headers={"X-TritonAI-Client"="harness","X-TritonAI-Client-Version"="${TRITONAI_CLIENT_VERSION}"}`,
       "model_providers.ucsd.requires_openai_auth=false",
       "model_providers.ucsd.stream_idle_timeout_ms=300000",
+      "features.multi_agent=false",
+      "features.multi_agent_v2=false",
       "tools.update_plan.enabled=true",
     ]);
+  });
+
+  it("leaves native subagent settings to the thread only for managed chat", () => {
+    const chat = configValues(makeTritonAiCodexConfigArgs({}, {}, { managedChat: true }));
+    const background = configValues(makeTritonAiCodexConfigArgs({}, {}));
+    NodeAssert.deepStrictEqual(
+      chat,
+      background.filter((value) => !value.startsWith("features.multi_agent")),
+    );
   });
 });

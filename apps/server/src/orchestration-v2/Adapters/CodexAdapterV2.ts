@@ -2279,7 +2279,9 @@ export const layerAppServerClientFactory: Layer.Layer<
             ...codexAppServerArgs(
               resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
             ),
-            ...makeTritonAiCodexConfigArgs(providerEnvironment, requestAnalytics.headers("chat")),
+            ...makeTritonAiCodexConfigArgs(providerEnvironment, requestAnalytics.headers("chat"), {
+              managedChat: input.managedGateway === true,
+            }),
             "--config",
             "model_providers.ucsd.supports_websockets=false",
             "--config",
