@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -353,7 +354,8 @@ function RightPanelEmptyState(props: {
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
 
-  const actions = [
+  const developerMode = useDeveloperMode();
+  const actionsForAllModes = [
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -366,6 +368,7 @@ function RightPanelEmptyState(props: {
       label: msg("Terminal"),
       icon: TerminalSquare,
       shortcut: "T",
+      developerOnly: true,
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
       onClick: props.onAddTerminal,
@@ -390,6 +393,7 @@ function RightPanelEmptyState(props: {
       label: msg("Pull request"),
       icon: PullRequestGlyph.pullRequest,
       shortcut: "P",
+      developerOnly: true,
       available: props.pullRequestAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequest),
       onClick: props.onAddPullRequest,
@@ -398,6 +402,7 @@ function RightPanelEmptyState(props: {
       label: msg("Linked items"),
       icon: PullRequestGlyph.link,
       shortcut: "L",
+      developerOnly: true,
       available: props.pullRequestsAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
       onClick: props.onAddPullRequests,
@@ -407,6 +412,7 @@ function RightPanelEmptyState(props: {
       description: msg("Watch an iOS Simulator or Android Emulator."),
       icon: Smartphone,
       shortcut: "M",
+      developerOnly: true,
       available: props.deviceAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
@@ -426,6 +432,9 @@ function RightPanelEmptyState(props: {
         ]
       : []),
   ] as const;
+  const actions = actionsForAllModes.filter(
+    (action) => developerMode || !("developerOnly" in action),
+  );
 
   type SurfaceAction = (typeof actions)[number];
 
@@ -1154,7 +1163,8 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
+  const developerMode = useDeveloperMode();
+  const addSurfaceActionsForAllModes = [
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -1167,6 +1177,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       label: msg("Terminal"),
       icon: TerminalSquare,
       shortcut: "T",
+      developerOnly: true,
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
       onClick: props.onAddTerminal,
@@ -1191,6 +1202,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       label: msg("Pull request"),
       icon: PullRequestGlyph.pullRequest,
       shortcut: "P",
+      developerOnly: true,
       available: props.pullRequestAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequest),
       onClick: props.onAddPullRequest,
@@ -1199,6 +1211,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       label: msg("Linked items"),
       icon: PullRequestGlyph.link,
       shortcut: "L",
+      developerOnly: true,
       available: props.pullRequestsAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),
       onClick: props.onAddPullRequests,
@@ -1207,6 +1220,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       label: msg("Device"),
       icon: Smartphone,
       shortcut: "M",
+      developerOnly: true,
       available: props.deviceAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
@@ -1225,6 +1239,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+  const addSurfaceActions = addSurfaceActionsForAllModes.filter(
+    (action) => developerMode || !("developerOnly" in action),
+  );
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);

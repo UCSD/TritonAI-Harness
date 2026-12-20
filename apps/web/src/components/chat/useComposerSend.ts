@@ -966,7 +966,7 @@ export function useComposerSend(input: ComposerSendInput) {
               detail:
                 cause instanceof Error
                   ? cause.message
-                  : m(msg("Open Settings > Maintenance to check permissions.")),
+                  : m(msg("Open Settings > General to check permissions.")),
             });
             return false;
           }

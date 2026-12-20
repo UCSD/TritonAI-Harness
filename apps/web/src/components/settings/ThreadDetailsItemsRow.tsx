@@ -1,13 +1,18 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { ThreadDetailsItemsMenuItems } from "../chat/ThreadDetailsItemsMenu";
 import {
   isDefaultThreadDetailsVisibility,
   resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
-  THREAD_DETAILS_ITEMS,
+  resetThreadDetailsItems,
+  threadDetailsItems,
 } from "../chat/threadDetailsItems";
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -18,7 +23,8 @@ export function ThreadDetailsItemsRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
-  const enabled = THREAD_DETAILS_ITEMS.filter((item) => visibility[item.id]).length;
+  const items = threadDetailsItems(useDeveloperMode());
+  const enabled = items.filter((item) => visibility[item.id]).length;
   return (
     <SettingsRow
       {...searchableSetting("thread-details-items")}
@@ -26,10 +32,12 @@ export function ThreadDetailsItemsRow() {
         "Choose what the thread details card shows. You can also right-click the card.",
       )}
       resetAction={
-        isDefaultThreadDetailsVisibility(visibility) ? null : (
+        isDefaultThreadDetailsVisibility(visibility, items) ? null : (
           <SettingResetButton
             ariaLabel={gt("Reset thread details to default")}
-            onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
+            onClick={() =>
+              updateClientSettings(resetThreadDetailsItems(getClientSettings(), items))
+            }
           />
         )
       }
@@ -43,13 +51,13 @@ export function ThreadDetailsItemsRow() {
                 className="w-full justify-between sm:w-40"
                 aria-label={gt("Thread details: {enabled} of {total} on", {
                   enabled,
-                  total: THREAD_DETAILS_ITEMS.length,
+                  total: items.length,
                 })}
               />
             }
           >
             <T>
-              <Var>{enabled}</Var> of <Var>{THREAD_DETAILS_ITEMS.length}</Var> on
+              <Var>{enabled}</Var> of <Var>{items.length}</Var> on
             </T>
             <ChevronDownIcon aria-hidden />
           </MenuTrigger>

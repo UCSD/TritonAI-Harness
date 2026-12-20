@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { GettingStartedSidebarEntry } from "../onboarding/GettingStartedHost";
 import {
   lazy,
@@ -16,6 +17,7 @@ import {
   BotIcon,
   createLucideIcon,
   CalendarClockIcon,
+  CodeXmlIcon,
   FileDiffIcon,
   FolderTreeIcon,
   GitBranchIcon,
@@ -104,6 +106,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,
   "/settings/chat": MessageSquareTextIcon,
+  "/settings/developer": CodeXmlIcon,
   "/settings/diffs": FileDiffIcon,
   "/settings/projects": PanelsTopLeftIcon,
   "/settings/keybindings": KeyboardIcon,
@@ -154,7 +157,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment(), useDeveloperMode());
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

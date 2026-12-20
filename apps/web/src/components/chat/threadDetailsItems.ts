@@ -32,6 +32,18 @@ export const THREAD_DETAILS_ITEMS = [
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
 export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
 
+const developerItems = new Set<ThreadDetailsItemId>([
+  "openIn",
+  "scripts",
+  "branch",
+  "gitActions",
+  "servers",
+]);
+
+export function threadDetailsItems(developerMode: boolean) {
+  return THREAD_DETAILS_ITEMS.filter((item) => developerMode || !developerItems.has(item.id));
+}
+
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
 type ThreadDetailsItemSettings = Pick<
   ClientSettings,
@@ -47,11 +59,13 @@ function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSett
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
+  developerMode = true,
 ): ThreadDetailsVisibility {
   return Object.fromEntries(
     THREAD_DETAILS_ITEMS.map((item) => [
       item.id,
-      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings),
+      (developerMode || !developerItems.has(item.id)) &&
+        (settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings)),
     ]),
   ) as Record<ThreadDetailsItemId, boolean>;
 }
@@ -66,12 +80,19 @@ export function setThreadDetailsItem(
   return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
 }
 
-export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
-  return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
+export function isDefaultThreadDetailsVisibility(
+  visibility: ThreadDetailsVisibility,
+  items: readonly ThreadDetailsItem[],
+) {
+  return items.every((item) => visibility[item.id] === item.defaultVisible);
 }
 
-/** Also clears the retired Labs flag, so Usage and Context return to off. */
-export const RESET_THREAD_DETAILS_ITEMS = {
-  threadDetailsItems: {},
-  threadDetailsUsageEnabled: false,
-} satisfies Partial<ClientSettings>;
+/** Reset only the choices the menu shows. Usage and Context also have a retired Labs flag. */
+export function resetThreadDetailsItems(
+  settings: ThreadDetailsItemSettings,
+  items: readonly ThreadDetailsItem[],
+): ThreadDetailsItemSettings {
+  const threadDetailsItems = { ...settings.threadDetailsItems };
+  for (const item of items) delete threadDetailsItems[item.id];
+  return { threadDetailsItems, threadDetailsUsageEnabled: false };
+}
