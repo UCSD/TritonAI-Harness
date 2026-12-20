@@ -27,6 +27,11 @@ describe("build-chrome-extension", () => {
     assert.equal(bundledManifest.name, config.brand.displayName);
     assert.equal(bundledManifest.key, config.dev.publicKey);
     assert.include(bundledManifest.permissions ?? [], "nativeMessaging");
+    for (const name of ["popup.html", "options.html"]) {
+      const html = await NodeFSP.readFile(NodePath.join(DEFAULT_UNPACKED_OUT, name), "utf8");
+      assert.include(html, "Manage tasks and website access in TritonAI Harness");
+      assert.notMatch(html, /access-requests|site-form|allow-all-sites/);
+    }
   });
 
   it("rejects mismatched extension IDs and invalid public keys", () => {

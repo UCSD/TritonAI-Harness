@@ -14,6 +14,9 @@ import { getClientSettings, setClientSettings } from "./methods/clientSettings.t
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import { getComputerUseState, setComputerUseEnabled } from "./methods/computerUse.ts";
 import {
+  changeChromeAccess,
+  getChromeAccess,
+  installChromeAccessForwarding,
   getChromeBrowserPairingDetails,
   getChromeBrowserState,
   openChromeBrowserStore,
@@ -180,6 +183,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
 
   yield* ipc.handle(getComputerUseState);
   yield* ipc.handle(setComputerUseEnabled);
+  yield* installChromeAccessForwarding;
+  yield* ipc.handle(getChromeAccess);
+  yield* ipc.handle(changeChromeAccess);
   yield* ipc.handle(getChromeBrowserState);
   yield* ipc.handle(setChromeBrowserEnabled);
   yield* ipc.handle(getChromeBrowserPairingDetails);

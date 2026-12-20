@@ -5453,6 +5453,23 @@
   "c752acb0b7088295": "Connected",
   "a097631b7acab9d8": "Waiting for approval…",
   "aabd9632196ee7e5": "Reconnecting…",
+  "f35b0c99d0b021ff": "Could not update website access. Check the Chrome connection and try again.",
+  "d094eb782ff8d042": "Allow Chrome debugging?",
+  "3788ee19b42fb4c0": "Allow website access?",
+  "d548d58cc045a31a": "Debugging can expose sensitive activity, including other pages sharing this browser process.",
+  "cc4b47615c0ee13b": "This task can read and interact with the site using your signed-in Chrome account.",
+  "d018e115c6c2c549": "Remember for future tasks",
+  "109fba4aa591fd35": "Always block",
+  "0ea88bab90b019ce": "Always allow",
+  "826ea5d5c74897b4": "Allow for this task",
+  "054640138a68ceed": "Active tasks",
+  "4dccb48528cb04d2": "Blocked",
+  "1b17a66b6484b78e": "Always allowed",
+  "3c97d423872c6285": "Allow browsing on all websites",
+  "03e91f5cc0df4720": "Blocks and revoked sites still apply. Debugging always requires separate permission.",
+  "247b722632d39898": "Debugging",
+  "742074ac5e6fa00e": "Browsing",
+  "61248e5c99b87d3c": "Ask next time",
   "a80895f122d7020f": "Could not open the link",
   "2a1758375b2701f3": "Could not add backend",
   "6730fa8ae68fad99": "Failed to add backend.",
@@ -8248,7 +8265,7 @@
   "81e6484a8dc7b9ae": "Let agents work quietly in background tabs in your signed-in Chrome without hijacking your screen or active tab. Works across all providers.",
   "551c318bdc4f482f": "Chrome background browser",
   "ad2959492887bf33": "{count} active",
-  "5311c78c61f0cf7e": "{count} site approval waiting in Chrome",
+  "233bb96b8b75f2e1": "Pending website requests: {count}",
   "f89258009b82ce86": "Add TritonAI Browser to Chrome",
   "c7ba9f1e0878cbe4": "Open extension folder",
   "10e7eda01c119acc": "Path copied",
@@ -8268,6 +8285,33 @@
       "c": "TritonAI Browser"
     },
     " in Chrome. It connects automatically once installed. No pairing code needed."
+  ],
+  "aaed2783128272f6": [
+    "Open the ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    " extension popup, enter Port",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    ", paste your connection code, and click",
+    " ",
+    {
+      "t": "strong",
+      "i": 4,
+      "c": "Connect"
+    },
+    "."
   ],
   "533458271df1c2a4": [
     "Open ",
@@ -8310,34 +8354,7 @@
     " ",
     "connects automatically. Nothing to copy."
   ],
-  "aaed2783128272f6": [
-    "Open the ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    " extension popup, enter Port",
-    " ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
-    },
-    ", paste your connection code, and click",
-    " ",
-    {
-      "t": "strong",
-      "i": 4,
-      "c": "Connect"
-    },
-    "."
-  ],
-  "f97909f3e48a5008": "Agents will use background Chrome tabs first for interactive and signed-in web work, leaving your active tab undisturbed. Website access starts in ask-first mode inside the Chrome extension popup.",
+  "bb9bb49a562abca6": "Agents use background Chrome tabs. Harness asks you before allowing access to a new website.",
   "d73da926636492a0": [
     "Automatic pairing is active. Use manual pairing on port",
     " ",
@@ -9212,7 +9229,6 @@
   "4a42ed8f9a4c6750": "Remove profile",
   "90eae6ed93306de1": "Could not open System Settings",
   "e80b0936736a6dd8": "Open Privacy & Security → Full Disk Access manually.",
-  "742074ac5e6fa00e": "Browsing",
   "1c9c2e85e8153875": "Recordings",
   "fedb5397301d3392": "Fill panel",
   "2fdc83ad8b55eb11": "Responsive",

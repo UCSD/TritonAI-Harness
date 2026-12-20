@@ -2790,13 +2790,8 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    (input.createdBy === "user" &&
-                    input.restartContinuationOfRunId === undefined &&
-                    Option.isSome(chromeBrowser)
-                      ? chromeBrowser.value.clearUserStop(input.threadId)
-                      : Effect.void
-                    ).pipe(
-                      Effect.andThen(runtime.resumeTurn!(input)),
+                    // A resume can reuse the original user message without fresh input.
+                    runtime.resumeTurn!(input).pipe(
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),

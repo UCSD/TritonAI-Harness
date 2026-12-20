@@ -2,13 +2,15 @@ import { BrowserController, BrowserFault } from './controller.js';
 import { PageAdapter } from './pages.js';
 import { WebsiteAccess, trustedAccessSender } from './access.js';
 import { installAccessControl } from './access-control.js';
-import { BRAND_COLOR, DEFAULT_PORT, NATIVE_HOST_NAME } from './build-config.js';
+import { hostProof, installHostAccess } from './host-access.js';
+import { APPROVAL_APP, BRAND_COLOR, DEFAULT_PORT, NATIVE_HOST_NAME } from './build-config.js';
 
-const STATE_KEY = 'browserState'; const SETTINGS_KEY = 'bridgeSettings'; const ACCESS_KEY = 'websiteAccess';
+const STATE_KEY = 'browserState'; const SETTINGS_KEY = 'bridgeSettings'; const ACCESS_KEY = APPROVAL_APP ? 'hostWebsiteAccess' : 'websiteAccess';
 const CREDENTIAL_PATTERN = /^[\x21-\x7e]{32,256}$/;
 const pages = new PageAdapter(chrome);
 const controller = new BrowserController(chrome, pages, state => chrome.storage.session.set({ [STATE_KEY]: state }));
 const access = new WebsiteAccess({
+  approvalApp: APPROVAL_APP,
   save: policy => chrome.storage.local.set({ [ACCESS_KEY]: policy }),
   onRevoke: change => controller.revokeAccess?.(change),
 });
@@ -21,6 +23,12 @@ const ready = Promise.all([
 let socket; let reconnectTimer; let heartbeat; let connectionState = 'disconnected'; let lastError = ''; let statusDetail = '';
 let configuredPort = DEFAULT_PORT; let connectionGeneration = 0; let activeMode = NATIVE_HOST_NAME ? 'auto' : 'off';
 let retryDelayMs = 5000; let settingsTail = Promise.resolve();
+
+const host = APPROVAL_APP ? installHostAccess(controller, access, message => {
+  if (connectionState !== 'connected' || socket?.readyState !== WebSocket.OPEN) return false;
+  socket.send(message);
+  return true;
+}) : null;
 
 function normalizeSettings(raw) {
   const port = Number.isInteger(raw?.port) && raw.port >= 1024 && raw.port <= 65535 ? raw.port : DEFAULT_PORT;
@@ -60,7 +68,7 @@ function connectionInfo() {
     detail: statusDetail,
     mode: activeMode,
     nativePairing: Boolean(NATIVE_HOST_NAME),
-    access: access.snapshot(),
+    ...(host ? {} : { access: access.snapshot() }),
     sessions: Object.entries(controller.state.sessions).filter(([, session]) => !session.ended).map(([sessionId, session]) => ({
       sessionId,
       name: session.name,
@@ -72,7 +80,7 @@ function connectionInfo() {
 
 async function badge() {
   const count = connectionInfo().sessions.length;
-  const requests = access.pending.size;
+  const requests = host ? 0 : access.pending.size;
   await chrome.action.setBadgeText({ text: connectionState === 'connected' ? (requests ? '?' : count ? String(count) : 'ON') : '' });
   await chrome.action.setBadgeBackgroundColor({ color: requests ? '#996000' : BRAND_COLOR });
 }
@@ -159,14 +167,20 @@ async function connect() {
   configuredPort = port;
   connectionState = 'connecting';
   statusDetail = '';
-  const url = ticket
+  const url = ticket || host
     ? `ws://127.0.0.1:${configuredPort}/extension`
     : `ws://127.0.0.1:${configuredPort}/extension?token=${encodeURIComponent(token)}`;
   const candidate = new WebSocket(url);
   socket = candidate;
-  let authenticated = !ticket;
+  let authenticated = !ticket && !host;
+  const nonce = host ? crypto.randomUUID() : null;
+  let proved = false;
+  const helloTimeout = host ? setTimeout(() => {
+    if (candidate === socket && !authenticated) candidate.close();
+  }, 5000) : undefined;
 
   const markConnected = () => {
+    clearTimeout(helloTimeout);
     authenticated = true;
     connectionState = 'connected';
     lastError = '';
@@ -175,12 +189,18 @@ async function connect() {
     controller.paused = false;
     clearInterval(heartbeat);
     heartbeat = setInterval(() => { if (candidate.readyState === WebSocket.OPEN) candidate.send(JSON.stringify({ type: 'ping' })); }, 20000);
+    host?.publish();
     void controller.refreshIndicators();
     void badge();
   };
 
-  candidate.onopen = () => {
+  candidate.onopen = async () => {
     if (socket !== candidate) { candidate.close(); return; }
+    if (host) {
+      const proof = await hostProof(ticket || token, 'identify', nonce, '');
+      if (candidate === socket && candidate.readyState === WebSocket.OPEN) candidate.send(JSON.stringify({ type: 'host.hello', nonce, proof, mode: ticket ? 'automatic' : 'manual' }));
+      return;
+    }
     const hello = ticket
       ? { type: 'hello', version: 1, browser: 'Chrome', ticket }
       : { type: 'hello', version: 1, browser: 'Chrome' };
@@ -192,16 +212,36 @@ async function connect() {
     let command;
     try {
       command = JSON.parse(event.data);
+      if (host && !authenticated && command.type === 'host.challenge') {
+        const serverNonce = command.nonce;
+        if (typeof serverNonce !== 'string' || serverNonce.length !== 36 ||
+            command.proof !== await hostProof(ticket || token, 'desktop', nonce, serverNonce)) {
+          candidate.close(); return;
+        }
+        const proof = await hostProof(ticket || token, 'extension', nonce, serverNonce);
+        if (candidate !== socket || candidate.readyState !== WebSocket.OPEN) return;
+        proved = true;
+        candidate.send(JSON.stringify({ type: 'hello', version: 1, browser: 'Chrome', proof }));
+        return;
+      }
       if (command.type === 'hello_ack') {
+        if (host && !proved) { candidate.close(); return; }
         if (!authenticated) markConnected();
         return;
       }
       if (!authenticated) return;
       if (command.type === 'ping') { candidate.send(JSON.stringify({ type: 'pong' })); return; }
       if (command.type === 'pong') return;
-      const result = await controller.execute(command);
+      let result;
+      if (host && command.type === 'host.access') {
+        if (!Number.isFinite(command.deadlineMs)) throw new BrowserFault('INVALID_COMMAND', 'Missing deadline.');
+        controller.deadline(command.deadlineMs);
+        result = await host.change(command.args);
+      } else result = await controller.execute(command);
+      host?.publish();
       if (candidate === socket && candidate.readyState === WebSocket.OPEN) candidate.send(JSON.stringify({ type: 'result', id: command.id, result: result === undefined ? null : result }));
     } catch (error) {
+      host?.publish();
       if (command && typeof command.id === 'string' && candidate === socket && candidate.readyState === WebSocket.OPEN) {
         candidate.send(JSON.stringify({ type: 'result', id: command.id, error: { code: error instanceof BrowserFault ? error.code : 'BROWSER_ERROR', message: String(error.message || error).slice(0, 1000) } }));
       }
@@ -215,7 +255,7 @@ async function connect() {
   };
   candidate.onclose = event => {
     if (candidate !== socket) return;
-    clearInterval(heartbeat); socket = undefined; controller.suspend();
+    clearInterval(heartbeat); socket = undefined; controller.suspend(); host?.clear();
     void pages.disconnect();
     if (event?.code === 4409) {
       connectionState = 'busy';
@@ -241,7 +281,7 @@ async function connect() {
 async function disconnect() {
   connectionGeneration++;
   clearTimeout(reconnectTimer); clearInterval(heartbeat); controller.suspend();
-  const old = socket; socket = undefined; old?.close(); connectionState = 'disconnected';
+  const old = socket; socket = undefined; host?.clear(); old?.close(); connectionState = 'disconnected';
   statusDetail = '';
   await pages.disconnect(); await badge();
 }
@@ -259,6 +299,9 @@ async function handleMessage(message) {
       mode: settings.mode,
       nativePairing: Boolean(NATIVE_HOST_NAME),
     };
+  }
+  if (host && !['connect.auto', 'connect', 'disconnect'].includes(message?.type)) {
+    throw new Error('Manage tasks and website access in ' + APPROVAL_APP + '.');
   }
   if (message?.type === 'access.grant') {
     if (message.scope === 'once') {

@@ -5453,6 +5453,23 @@
   "c752acb0b7088295": "Conectado",
   "a097631b7acab9d8": "Esperando aprobación…",
   "aabd9632196ee7e5": "Reconectando…",
+  "f35b0c99d0b021ff": "No se pudo actualizar el acceso. Comprueba la conexión con Chrome e inténtalo de nuevo.",
+  "d094eb782ff8d042": "¿Permitir la depuración de Chrome?",
+  "3788ee19b42fb4c0": "¿Permitir el acceso al sitio web?",
+  "d548d58cc045a31a": "La depuración puede revelar actividad sensible, incluso de otras páginas que comparten este proceso del navegador.",
+  "cc4b47615c0ee13b": "Esta tarea puede leer el sitio e interactuar con él usando tu sesión de Chrome.",
+  "d018e115c6c2c549": "Recordar para futuras tareas",
+  "109fba4aa591fd35": "Bloquear siempre",
+  "0ea88bab90b019ce": "Permitir siempre",
+  "826ea5d5c74897b4": "Permitir para esta tarea",
+  "054640138a68ceed": "Tareas activas",
+  "4dccb48528cb04d2": "Bloqueado",
+  "1b17a66b6484b78e": "Siempre permitido",
+  "3c97d423872c6285": "Permitir la navegación en todos los sitios",
+  "03e91f5cc0df4720": "Se mantienen los bloqueos y los permisos revocados. La depuración requiere un permiso aparte.",
+  "247b722632d39898": "Depuración",
+  "742074ac5e6fa00e": "Navegación",
+  "61248e5c99b87d3c": "Preguntar la próxima vez",
   "a80895f122d7020f": "No se pudo abrir el enlace",
   "2a1758375b2701f3": "No se pudo añadir el backend",
   "6730fa8ae68fad99": "No se pudo añadir el backend.",
@@ -8242,7 +8259,7 @@
   "81e6484a8dc7b9ae": "Permite que los agentes trabajen discretamente en pestañas en segundo plano en tu Chrome con sesión iniciada sin interrumpir tu pantalla ni tu pestaña activa. Funciona con todos los proveedores.",
   "551c318bdc4f482f": "Navegador Chrome en segundo plano",
   "ad2959492887bf33": "{count} activas",
-  "5311c78c61f0cf7e": "{count} aprobación de sitio pendiente en Chrome",
+  "233bb96b8b75f2e1": "Solicitudes de acceso pendientes: {count}",
   "f89258009b82ce86": "Añadir TritonAI Browser a Chrome",
   "c7ba9f1e0878cbe4": "Abrir carpeta de extensión",
   "10e7eda01c119acc": "Ruta copiada",
@@ -8262,6 +8279,31 @@
       "c": "TritonAI Browser"
     },
     " en Chrome. Se conecta automáticamente al instalarse. No hace falta código de emparejamiento."
+  ],
+  "aaed2783128272f6": [
+    "Abre la ventana emergente de la extensión ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    ", introduce el puerto ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    ", pega tu código de conexión y haz clic en ",
+    {
+      "t": "strong",
+      "i": 4,
+      "c": "Conectar"
+    },
+    "."
   ],
   "533458271df1c2a4": [
     "Abre ",
@@ -8303,32 +8345,7 @@
     " ",
     "se conecta automáticamente. No hay nada que copiar."
   ],
-  "aaed2783128272f6": [
-    "Abre la ventana emergente de la extensión ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    ", introduce el puerto ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
-    },
-    ", pega tu código de conexión y haz clic en ",
-    {
-      "t": "strong",
-      "i": 4,
-      "c": "Conectar"
-    },
-    "."
-  ],
-  "f97909f3e48a5008": "Los agentes usarán primero pestañas en segundo plano de Chrome para tareas web interactivas y con sesión iniciada, sin molestar tu pestaña activa. El acceso a sitios web comienza en modo de preguntar primero dentro de la extensión de Chrome.",
+  "bb9bb49a562abca6": "Los agentes usan pestañas de Chrome en segundo plano. Harness te pregunta antes de permitir el acceso a un sitio nuevo.",
   "d73da926636492a0": [
     "El emparejamiento automático está activo. Usa el emparejamiento manual en el puerto",
     " ",
@@ -9200,7 +9217,6 @@
   "4a42ed8f9a4c6750": "Quitar perfil",
   "90eae6ed93306de1": "No se pudo abrir Ajustes del Sistema",
   "e80b0936736a6dd8": "Abre manualmente Privacidad y seguridad → Acceso total al disco.",
-  "742074ac5e6fa00e": "Navegación",
   "1c9c2e85e8153875": "Grabaciones",
   "fedb5397301d3392": "Llenar panel",
   "2fdc83ad8b55eb11": "Adaptable",

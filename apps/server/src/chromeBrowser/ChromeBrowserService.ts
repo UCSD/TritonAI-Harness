@@ -192,10 +192,18 @@ function formatBridgeError(code: string, message: string): ChromeBrowserToolErro
       message: SESSION_STOPPED_MESSAGE,
     });
   }
+  if (code === "SITE_ACCESS_DENIED" || code === "SITE_BLOCKED") {
+    return new ChromeBrowserToolError({
+      code,
+      message:
+        "Chrome access was denied or blocked. Stop this action. Do not retry or use another browser without a new user request.",
+    });
+  }
   if (code === "SITE_ACCESS_REQUIRED") {
     return new ChromeBrowserToolError({
       code,
-      message: `${message} Harness keeps this Chrome task alive across turns until chrome_finish or thread archive/delete. Do NOT call chrome_finish yet; ask the user to click Allow in the TritonAI Browser popup and retry once they approve.`,
+      message:
+        "Review the website request in TritonAI Harness. Do not call chrome_finish while it is pending. After approval, inspect the page before retrying. No action was replayed.",
     });
   }
   if (code === "EXTENSION_DISCONNECTED") {

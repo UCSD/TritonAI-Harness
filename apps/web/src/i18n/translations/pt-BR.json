@@ -5453,6 +5453,23 @@
   "c752acb0b7088295": "Conectado",
   "a097631b7acab9d8": "Aguardando aprovação…",
   "aabd9632196ee7e5": "Reconectando…",
+  "f35b0c99d0b021ff": "Não foi possível atualizar o acesso ao site. Confira a conexão com o Chrome e tente novamente.",
+  "d094eb782ff8d042": "Permitir a depuração do Chrome?",
+  "3788ee19b42fb4c0": "Permitir o acesso ao site?",
+  "d548d58cc045a31a": "A depuração pode expor atividades confidenciais, inclusive de outras páginas que compartilham este processo do navegador.",
+  "cc4b47615c0ee13b": "Esta tarefa pode ler o site e interagir com ele usando sua sessão do Chrome.",
+  "d018e115c6c2c549": "Lembrar para tarefas futuras",
+  "109fba4aa591fd35": "Sempre bloquear",
+  "0ea88bab90b019ce": "Sempre permitir",
+  "826ea5d5c74897b4": "Permitir nesta tarefa",
+  "054640138a68ceed": "Tarefas ativas",
+  "4dccb48528cb04d2": "Bloqueado",
+  "1b17a66b6484b78e": "Sempre permitido",
+  "3c97d423872c6285": "Permitir a navegação em todos os sites",
+  "03e91f5cc0df4720": "Bloqueios e revogações continuam em vigor. A depuração sempre exige permissão separada.",
+  "247b722632d39898": "Depuração",
+  "742074ac5e6fa00e": "Navegação",
+  "61248e5c99b87d3c": "Perguntar na próxima vez",
   "a80895f122d7020f": "Não foi possível abrir o link",
   "2a1758375b2701f3": "Não foi possível adicionar o backend",
   "6730fa8ae68fad99": "Falha ao adicionar o backend.",
@@ -8244,7 +8261,7 @@
   "81e6484a8dc7b9ae": "Permite que agentes trabalhem discretamente em guias em segundo plano no seu Chrome autenticado sem tomar sua tela ou guia ativa. Funciona com todos os provedores.",
   "551c318bdc4f482f": "Navegador Chrome em segundo plano",
   "ad2959492887bf33": "{count} ativa(s)",
-  "5311c78c61f0cf7e": "{count} aprovação de site aguardando no Chrome",
+  "233bb96b8b75f2e1": "Solicitações de acesso pendentes: {count}",
   "f89258009b82ce86": "Adicionar TritonAI Browser ao Chrome",
   "c7ba9f1e0878cbe4": "Abrir pasta da extensão",
   "10e7eda01c119acc": "Caminho copiado",
@@ -8264,6 +8281,31 @@
       "c": "TritonAI Browser"
     },
     " no Chrome. Ele se conecta automaticamente após a instalação. Não precisa de código de pareamento."
+  ],
+  "aaed2783128272f6": [
+    "Abra o pop-up da extensão ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    ", informe a porta ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    ", cole o código de conexão e clique em ",
+    {
+      "t": "strong",
+      "i": 4,
+      "c": "Connect"
+    },
+    "."
   ],
   "533458271df1c2a4": [
     "Abra ",
@@ -8305,32 +8347,7 @@
     " ",
     "conecta-se automaticamente. Nada para copiar."
   ],
-  "aaed2783128272f6": [
-    "Abra o pop-up da extensão ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    ", informe a porta ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
-    },
-    ", cole o código de conexão e clique em ",
-    {
-      "t": "strong",
-      "i": 4,
-      "c": "Connect"
-    },
-    "."
-  ],
-  "f97909f3e48a5008": "Os agentes usarão primeiro guias em segundo plano do Chrome para tarefas web interativas e autenticadas, deixando sua guia ativa intacta. O acesso a sites começa no modo perguntar antes no pop-up da extensão do Chrome.",
+  "bb9bb49a562abca6": "Os agentes usam abas do Chrome em segundo plano. O Harness pede sua autorização antes de permitir o acesso a um novo site.",
   "d73da926636492a0": [
     "O pareamento automático está ativo. Use o pareamento manual na porta",
     " ",
@@ -9203,7 +9220,6 @@
   "4a42ed8f9a4c6750": "Remover perfil",
   "90eae6ed93306de1": "Não foi possível abrir os Ajustes do Sistema",
   "e80b0936736a6dd8": "Abra Privacidade e Segurança → Acesso Total ao Disco manualmente.",
-  "742074ac5e6fa00e": "Navegação",
   "1c9c2e85e8153875": "Gravações",
   "fedb5397301d3392": "Preencher painel",
   "2fdc83ad8b55eb11": "Responsivo",

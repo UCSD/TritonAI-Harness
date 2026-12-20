@@ -62,3 +62,69 @@ export const ChromeBrowserScreenshotResultSchema = Schema.Struct({
   screenshot: ChromeBrowserScreenshotMetadataSchema,
 });
 export type ChromeBrowserScreenshotResult = typeof ChromeBrowserScreenshotResultSchema.Type;
+
+// Desktop-only IPC. Browser tools have no permission-management operation.
+const ChromeOrigin = Schema.String.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => {
+    const url = URL.parse(value);
+    return (
+      url !== null &&
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === value
+    );
+  }),
+);
+const ChromeCapability = Schema.Literals(["ordinary", "debug"]);
+const ChromeDecision = Schema.Literals(["ask", "allow", "block"]);
+const ChromeAccessId = Schema.String.check(Schema.isUUID());
+const ChromeGrantFields = {
+  origin: ChromeOrigin,
+  capability: ChromeCapability,
+  sessionId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:-]{1,160}$/u)),
+};
+export const ChromeAccessSnapshotSchema = Schema.Struct({
+  pending: Schema.Array(
+    Schema.Struct({
+      ...ChromeGrantFields,
+      requestId: ChromeAccessId,
+      taskName: Schema.String.check(Schema.isMaxLength(80)),
+    }),
+  ).check(Schema.isMaxLength(100)),
+  once: Schema.Array(Schema.Struct(ChromeGrantFields)).check(Schema.isMaxLength(1000)),
+  sites: Schema.Array(
+    Schema.Struct({
+      origin: ChromeOrigin,
+      ordinary: ChromeDecision,
+      debug: ChromeDecision,
+    }),
+  ).check(Schema.isMaxLength(500)),
+  allowAll: Schema.Boolean,
+  warning: Schema.String.check(Schema.isMaxLength(1024)),
+});
+export const DesktopChromeAccessStateSchema = Schema.Struct({
+  ...ChromeAccessSnapshotSchema.fields,
+  connectionId: ChromeAccessId,
+});
+export type DesktopChromeAccessState = typeof DesktopChromeAccessStateSchema.Type;
+
+export const DesktopChromeAccessChangeSchema = Schema.Union([
+  Schema.Struct({
+    connectionId: ChromeAccessId,
+    action: Schema.Literal("decide"),
+    requestId: ChromeAccessId,
+    decision: Schema.Literals(["once", "always", "deny", "block"]),
+  }),
+  Schema.Struct({
+    connectionId: ChromeAccessId,
+    action: Schema.Literal("revoke"),
+    origin: ChromeOrigin,
+    capability: ChromeCapability,
+  }),
+  Schema.Struct({
+    connectionId: ChromeAccessId,
+    action: Schema.Literal("allowAll"),
+    enabled: Schema.Boolean,
+  }),
+]);
+export type DesktopChromeAccessChange = typeof DesktopChromeAccessChangeSchema.Type;

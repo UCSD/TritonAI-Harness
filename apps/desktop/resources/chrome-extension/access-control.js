@@ -165,6 +165,8 @@ export function installAccessControl(controller, pages, access) {
           if (kind !== 'sites' && item.sessionId !== id) continue;
           const size = encoder.encode(JSON.stringify(item)).length + 1;
           if (bytes + size > 74000) { result.truncated = true; break; }
+          // Request handles belong to the paired desktop, never to a tool.
+          delete item.requestId;
           result[kind].push(item); bytes += size;
         }
       }
@@ -193,9 +195,18 @@ export function installAccessControl(controller, pages, access) {
         const owner = controller.state.tabs[tabId];
         if (owner && owner.sessionId !== id) fail('TAB_BUSY', 'Another browser session owns this tab.');
       } else if (tabId !== undefined) controller.owned(id, tabId);
-      if (tabId !== undefined) checkTop(tabId, id);
+      if (tabId !== undefined) checkTop(tabId, id, !access.waitForDecision || operation !== 'tabs.activity');
       if (operation === 'tabs.open' || operation === 'tabs.navigate') checkUrl(args.url, id);
     };
+    // Only wait before dispatch. A redirect or a late frame check must never
+    // cause an operation that already ran to execute a second time.
+    if (access.waitForDecision && operation !== 'tabs.activity') {
+      try { check(); } catch (error) {
+        if (!error.request) throw error;
+        await access.waitForDecision(error, deadlineMs);
+        if (tabId !== undefined) await controller.safeTab(tabId);
+      }
+    }
     check(); const token = {}; tokens.set(token, { generation, guard: check });
     if (tabId !== undefined) active.set(tabId, { id, generation, deadlineMs, epoch: expectedEpoch, operation, args });
     try {

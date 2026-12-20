@@ -5457,6 +5457,23 @@
   "c752acb0b7088295": "Verbunden",
   "a097631b7acab9d8": "Warte auf Genehmigung…",
   "aabd9632196ee7e5": "Verbinde neu…",
+  "f35b0c99d0b021ff": "Websitezugriff konnte nicht geändert werden. Prüfe die Chrome-Verbindung und versuche es erneut.",
+  "d094eb782ff8d042": "Chrome-Debugging erlauben?",
+  "3788ee19b42fb4c0": "Zugriff auf die Website erlauben?",
+  "d548d58cc045a31a": "Beim Debugging können sensible Aktivitäten sichtbar werden, auch auf anderen Seiten im selben Browserprozess.",
+  "cc4b47615c0ee13b": "Diese Aufgabe kann die Website mit deinem in Chrome angemeldeten Konto lesen und bedienen.",
+  "d018e115c6c2c549": "Für künftige Aufgaben merken",
+  "109fba4aa591fd35": "Immer blockieren",
+  "0ea88bab90b019ce": "Immer erlauben",
+  "826ea5d5c74897b4": "Für diese Aufgabe erlauben",
+  "054640138a68ceed": "Aktive Aufgaben",
+  "4dccb48528cb04d2": "Blockiert",
+  "1b17a66b6484b78e": "Immer erlaubt",
+  "3c97d423872c6285": "Surfen auf allen Websites erlauben",
+  "03e91f5cc0df4720": "Sperren und widerrufene Berechtigungen gelten weiterhin. Debugging erfordert immer eine separate Berechtigung.",
+  "247b722632d39898": "Debugging",
+  "742074ac5e6fa00e": "Browsen",
+  "61248e5c99b87d3c": "Nächstes Mal fragen",
   "a80895f122d7020f": "Der Link konnte nicht geöffnet werden",
   "2a1758375b2701f3": "Backend konnte nicht hinzugefügt werden",
   "6730fa8ae68fad99": "Backend konnte nicht hinzugefügt werden.",
@@ -8243,7 +8260,7 @@
   "81e6484a8dc7b9ae": "Ermöglicht Agenten, leise in Hintergrundtabs Ihres angemeldeten Chrome zu arbeiten, ohne Ihren Bildschirm oder aktiven Tab zu übernehmen. Funktioniert mit allen Anbietern.",
   "551c318bdc4f482f": "Chrome-Hintergrundbrowser",
   "ad2959492887bf33": "{count} aktiv",
-  "5311c78c61f0cf7e": "{count} Website-Freigabe wartet in Chrome",
+  "233bb96b8b75f2e1": "Ausstehende Websiteanfragen: {count}",
   "f89258009b82ce86": "TritonAI Browser zu Chrome hinzufügen",
   "c7ba9f1e0878cbe4": "Erweiterungsordner öffnen",
   "10e7eda01c119acc": "Pfad kopiert",
@@ -8263,6 +8280,31 @@
       "c": "TritonAI Browser"
     },
     " in Chrome. Nach der Installation wird automatisch eine Verbindung hergestellt. Kein Kopplungscode erforderlich."
+  ],
+  "aaed2783128272f6": [
+    "Öffnen Sie das Popup der Erweiterung ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    ", geben Sie Port ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    " ein, fügen Sie Ihren Verbindungscode ein und klicken Sie auf ",
+    {
+      "t": "strong",
+      "i": 4,
+      "c": "Verbinden"
+    },
+    "."
   ],
   "533458271df1c2a4": [
     "Öffnen Sie ",
@@ -8304,32 +8346,7 @@
     " ",
     "automatisch. Nichts muss kopiert werden."
   ],
-  "aaed2783128272f6": [
-    "Öffnen Sie das Popup der Erweiterung ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    ", geben Sie Port ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
-    },
-    " ein, fügen Sie Ihren Verbindungscode ein und klicken Sie auf ",
-    {
-      "t": "strong",
-      "i": 4,
-      "c": "Verbinden"
-    },
-    "."
-  ],
-  "f97909f3e48a5008": "Agenten nutzen für interaktive und angemeldete Webaufgaben zuerst Hintergrundtabs in Chrome, sodass Ihr aktiver Tab ungestört bleibt. Der Website-Zugriff startet im Modus „Zuerst fragen“ im Popup der Chrome-Erweiterung.",
+  "bb9bb49a562abca6": "Agenten nutzen Chrome-Tabs im Hintergrund. Harness fragt dich, bevor es den Zugriff auf eine neue Website erlaubt.",
   "d73da926636492a0": [
     "Automatische Kopplung ist aktiv. Verwenden Sie die manuelle Kopplung über Port",
     " ",
@@ -9201,7 +9218,6 @@
   "4a42ed8f9a4c6750": "Profil entfernen",
   "90eae6ed93306de1": "Systemeinstellungen konnten nicht geöffnet werden",
   "e80b0936736a6dd8": "Öffne „Datenschutz & Sicherheit → Festplattenvollzugriff“ manuell.",
-  "742074ac5e6fa00e": "Browsen",
   "1c9c2e85e8153875": "Aufnahmen",
   "fedb5397301d3392": "Bereich füllen",
   "2fdc83ad8b55eb11": "Responsiv",

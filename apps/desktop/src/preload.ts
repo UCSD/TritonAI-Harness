@@ -244,6 +244,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getComputerUseState: () => ipcRenderer.invoke(IpcChannels.GET_COMPUTER_USE_STATE_CHANNEL),
   setComputerUseEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.SET_COMPUTER_USE_ENABLED_CHANNEL, enabled),
+  getChromeAccess: () => ipcRenderer.invoke(IpcChannels.GET_CHROME_ACCESS_CHANNEL),
+  changeChromeAccess: (change) =>
+    ipcRenderer.invoke(IpcChannels.CHANGE_CHROME_ACCESS_CHANNEL, change),
+  onChromeAccessChanged: (listener) => {
+    const notify = () => listener();
+    ipcRenderer.on(IpcChannels.CHROME_ACCESS_CHANGED_CHANNEL, notify);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.CHROME_ACCESS_CHANGED_CHANNEL, notify);
+    };
+  },
   getChromeBrowserState: () => ipcRenderer.invoke(IpcChannels.GET_CHROME_BROWSER_STATE_CHANNEL),
   setChromeBrowserEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.SET_CHROME_BROWSER_ENABLED_CHANNEL, enabled),

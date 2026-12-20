@@ -5455,6 +5455,23 @@
   "c752acb0b7088295": "Ansluten",
   "a097631b7acab9d8": "Väntar på godkännande…",
   "aabd9632196ee7e5": "Återansluter…",
+  "f35b0c99d0b021ff": "Det gick inte att ändra webbplatsåtkomsten. Kontrollera anslutningen till Chrome och försök igen.",
+  "d094eb782ff8d042": "Tillåt felsökning i Chrome?",
+  "3788ee19b42fb4c0": "Tillåt åtkomst till webbplatsen?",
+  "d548d58cc045a31a": "Felsökning kan visa känslig aktivitet, även på andra sidor som delar samma webbläsarprocess.",
+  "cc4b47615c0ee13b": "Uppgiften kan läsa och använda webbplatsen med ditt inloggade Chrome-konto.",
+  "d018e115c6c2c549": "Kom ihåg för framtida uppgifter",
+  "109fba4aa591fd35": "Blockera alltid",
+  "0ea88bab90b019ce": "Tillåt alltid",
+  "826ea5d5c74897b4": "Tillåt för den här uppgiften",
+  "054640138a68ceed": "Aktiva uppgifter",
+  "4dccb48528cb04d2": "Blockerad",
+  "1b17a66b6484b78e": "Alltid tillåten",
+  "3c97d423872c6285": "Tillåt surfning på alla webbplatser",
+  "03e91f5cc0df4720": "Blockeringar och återkallade behörigheter gäller fortfarande. Felsökning kräver alltid separat tillstånd.",
+  "247b722632d39898": "Felsökning",
+  "742074ac5e6fa00e": "Surfning",
+  "61248e5c99b87d3c": "Fråga nästa gång",
   "a80895f122d7020f": "Kunde inte öppna länken",
   "2a1758375b2701f3": "Kunde inte lägga till backend",
   "6730fa8ae68fad99": "Det gick inte att lägga till backend.",
@@ -8249,7 +8266,7 @@
   "81e6484a8dc7b9ae": "Låt agenter arbeta tyst i bakgrundsflikar i din inloggade Chrome utan att ta över skärmen eller den aktiva fliken. Fungerar med alla leverantörer.",
   "551c318bdc4f482f": "Chrome-bakgrundswebbläsare",
   "ad2959492887bf33": "{count} aktiva",
-  "5311c78c61f0cf7e": "{count} webbplatsgodkännande väntar i Chrome",
+  "233bb96b8b75f2e1": "Väntande webbplatsförfrågningar: {count}",
   "f89258009b82ce86": "Lägg till TritonAI Browser i Chrome",
   "c7ba9f1e0878cbe4": "Öppna tilläggsmapp",
   "10e7eda01c119acc": "Sökväg kopierad",
@@ -8269,6 +8286,31 @@
       "c": "TritonAI Browser"
     },
     " i Chrome. Det ansluter automatiskt efter installationen. Ingen parkopplingskod behövs."
+  ],
+  "aaed2783128272f6": [
+    "Öppna popup-fönstret för tillägget ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "TritonAI Browser"
+    },
+    ", ange port ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    ", klistra in din anslutningskod och klicka på ",
+    {
+      "t": "strong",
+      "i": 4,
+      "c": "Connect"
+    },
+    "."
   ],
   "533458271df1c2a4": [
     "Öppna ",
@@ -8310,32 +8352,7 @@
     " ",
     "automatiskt. Inget behöver kopieras."
   ],
-  "aaed2783128272f6": [
-    "Öppna popup-fönstret för tillägget ",
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "TritonAI Browser"
-    },
-    ", ange port ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
-    },
-    ", klistra in din anslutningskod och klicka på ",
-    {
-      "t": "strong",
-      "i": 4,
-      "c": "Connect"
-    },
-    "."
-  ],
-  "f97909f3e48a5008": "Agenter använder bakgrundsflikar i Chrome först för interaktiva och inloggade webbuppgifter och lämnar din aktiva flik ostörd. Webbplatsåtkomst börjar i läget fråga först i Chrome-tilläggets popup.",
+  "bb9bb49a562abca6": "Agenter använder bakgrundsflikar i Chrome. Harness frågar dig innan en ny webbplats får användas.",
   "d73da926636492a0": [
     "Automatisk parkoppling är aktiv. Använd manuell parkoppling på port",
     " ",
@@ -9209,7 +9226,6 @@
   "4a42ed8f9a4c6750": "Ta bort profil",
   "90eae6ed93306de1": "Kunde inte öppna Systeminställningar",
   "e80b0936736a6dd8": "Öppna Integritet och säkerhet → Full skivåtkomst manuellt.",
-  "742074ac5e6fa00e": "Surfning",
   "1c9c2e85e8153875": "Inspelningar",
   "fedb5397301d3392": "Fyll panelen",
   "2fdc83ad8b55eb11": "Responsiv",

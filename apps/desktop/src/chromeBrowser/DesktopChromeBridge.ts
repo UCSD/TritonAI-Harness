@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Local loopback HTTP/WebSocket bridge for the Chrome background browser extension.
+import { ChromeAccessSnapshotSchema } from "@t3tools/contracts";
 import type {
+  DesktopChromeAccessChange,
+  DesktopChromeAccessState,
   DesktopChromeBrowserPairingDetails,
   DesktopChromeBrowserState,
   DesktopChromeBrowserTestResult,
@@ -27,6 +30,7 @@ import {
   unregisterNativeMessagingHost,
 } from "./DesktopChromeNativeHost.ts";
 
+const isAccessSnapshot = Schema.is(ChromeAccessSnapshotSchema);
 const DEFAULT_CHROME_BRIDGE_PORT = 43188;
 export const CHROME_BRIDGE_PROTOCOL_VERSION = 1;
 const MAX_MESSAGE_BYTES = 12 * 1024 * 1024;
@@ -120,7 +124,23 @@ interface ExtensionHello {
   readonly profile?: string;
 }
 
+function approvalProof(secret: string, role: string, clientNonce: string, serverNonce: string) {
+  return NodeCrypto.createHmac("sha256", secret)
+    .update([role, clientNonce, serverNonce].join(":"))
+    .digest("hex");
+}
+
+function matchesProof(value: unknown, expected: string): boolean {
+  return (
+    typeof value === "string" &&
+    /^[a-f0-9]{64}$/u.test(value) &&
+    NodeCrypto.timingSafeEqual(Buffer.from(value), Buffer.from(expected))
+  );
+}
+
 interface ExtensionConnection {
+  readonly connectionId: string;
+  access?: DesktopChromeAccessState;
   readonly socket: WebSocket;
   readonly origin: string;
   authMode: "automatic" | "manual";
@@ -142,7 +162,7 @@ interface PendingCommand {
 }
 
 interface ChromeBridgeCommand {
-  readonly type: "command";
+  readonly type: "command" | "host.access";
   readonly id: string;
   readonly sessionId: string;
   readonly operation: string;
@@ -153,6 +173,8 @@ interface ChromeBridgeCommand {
 export interface RunningChromeBridge {
   readonly port: number;
   readonly token: string;
+  readonly getAccess: () => DesktopChromeAccessState | null;
+  readonly changeAccess: (change: DesktopChromeAccessChange) => Promise<void>;
   readonly getStatus: () => {
     readonly connected: boolean;
     readonly browser: string | null;
@@ -342,6 +364,8 @@ export async function startChromeBridgeServer(
     readonly fallbackToEphemeralPort?: boolean;
     readonly allowedOrigins?: ReadonlySet<string>;
     readonly requirePinnedOrigin?: boolean;
+    readonly requireHostApprovals?: boolean;
+    readonly onAccessChanged?: () => void;
   } = {},
 ): Promise<RunningChromeBridge> {
   const requestedPort = options.port ?? DEFAULT_CHROME_BRIDGE_PORT;
@@ -419,7 +443,10 @@ export async function startChromeBridgeServer(
   function dropConnection(connection: ExtensionConnection, code: string, message: string): void {
     clearTimeout(connection.helloTimer);
     handshakingConnections.delete(connection);
-    if (extension === connection) extension = undefined;
+    if (extension === connection) {
+      extension = undefined;
+      options.onAccessChanged?.();
+    }
     for (const [id, command] of pending) {
       if (command.connection !== connection) continue;
       clearTimeout(command.timer);
@@ -441,6 +468,7 @@ export async function startChromeBridgeServer(
 
   function executeCommand(command: ChromeBridgeCommand): Promise<unknown> {
     if (
+      command.type === "command" &&
       command.operation !== "session.end" &&
       command.operation !== "session.stop" &&
       command.operation !== "session.list" &&
@@ -669,6 +697,7 @@ export async function startChromeBridgeServer(
 
     sockets.handleUpgrade(request, socket, head, (websocket) => {
       const connection: ExtensionConnection = {
+        connectionId: NodeCrypto.randomUUID(),
         socket: websocket,
         origin: requestOrigin,
         authMode: "manual",
@@ -683,6 +712,7 @@ export async function startChromeBridgeServer(
       };
       handshakingConnections.add(connection);
       let isAuthenticated = authenticatedOnUpgrade;
+      let challenge: { expected: string; ticket?: string } | undefined;
 
       websocket.on("error", () => {
         dropConnection(
@@ -719,6 +749,45 @@ export async function startChromeBridgeServer(
         if (!isRecord(value)) return invalidMessage();
 
         if (!connection.hello) {
+          // Only the paired desktop can make access decisions. Prove possession
+          // in both directions without sending the secret to a loopback listener.
+          if (value.type === "host.hello" && !challenge && !isAuthenticated) {
+            const nonce = value.nonce;
+            if (
+              typeof nonce !== "string" ||
+              nonce.length !== 36 ||
+              (value.mode !== "manual" && value.mode !== "automatic")
+            )
+              return invalidMessage();
+            pruneExpiredTickets(Date.now());
+            const automatic = value.mode === "automatic";
+            const credential = automatic
+              ? [...pairingTickets].find(
+                  ([ticket, record]) =>
+                    record.origin === connection.origin &&
+                    matchesProof(value.proof, approvalProof(ticket, "identify", nonce, "")),
+                )?.[0]
+              : token;
+            if (
+              !credential ||
+              !matchesProof(value.proof, approvalProof(credential, "identify", nonce, ""))
+            )
+              return invalidMessage();
+            const serverNonce = NodeCrypto.randomUUID();
+            challenge = {
+              expected: approvalProof(credential, "extension", nonce, serverNonce),
+              ...(automatic ? { ticket: credential } : {}),
+            };
+            websocket.send(
+              JSON.stringify({
+                type: "host.challenge",
+                nonce: serverNonce,
+                proof: approvalProof(credential, "desktop", nonce, serverNonce),
+              }),
+            );
+            return;
+          }
+          if (options.requireHostApprovals && !challenge) return invalidMessage();
           if (
             value.type !== "hello" ||
             typeof value.version !== "number" ||
@@ -732,6 +801,16 @@ export async function startChromeBridgeServer(
               (typeof value.profile !== "string" || value.profile.length > 128))
           ) {
             return invalidMessage();
+          }
+          if (challenge) {
+            if (
+              !matchesProof(value.proof, challenge.expected) ||
+              (challenge.ticket && !consumePairingTicket(challenge.ticket, connection.origin))
+            ) {
+              return invalidMessage();
+            }
+            isAuthenticated = true;
+            connection.authMode = challenge.ticket ? "automatic" : "manual";
           }
           if (!isAuthenticated) {
             if (consumePairingTicket(value.ticket, connection.origin)) {
@@ -771,6 +850,13 @@ export async function startChromeBridgeServer(
           return;
         }
 
+        if (extension !== connection) return invalidMessage();
+        if (value.type === "access.state") {
+          if (!challenge || !isAccessSnapshot(value.state)) return invalidMessage();
+          connection.access = { ...value.state, connectionId: connection.connectionId };
+          options.onAccessChanged?.();
+          return;
+        }
         if (value.type === "ping") {
           websocket.send(JSON.stringify({ type: "pong" }));
           return;
@@ -843,6 +929,27 @@ export async function startChromeBridgeServer(
   return {
     port: boundPort,
     token,
+    getAccess: () => extension?.access ?? null,
+    changeAccess: async (change) => {
+      const current = extension?.access;
+      if (
+        !current ||
+        current.connectionId !== change.connectionId ||
+        (change.action === "decide" &&
+          !current.pending.some((item) => item.requestId === change.requestId))
+      ) {
+        throw bridgeProtocolError("ACCESS_CHANGED", "This permission request is no longer active.");
+      }
+      // Never route this frame through parseCommand, the HTTP endpoint or a browser tool.
+      await executeCommand({
+        type: "host.access",
+        id: NodeCrypto.randomUUID(),
+        sessionId: "harness-desktop-control",
+        operation: "host.access",
+        args: { ...change },
+        deadlineMs: Date.now() + 8_000,
+      });
+    },
     getStatus: () => ({
       connected: Boolean(extension?.hello),
       browser: extension?.hello?.browser ?? null,
@@ -1049,6 +1156,11 @@ export class DesktopChromeBridge extends Context.Service<
     readonly start: Effect.Effect<void, DesktopChromeBridgeError>;
     readonly stop: Effect.Effect<void, DesktopChromeBridgeError>;
     readonly runtimeBridgeFilePath: string;
+    readonly getAccess: Effect.Effect<DesktopChromeAccessState | null>;
+    readonly changeAccess: (
+      change: DesktopChromeAccessChange,
+    ) => Effect.Effect<void, DesktopChromeBridgeError>;
+    readonly onAccessChanged: (listener: () => void) => () => void;
     readonly getExtensionPath: Effect.Effect<string | null>;
     readonly getStoreUrl: Effect.Effect<string | null>;
     readonly getState: (
@@ -1073,6 +1185,7 @@ const isDesktopChromeBridgeError = Schema.is(DesktopChromeBridgeError);
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const extensionIdentity = resolveChromeExtensionIdentity(environment.isPackaged);
+  const listeners = new Set<() => void>();
   const runningRef = yield* Ref.make<RunningChromeBridge | undefined>(undefined);
   const lastErrorRef = yield* Ref.make<string | null>(null);
   const nativeHostRegisteredRef = yield* Ref.make(false);
@@ -1184,6 +1297,10 @@ const make = Effect.gen(function* () {
                 return startChromeBridgeServer({
                   port: previous?.port ?? extensionIdentity.defaultPort,
                   ...(previous?.token !== undefined ? { token: previous.token } : {}),
+                  requireHostApprovals: true,
+                  onAccessChanged: () => {
+                    for (const listener of listeners) listener();
+                  },
                   fallbackToEphemeralPort: true,
                   allowedOrigins: extensionIdentity.allowedOrigins,
                   requirePinnedOrigin: extensionIdentity.requirePinnedOrigin,
@@ -1473,6 +1590,27 @@ const make = Effect.gen(function* () {
     stop,
     runtimeBridgeFilePath,
     getExtensionPath,
+    onAccessChanged: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getAccess: Ref.get(runningRef).pipe(Effect.map((bridge) => bridge?.getAccess() ?? null)),
+    changeAccess: Effect.fn("DesktopChromeBridge.changeAccess")(function* (
+      change: DesktopChromeAccessChange,
+    ) {
+      const bridge = yield* Ref.get(runningRef);
+      if (!bridge)
+        return yield* new DesktopChromeBridgeError({
+          operation: "command",
+          cause: "Chrome disconnected.",
+        });
+      yield* Effect.tryPromise({
+        try: () => bridge.changeAccess(change),
+        catch: (cause) => new DesktopChromeBridgeError({ operation: "command", cause }),
+      });
+    }),
     getStoreUrl: Effect.succeed(extensionIdentity.storeUrl),
     getState,
     getPairingDetails,

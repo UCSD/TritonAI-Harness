@@ -37,7 +37,8 @@ export function trustedAccessSender(sender, runtime) {
 }
 
 export class WebsiteAccess {
-  constructor({ save = async () => {}, onRevoke = () => {} } = {}) {
+  constructor({ approvalApp = '', save = async () => {}, onRevoke = () => {} } = {}) {
+    this.approvalApp = approvalApp;
     this.save = save; this.onRevoke = onRevoke;
     this.policy = emptyPolicy(); this.once = new Map(); this.pending = new Map();
     this.tail = Promise.resolve(); this.warning = ''; this.revision = 0;
@@ -85,13 +86,21 @@ export class WebsiteAccess {
     const ordinary = this.decision(origin, id, 'ordinary');
     const required = ordinary === 'allow' ? kind : 'ordinary';
     const decision = required === 'ordinary' ? ordinary : this.decision(origin, id, kind);
-    if (decision === 'block') fail('SITE_BLOCKED', `${origin} is blocked for ${required === 'debug' ? 'debugging' : 'browser access'}. Only the user can change this in the extension.`);
+    if (decision === 'block') fail('SITE_BLOCKED', `${origin} is blocked for ${required === 'debug' ? 'debugging' : 'browser access'}. Only the user can change this in ${this.approvalApp || 'the extension'}.`);
     if (decision === 'allow') return origin;
     const key = JSON.stringify([id, origin, required]);
     if (!this.pending.has(key) && this.pending.size < MAX_PENDING) this.pending.set(key, {
+      ...(this.approvalApp ? { requestId: crypto.randomUUID() } : {}),
       origin, sessionId: id, capability: required,
       taskName: typeof taskName === 'string' ? taskName.replace(/[\u0000-\u001f\u007f]/gu, '').trim().slice(0, 80) || 'Browser task' : 'Browser task',
     });
+    if (this.approvalApp) {
+      const request = this.pending.get(key);
+      if (!request) fail('ACCESS_LIMIT', 'Too many pending website requests.');
+      const error = new BrowserFault('SITE_ACCESS_REQUIRED', origin + ' needs approval in ' + this.approvalApp + '. Inspect the page before retrying.');
+      error.request = request;
+      throw error;
+    }
     fail('SITE_ACCESS_REQUIRED', `${origin} needs user approval for ${required === 'debug' ? 'debugging' : 'browser access'} in the extension. Approval does not replay this action; inspect the page before deciding whether to try again. Finishing the task removes its pending request. After finishing, direct the user to the extension settings: enter this origin in Website origin and choose Always allow${required === 'debug' ? ', then Allow debugging for the saved site' : ''}, then ask the agent to retry. Do not say the request is still waiting after finishing.`);
   }
 
@@ -157,7 +166,7 @@ export class WebsiteAccess {
     for (const [key, request] of this.pending) if (request.origin === origin && (id === undefined || request.sessionId === id) && (kind === 'ordinary' || request.capability === kind)) this.pending.delete(key);
   }
 
-  grant({ origin: value, sessionId: id, capability: kind = 'ordinary', scope } = {}) {
+  grant({ requestId, origin: value, sessionId: id, capability: kind = 'ordinary', scope } = {}) {
     const origin = siteOrigin(value, true); capability(kind);
     if (!['once', 'always'].includes(scope)) fail('INVALID_ARGUMENT', 'Access scope must be once or always.');
     if (scope === 'once') sessionId(id);
@@ -169,6 +178,7 @@ export class WebsiteAccess {
     }
     return this.serialize(async () => {
       this.assertGrantCurrent(restrictionRevision, scope === 'once' ? id : undefined, generation);
+      if (requestId && this.pending.get(JSON.stringify([id, origin, kind]))?.requestId !== requestId) fail('ACCESS_CHANGED', 'The request is no longer active.');
       if (kind === 'debug' && (scope === 'once' ? this.decision(origin, id, 'ordinary') !== 'allow' : this.policy.sites[origin]?.ordinary !== 'allow' && !(this.policy.allowAll && this.policy.sites[origin]?.ordinary === undefined))) fail('SITE_ACCESS_REQUIRED', 'Allow ordinary website access before enabling debugging.');
       if (scope === 'once') {
         if (this.policy.sites[origin]?.ordinary === 'block' || this.policy.sites[origin]?.[kind] === 'block') fail('SITE_BLOCKED', 'Remove the saved block before granting temporary access.');

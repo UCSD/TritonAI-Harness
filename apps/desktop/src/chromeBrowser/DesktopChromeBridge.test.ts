@@ -3,6 +3,7 @@ import * as NodePathService from "@effect/platform-node/NodePath";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -68,6 +69,112 @@ function httpJson(
 }
 
 describe("DesktopChromeBridge", () => {
+  it("keeps website decisions off the command API and binds them to the authenticated connection", async () => {
+    let changes = 0;
+    const bridge = await startChromeBridgeServer({
+      port: 0,
+      requireHostApprovals: true,
+      onAccessChanged: () => {
+        changes++;
+      },
+    });
+    const ws = new WebSocket("ws://127.0.0.1:" + bridge.port + "/extension", {
+      origin: EXTENSION_ORIGIN,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+      const nonce = NodeCrypto.randomUUID();
+      const proof = (role: string, serverNonce: string) =>
+        NodeCrypto.createHmac("sha256", bridge.token)
+          .update([role, nonce, serverNonce].join(":"))
+          .digest("hex");
+      const frames: string[] = [];
+      const requestId = NodeCrypto.randomUUID();
+      ws.on("message", (raw) => {
+        const frame = JSON.parse(raw.toString());
+        frames.push(frame.type);
+        if (frame.type === "host.challenge") {
+          assert.equal(frame.proof, proof("desktop", frame.nonce));
+          ws.send(
+            JSON.stringify({
+              type: "hello",
+              browser: "Chrome",
+              version: 1,
+              proof: proof("extension", frame.nonce),
+            }),
+          );
+        } else if (frame.type === "hello_ack") {
+          ws.send(
+            JSON.stringify({
+              type: "access.state",
+              state: {
+                once: [],
+                sites: [],
+                allowAll: false,
+                warning: "",
+                pending: [
+                  {
+                    origin: "https://example.com",
+                    capability: "ordinary",
+                    sessionId: "task",
+                    taskName: "Example",
+                    requestId,
+                  },
+                ],
+              },
+            }),
+          );
+        } else if (frame.type === "host.access") {
+          assert.equal(frame.args.requestId, requestId);
+          ws.send(JSON.stringify({ type: "result", id: frame.id, result: true }));
+        }
+      });
+      ws.send(
+        JSON.stringify({ type: "host.hello", mode: "manual", nonce, proof: proof("identify", "") }),
+      );
+      await expect.poll(() => changes).toBe(1);
+      const current = bridge.getAccess();
+      assert.isNotNull(current);
+      const change = {
+        connectionId: current.connectionId,
+        action: "decide",
+        requestId,
+        decision: "once",
+      } as const;
+      for (const body of [
+        { type: "host.access", sessionId: "task", operation: "tabs.list", args: change },
+        { type: "command", sessionId: "task", operation: "host.access", args: change },
+        { type: "command", sessionId: "task", operation: "access.grant", args: change },
+      ]) {
+        const response = await httpJson(bridge.port, {
+          method: "POST",
+          path: "/command",
+          token: bridge.token,
+          body,
+        });
+        assert.equal(response.status, 400);
+      }
+      await expect(
+        bridge.changeAccess({ ...change, connectionId: NodeCrypto.randomUUID() }),
+      ).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+      await expect(
+        bridge.changeAccess({ ...change, requestId: NodeCrypto.randomUUID() }),
+      ).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+      await bridge.changeAccess(change);
+      assert.deepEqual(frames, ["host.challenge", "hello_ack", "host.access"]);
+      ws.close();
+      await expect.poll(() => changes).toBe(2);
+      assert.isNull(bridge.getAccess());
+      await expect(bridge.changeAccess(change)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    } finally {
+      ws.terminate();
+      await bridge.close();
+    }
+  });
+
   it("rejects unauthorized HTTP calls, website origins, and hostile Host headers", async () => {
     const bridge = await startChromeBridgeServer({ port: 0 });
     try {

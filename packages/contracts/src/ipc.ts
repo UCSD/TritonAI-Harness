@@ -18,6 +18,8 @@ import type { EditorId } from "./editor.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
+  DesktopChromeAccessChange,
+  DesktopChromeAccessState,
   DesktopChromeBrowserPairingDetails,
   DesktopChromeBrowserState,
   DesktopChromeBrowserTestResult,
@@ -1385,6 +1387,9 @@ export interface DesktopBridge {
   getAdvertisedEndpoints: () => Promise<readonly AdvertisedEndpoint[]>;
   getComputerUseState: () => Promise<DesktopComputerUseState>;
   setComputerUseEnabled: (enabled: boolean) => Promise<DesktopComputerUseState>;
+  getChromeAccess?: () => Promise<DesktopChromeAccessState | null>;
+  changeChromeAccess?: (change: DesktopChromeAccessChange) => Promise<void>;
+  onChromeAccessChanged?: (listener: () => void) => () => void;
   getChromeBrowserState?: () => Promise<DesktopChromeBrowserState>;
   setChromeBrowserEnabled?: (enabled: boolean) => Promise<DesktopChromeBrowserState>;
   getChromeBrowserPairingDetails?: () => Promise<DesktopChromeBrowserPairingDetails | null>;

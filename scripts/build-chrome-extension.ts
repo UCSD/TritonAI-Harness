@@ -305,6 +305,7 @@ export async function runExtensionPackager(input: {
   );
   const env: NodeJS.ProcessEnv = {
     ...baseEnv,
+    BROWSER_APPROVAL_APP: "TritonAI Harness",
     BROWSER_DISPLAY_NAME: input.config.brand.displayName,
     BROWSER_BRAND_COLOR: input.config.brand.brandColor,
     BROWSER_PRIVACY_URL: input.config.brand.privacyUrl,

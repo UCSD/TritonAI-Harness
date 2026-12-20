@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { ChromeAccessSettings } from "../desktop/ChromeAccessDialog";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
@@ -211,7 +212,7 @@ export function ChromeBrowserSetting() {
           )}
           {state?.connected && state.pendingAccessCount > 0 && (
             <span className="rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-foreground">
-              {gt("{count} site approval waiting in Chrome", { count: state.pendingAccessCount })}
+              {gt("Pending website requests: {count}", { count: state.pendingAccessCount })}
             </span>
           )}
         </div>
@@ -282,12 +283,13 @@ export function ChromeBrowserSetting() {
         {state?.enabled && state.connected && (
           <p className="mt-2 text-xs text-muted-foreground">
             <T>
-              Agents will use background Chrome tabs first for interactive and signed-in web work,
-              leaving your active tab undisturbed. Website access starts in ask-first mode inside
-              the Chrome extension popup.
+              Agents use background Chrome tabs. Harness asks you before allowing access to a new
+              website.
             </T>
           </p>
         )}
+
+        {state?.connected && <ChromeAccessSettings />}
 
         {state?.enabled && (
           <div className="mt-3 flex flex-wrap gap-2">

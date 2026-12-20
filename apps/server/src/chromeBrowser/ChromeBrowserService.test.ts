@@ -164,6 +164,8 @@ it.effect(
             }),
           );
           assert.equal(approvalExit._tag, "Failure");
+          assert.include(String(approvalExit), "Review the website request in TritonAI Harness");
+          assert.notInclude(String(approvalExit), "in Chrome.");
 
           const shot = yield* service.screenshot({
             threadId: THREAD_ID,
@@ -549,7 +551,7 @@ it.effect(
             args: { url: "https://example.com", background: true },
           });
           // Starting a follow-up user turn (`clearUserStop`) while a Chrome session is still
-          // active (e.g., after the user clicks Allow on a SITE_ACCESS_REQUIRED popup) must keep
+          // active (e.g., after the user clicks Allow in the Harness approval dialog) must keep
           // the same active session alive without issuing a new session.start.
           yield* service.clearUserStop(THREAD_ID);
           yield* service.execute({

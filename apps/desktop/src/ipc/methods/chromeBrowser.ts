@@ -1,4 +1,6 @@
 import {
+  DesktopChromeAccessStateSchema,
+  DesktopChromeAccessChangeSchema,
   DesktopChromeBrowserPairingDetailsSchema,
   DesktopChromeBrowserStateSchema,
   DesktopChromeBrowserTestResultSchema,
@@ -9,10 +11,41 @@ import * as Schema from "effect/Schema";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopChromeBridge from "../../chromeBrowser/DesktopChromeBridge.ts";
 import { tryOpenUrlInChrome } from "../../chromeBrowser/DesktopChromeNativeHost.ts";
+import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
+
+export const installChromeAccessForwarding = Effect.gen(function* () {
+  const bridge = yield* DesktopChromeBridge.DesktopChromeBridge;
+  const windows = yield* ElectronWindow.ElectronWindow;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const unsubscribe = bridge.onAccessChanged(() => {
+    runFork(windows.sendAll(IpcChannels.CHROME_ACCESS_CHANGED_CHANNEL));
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+});
+
+export const getChromeAccess = makeIpcMethod({
+  channel: IpcChannels.GET_CHROME_ACCESS_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(DesktopChromeAccessStateSchema),
+  handler: Effect.fn("desktop.ipc.chromeBrowser.getAccess")(function* () {
+    const bridge = yield* DesktopChromeBridge.DesktopChromeBridge;
+    return yield* bridge.getAccess;
+  }),
+});
+
+export const changeChromeAccess = makeIpcMethod({
+  channel: IpcChannels.CHANGE_CHROME_ACCESS_CHANNEL,
+  payload: DesktopChromeAccessChangeSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.chromeBrowser.changeAccess")(function* (change) {
+    const bridge = yield* DesktopChromeBridge.DesktopChromeBridge;
+    yield* bridge.changeAccess(change);
+  }),
+});
 
 const readChromeBrowserState = Effect.gen(function* () {
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
