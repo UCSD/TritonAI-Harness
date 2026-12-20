@@ -4,6 +4,7 @@ import { ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -274,6 +275,7 @@ it.effect(
         }
       >();
       const received: Array<{ readonly sessionId: string; readonly operation: string }> = [];
+      let disconnected = false;
 
       const server = NodeHttp.createServer((req, res) => {
         if (req.headers.authorization !== `Bearer ${TEST_TOKEN}`) {
@@ -296,6 +298,13 @@ it.effect(
             };
             received.push({ sessionId: body.sessionId, operation: body.operation });
             if (body.operation === "session.list") {
+              if (disconnected) {
+                res.writeHead(503, { "content-type": "application/json" });
+                res.end(
+                  JSON.stringify({ error: { code: "EXTENSION_DISCONNECTED", message: "Offline" } }),
+                );
+                return;
+              }
               res.writeHead(200, { "content-type": "application/json" });
               res.end(JSON.stringify({ result: Array.from(sessions.values()) }));
               return;
@@ -444,7 +453,13 @@ it.effect(
 
         yield* Effect.gen(function* () {
           const service = yield* ChromeBrowserService.ChromeBrowserService;
-          const blockedAgainExit = yield* Effect.exit(
+          // The user asks to resume while Chrome is disconnected. Reconnection must not
+          // acknowledge a Stop the restarted server couldn't verify at turn start.
+          disconnected = true;
+          yield* service.clearUserStop(THREAD_ID);
+          disconnected = false;
+          const starts = received.filter((entry) => entry.operation === "session.start").length;
+          const blockedAgain = yield* Effect.result(
             service.execute({
               threadId: THREAD_ID,
               threadTitle: "Blocked after second stop",
@@ -452,7 +467,20 @@ it.effect(
               args: { url: "https://example.com", background: true },
             }),
           );
-          assert.equal(blockedAgainExit._tag, "Failure");
+          assert(Result.isFailure(blockedAgain));
+          assert.equal(blockedAgain.failure.code, "SESSION_STOPPED");
+          assert.include(blockedAgain.failure.message, "could not check");
+          assert.include(blockedAgain.failure.message, "new message");
+          const status = yield* service.status(THREAD_ID);
+          assert.isObject(status);
+          assert.include(status, {
+            taskStoppedByUser: true,
+            message: blockedAgain.failure.message,
+          });
+          assert.lengthOf(
+            received.filter((entry) => entry.operation === "session.start"),
+            starts,
+          );
 
           // User resumes and starts a new active session, then stops it before `chrome_finish`.
           // `chrome_finish` must detect the stop and block any automatic restart afterwards.
@@ -462,6 +490,15 @@ it.effect(
             threadTitle: "Active before mid-turn stop",
             operation: "tabs.open",
             args: { url: "https://example.com", background: true },
+          });
+          // A missed check on a later turn with a live session must not mislabel a new
+          // Stop once an actual browser operation has succeeded after reconnection.
+          disconnected = true;
+          yield* service.clearUserStop(THREAD_ID);
+          disconnected = false;
+          yield* service.execute({
+            threadId: THREAD_ID,
+            operation: "tabs.list",
           });
           const activeBeforeFinish = Array.from(sessions.values()).find((entry) => !entry.stopped);
           assert.isDefined(activeBeforeFinish);
@@ -475,7 +512,7 @@ it.effect(
             closedTabs: 0,
           });
 
-          const restartAfterFinishExit = yield* Effect.exit(
+          const restartAfterFinish = yield* Effect.result(
             service.execute({
               threadId: THREAD_ID,
               threadTitle: "Must not bypass stop via chrome_finish",
@@ -483,7 +520,9 @@ it.effect(
               args: { url: "https://example.com", background: true },
             }),
           );
-          assert.equal(restartAfterFinishExit._tag, "Failure");
+          assert(Result.isFailure(restartAfterFinish));
+          assert.equal(restartAfterFinish.failure.code, "SESSION_STOPPED");
+          assert.notInclude(restartAfterFinish.failure.message, "could not check");
 
           // Follow-up user turn on a live session must keep `chrome_status` showing `taskActive: true`.
           yield* service.clearUserStop(THREAD_ID);

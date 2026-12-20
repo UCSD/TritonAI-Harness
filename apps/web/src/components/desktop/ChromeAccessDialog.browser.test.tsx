@@ -1,5 +1,6 @@
 import type { DesktopChromeAccessChange, DesktopChromeAccessState } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import {
@@ -75,10 +76,11 @@ it("shows the exact origin and task, grants once by default and supports revocat
     </>,
   );
   await expect.element(screen.getByText("Pending website requests: 1")).toBeInTheDocument();
-  await expect.element(screen.getByText(request.origin)).toBeVisible();
-  await expect.element(screen.getByText(request.taskName)).toBeVisible();
-  await screen.getByRole("button", { name: "Allow for this task" }).click();
-  await expect.element(screen.getByText("Allow website access?")).not.toBeInTheDocument();
+  const dialog = page.getByRole("dialog", { name: "Allow website access?" });
+  await expect.element(dialog.getByText(request.origin)).toBeVisible();
+  await expect.element(dialog.getByText(request.taskName)).toBeVisible();
+  await dialog.getByRole("button", { name: "Allow for this task" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(screen.getByText("Pending website requests: 1")).not.toBeInTheDocument();
   expect(bridge.changes).toEqual([
     { connectionId: "profile", action: "decide", decision: "once", requestId: "request" },
@@ -94,21 +96,23 @@ it("shows the exact origin and task, grants once by default and supports revocat
 
 it("separates debug access, clears a stale request on disconnect and never grants on dismissal", async () => {
   using bridge = stubAccess();
-  await using screen = await render(<ChromeAccessDialog />);
-  await expect.element(screen.getByText("Allow website access?")).toBeVisible();
+  await using _screen = await render(<ChromeAccessDialog />);
+  await expect.element(page.getByRole("dialog", { name: "Allow website access?" })).toBeVisible();
   bridge.debug();
-  await expect.element(screen.getByText("Allow Chrome debugging?")).toBeVisible();
-  await expect.element(screen.getByText("Remember for future tasks")).not.toBeInTheDocument();
+  const debug = page.getByRole("dialog", { name: "Allow Chrome debugging?" });
+  await expect.element(debug).toBeVisible();
+  await expect.element(debug.getByText("Remember for future tasks")).not.toBeInTheDocument();
   bridge.disconnect();
-  await expect.element(screen.getByText("Allow Chrome debugging?")).not.toBeInTheDocument();
+  await expect.element(debug).not.toBeInTheDocument();
   expect(bridge.changes).toEqual([]);
 });
 
 it("persists a block only when explicitly requested", async () => {
   using bridge = stubAccess();
-  await using screen = await render(<ChromeAccessDialog />);
-  await screen.getByRole("checkbox", { name: "Remember for future tasks" }).click();
-  await screen.getByRole("button", { name: "Always block" }).click();
+  await using _screen = await render(<ChromeAccessDialog />);
+  const dialog = page.getByRole("dialog", { name: "Allow website access?" });
+  await dialog.getByRole("checkbox", { name: "Remember for future tasks" }).click();
+  await dialog.getByRole("button", { name: "Always block" }).click();
   expect(bridge.changes).toEqual([
     { connectionId: "profile", action: "decide", decision: "block", requestId: "request" },
   ]);

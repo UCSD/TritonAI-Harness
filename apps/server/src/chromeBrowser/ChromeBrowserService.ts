@@ -184,6 +184,8 @@ async function readBridgePointer(
 
 const SESSION_STOPPED_MESSAGE =
   "The user stopped this Chrome browser task. Stop Chrome automation for this turn and ask the user before resuming.";
+const RESUME_CHECK_FAILED_MESSAGE =
+  "Chrome browsing is stopped. Harness could not check for a previous Stop when this turn began. Ask the user to send a new message with Chrome connected before resuming. Do not retry automatically.";
 
 function formatBridgeError(code: string, message: string): ChromeBrowserToolError {
   if (code === "SESSION_STOPPED") {
@@ -387,6 +389,9 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.orElseSucceed(() => new Map<ThreadId, ReadonlySet<string>>()));
   const sessionsRef = yield* Ref.make(new Map<ThreadId, ThreadChromeSession>());
   const acknowledgedStopsRef = yield* Ref.make(initialStopAcks);
+  // Diagnostic only. A reconnect must never turn a missed check into permission
+  // to clear a Stop that may have happened after the user's message.
+  const missedStopChecks = new Set<ThreadId>();
   const persistSemaphore = yield* Semaphore.make(1);
   const pendingCleanupRef = yield* Ref.make(new Set<string>());
   const drainInFlightRef = yield* Ref.make(false);
@@ -570,6 +575,14 @@ const make = Effect.gen(function* () {
     const inspected = connection
       ? yield* inspectThreadSessions(connection, threadId, 2_000)
       : ({ listed: false, activeIds: [], stoppedIds: [] } satisfies ThreadChromeSessionSnapshot);
+    missedStopChecks.delete(threadId);
+    if (connection && !inspected.listed) {
+      if (missedStopChecks.size >= MAX_ACKNOWLEDGED_STOP_THREADS) {
+        const oldest = missedStopChecks.values().next().value;
+        if (oldest !== undefined) missedStopChecks.delete(oldest);
+      }
+      missedStopChecks.add(threadId);
+    }
     const stoppedIdSet = new Set(inspected.stoppedIds);
     const clearedStoppedSessionId = yield* Ref.modify(sessionsRef, (sessions) => {
       const existing = sessions.get(threadId);
@@ -724,7 +737,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const execute: ChromeBrowserService["Service"]["execute"] = Effect.fn(
+  const executeCommand: ChromeBrowserService["Service"]["execute"] = Effect.fn(
     "ChromeBrowserService.execute",
   )(function* (input) {
     const connection = yield* requireConnection;
@@ -739,7 +752,7 @@ const make = Effect.gen(function* () {
         message: SESSION_STOPPED_MESSAGE,
       });
     }
-    return yield* runCommand(
+    const result = yield* runCommand(
       connection,
       session.sessionId,
       input.operation,
@@ -756,7 +769,18 @@ const make = Effect.gen(function* () {
         return Effect.void;
       }),
     );
+    if (session.started) missedStopChecks.delete(input.threadId);
+    return result;
   });
+
+  const execute: ChromeBrowserService["Service"]["execute"] = (input) =>
+    executeCommand(input).pipe(
+      Effect.mapError((error) =>
+        error.code === "SESSION_STOPPED" && missedStopChecks.has(input.threadId)
+          ? new ChromeBrowserToolError({ code: error.code, message: RESUME_CHECK_FAILED_MESSAGE })
+          : error,
+      ),
+    );
 
   const status: ChromeBrowserService["Service"]["status"] = Effect.fn(
     "ChromeBrowserService.status",
@@ -831,6 +855,9 @@ const make = Effect.gen(function* () {
         : {}),
       taskActive: session?.started === true && !stoppedByUser,
       ...(stoppedByUser ? { taskStoppedByUser: true } : {}),
+      ...(stoppedByUser && missedStopChecks.has(threadId)
+        ? { message: RESUME_CHECK_FAILED_MESSAGE }
+        : {}),
       ...(includeTabs ? { ownedTabs } : {}),
       ...(includeTabs && ownedTabsTruncated ? { ownedTabsTruncated: true } : {}),
       ...(access !== null ? { access } : {}),
@@ -972,6 +999,7 @@ const make = Effect.gen(function* () {
     const sessions = yield* Ref.get(sessionsRef);
     const session = sessions.get(threadId);
     const connection = yield* readConnection;
+    missedStopChecks.delete(threadId);
     const prunePersistedStopAcks = Effect.fn("ChromeBrowserService.prunePersistedStopAcks")(
       function* (targetThreadId: ThreadId, activeTombstones: ReadonlySet<string>) {
         const changed = yield* Ref.modify(acknowledgedStopsRef, (acknowledgedByThread) => {
