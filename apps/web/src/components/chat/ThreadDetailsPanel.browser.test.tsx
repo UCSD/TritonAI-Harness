@@ -184,10 +184,12 @@ const machines = (["This Mac", "Server"] as const).map((label, index) => ({
 function Panel({
   fixture,
   draftEnvMode,
+  offersWorkspaceModes = false,
   onMachines = false,
   withScripts = false,
 }: {
   fixture: ReturnType<typeof setup>;
+  offersWorkspaceModes?: boolean;
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
   onMachines?: boolean;
@@ -228,7 +230,7 @@ function Panel({
         gitCwd={state.folder}
         workspaceMutationId={null}
         isGitRepo={false}
-        offersWorkspaceModes={false}
+        offersWorkspaceModes={offersWorkspaceModes}
         envLocked={draftEnvMode === undefined}
         availableEnvironments={onMachines ? machines : []}
         {...(onMachines ? { onEnvironmentChange: noop } : {})}
@@ -264,6 +266,15 @@ it("shows Current checkout where no worktree can come from, even when New worktr
   using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
   await using _screen = await render(<Panel fixture={fixture} draftEnvMode="worktree" />);
   await expect.element(page.getByLabelText("Run context: Current checkout")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Run context/ })).not.toBeInTheDocument();
+});
+
+it("shows the actual worktree target in basic mode without offering the picker", async () => {
+  using fixture = setup({ workspaceRoot: "/work/project", folder: "/work/project" });
+  await using _screen = await render(
+    <Panel fixture={fixture} draftEnvMode="worktree" offersWorkspaceModes />,
+  );
+  await expect.element(page.getByLabelText("Run context: New worktree")).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Run context/ })).not.toBeInTheDocument();
 });
 

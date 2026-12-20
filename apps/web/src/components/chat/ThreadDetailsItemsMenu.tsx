@@ -9,7 +9,7 @@ import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } 
 import {
   isDefaultThreadDetailsVisibility,
   resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
+  resetThreadDetailsItems,
   setThreadDetailsItem,
   threadDetailsItems,
 } from "./threadDetailsItems";
@@ -41,8 +41,8 @@ export function ThreadDetailsItemsMenuItems() {
       </MenuGroup>
       <MenuSeparator />
       <MenuItem
-        disabled={isDefaultThreadDetailsVisibility(visibility)}
-        onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
+        disabled={isDefaultThreadDetailsVisibility(visibility, items)}
+        onClick={() => updateClientSettings(resetThreadDetailsItems(getClientSettings(), items))}
       >
         <T>Reset to default</T>
       </MenuItem>

@@ -80,12 +80,19 @@ export function setThreadDetailsItem(
   return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
 }
 
-export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
-  return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
+export function isDefaultThreadDetailsVisibility(
+  visibility: ThreadDetailsVisibility,
+  items: readonly ThreadDetailsItem[],
+) {
+  return items.every((item) => visibility[item.id] === item.defaultVisible);
 }
 
-/** Also clears the retired Labs flag, so Usage and Context return to off. */
-export const RESET_THREAD_DETAILS_ITEMS = {
-  threadDetailsItems: {},
-  threadDetailsUsageEnabled: false,
-} satisfies Partial<ClientSettings>;
+/** Reset only the choices the menu shows. Usage and Context also have a retired Labs flag. */
+export function resetThreadDetailsItems(
+  settings: ThreadDetailsItemSettings,
+  items: readonly ThreadDetailsItem[],
+): ThreadDetailsItemSettings {
+  const threadDetailsItems = { ...settings.threadDetailsItems };
+  for (const item of items) delete threadDetailsItems[item.id];
+  return { threadDetailsItems, threadDetailsUsageEnabled: false };
+}

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isDefaultThreadDetailsVisibility,
+  resetThreadDetailsItems,
+  threadDetailsItems,
   resolveThreadDetailsVisibility,
   setThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
@@ -42,6 +45,24 @@ describe("thread details items", () => {
       gitActions: true,
       changes: true,
     });
+  });
+
+  it("keeps hidden choices when resetting the basic thread details menu", () => {
+    const basic = threadDetailsItems(false);
+    const reset = resetThreadDetailsItems(
+      {
+        threadDetailsItems: { branch: false, changes: false },
+        threadDetailsUsageEnabled: true,
+      },
+      basic,
+    );
+    expect(reset).toEqual({
+      threadDetailsItems: { branch: false },
+      threadDetailsUsageEnabled: false,
+    });
+    const visibility = resolveThreadDetailsVisibility(reset);
+    expect(isDefaultThreadDetailsVisibility(visibility, basic)).toBe(true);
+    expect(isDefaultThreadDetailsVisibility(visibility, threadDetailsItems(true))).toBe(false);
   });
 
   it("stores only choices that differ from the default", () => {

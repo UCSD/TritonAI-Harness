@@ -2,12 +2,16 @@ import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { ThreadDetailsItemsMenuItems } from "../chat/ThreadDetailsItemsMenu";
 import {
   isDefaultThreadDetailsVisibility,
   resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
+  resetThreadDetailsItems,
   threadDetailsItems,
 } from "../chat/threadDetailsItems";
 import { Button } from "../ui/button";
@@ -28,10 +32,12 @@ export function ThreadDetailsItemsRow() {
         "Choose what the thread details card shows. You can also right-click the card.",
       )}
       resetAction={
-        isDefaultThreadDetailsVisibility(visibility) ? null : (
+        isDefaultThreadDetailsVisibility(visibility, items) ? null : (
           <SettingResetButton
             ariaLabel={gt("Reset thread details to default")}
-            onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
+            onClick={() =>
+              updateClientSettings(resetThreadDetailsItems(getClientSettings(), items))
+            }
           />
         )
       }
