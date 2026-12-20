@@ -1692,6 +1692,16 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
     role: "user",
     text: "And the next page",
   };
+  const taskMessage = {
+    id: userMessageId,
+    role: "user",
+    createdBy: "agent",
+    creationSource: "mcp",
+    senderThreadId: parentThreadId,
+    text: "Fetch the report",
+  };
+  let childMessages: ReadonlyArray<Record<string, unknown>> = [taskMessage];
+  let childTransfers: ReadonlyArray<Record<string, unknown>> = [];
   let lineage: Partial<OrchestrationV2ThreadProjection["thread"]["lineage"]> = {};
   let messages: ReadonlyArray<Record<string, unknown>> = [typed];
   let subagents: ReadonlyArray<Record<string, unknown>> = [];
@@ -1699,7 +1709,7 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
   let status: "running" | "waiting" = "running";
   const agentWrites = new ThreadManagementService.AgentThreadWrites();
   const filters: Array<unknown> = [];
-  const projection = () => {
+  const projection = (id: ThreadId) => {
     const thread = baseThread({
       threadId: parentThreadId,
       title: "Parent",
@@ -1716,9 +1726,9 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
           userMessageId,
         },
       ],
-      messages,
+      messages: id === childThreadId ? childMessages : messages,
       subagents,
-      contextTransfers,
+      contextTransfers: id === childThreadId ? childTransfers : contextTransfers,
     } as unknown as OrchestrationV2ThreadProjection;
   };
   const layer = layerOrchestratorService.pipe(
@@ -1729,7 +1739,7 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
           getThreadRecords: (id, fields, filter) =>
             Effect.sync(() => {
               if ((fields as ReadonlyArray<string>).includes("messages")) filters.push(filter);
-              const root = projection();
+              const root = projection(id);
               if (id !== childThreadId) return root;
               return {
                 ...root,
@@ -1853,6 +1863,25 @@ it("saved secrets follow live child tasks back to their user-initiated thread", 
     };
     subagents = [local];
     expect(yield* childCall).toEqual([]);
+    childMessages = [taskMessage, { ...taskMessage, id: steered.id }];
+    expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    childMessages = [{ ...taskMessage, senderThreadId: childThreadId }];
+    expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    childMessages = [
+      taskMessage,
+      { ...typed, id: steered.id, submittedByCredentialManager: undefined },
+    ];
+    expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    childMessages = [taskMessage, { ...typed, id: steered.id }];
+    expect(yield* childCall).toEqual([]);
+    childMessages = [taskMessage];
+    childTransfers = [{ type: "merge_back", targetRunId: activeRunId, createdBy: "agent" }];
+    expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    childTransfers = [];
+    agentWrites.record(childThreadId, DateTime.toEpochMillis(now));
+    expect((yield* Effect.flip(childCall)).code).toBe("capability_denied");
+    expect(yield* service.listCredentials(makeScope())).toEqual([]);
+    agentWrites.forget(childThreadId);
     status = "waiting";
     expect(yield* childCall).toEqual([]);
     status = "running";

@@ -1722,6 +1722,8 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      // Native workflow stops go directly to the provider, outside the event sink.
+      limit?.onThreadWrite?.(input.threadId, yield* Clock.currentTimeMillis);
     },
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );

@@ -1,4 +1,4 @@
-import { credentialProvenance } from "./CredentialProvenance.ts";
+import { credentialManagerSubmission, credentialProvenance } from "./CredentialProvenance.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -3680,6 +3680,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* dispatchWithReceiptEffect({
         type: "message.dispatch",
         commandId: CommandId.make(`command:unread-steer:${run.id}:${message.id}`),
+        ...(message.submittedByCredentialManager ? { [credentialManagerSubmission]: true } : {}),
         threadId,
         messageId: message.id,
         steerFollowUpOfRunId: run.id,

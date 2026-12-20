@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { credentialManagerSubmission } from "./CredentialProvenance.ts";
 import * as TestClock from "effect/testing/TestClock";
 import {
   ChatAttachmentId,
@@ -1428,6 +1429,7 @@ it.effect.each(["complete", "stop-before-end"] as const)(
           text: "late steer",
           attachments: [],
           modelSelection: composerSelection,
+          ...(timing === "complete" ? { [credentialManagerSubmission]: true as const } : {}),
           dispatchMode: { type: "steer_active", targetRunId: first.runId },
           createdBy: "user",
           creationSource: "web",
@@ -1501,6 +1503,10 @@ it.effect.each(["complete", "stop-before-end"] as const)(
         assert.deepEqual(steered, []);
         assert.equal(started.length, 2);
         assert.equal(started[1]?.message.messageId, MessageId.make("message:steer"));
+        assert.isTrue(
+          projection.messages.find((m) => m.id === MessageId.make("message:steer"))
+            ?.submittedByCredentialManager,
+        );
         assert.deepEqual(started[1]?.modelSelection, composerSelection);
         assert.deepEqual(projection.thread.modelSelection, composerSelection);
         const message = projection.turnItems.find(
@@ -1627,6 +1633,7 @@ it.effect.each(declinedSteerTimings)(
           messageId,
           text: "follow up",
           attachments: [],
+          ...(timing === "complete" ? { [credentialManagerSubmission]: true as const } : {}),
           ...(timing === "queued-model" ? { modelSelection: steerSelection } : {}),
           dispatchMode: { type: "steer_active", targetRunId: first.runId },
           createdBy: "user",
@@ -1634,6 +1641,10 @@ it.effect.each(declinedSteerTimings)(
         });
         yield* worker.drain();
         const pending = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          pending.messages.find((m) => m.id === messageId)?.submittedByCredentialManager,
+          timing === "complete" ? true : undefined,
+        );
         const queued = pending.runs.find(
           (run) => run.userMessageId === messageId && run.id !== first.runId,
         );

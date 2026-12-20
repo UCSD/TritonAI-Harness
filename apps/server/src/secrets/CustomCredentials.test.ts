@@ -95,7 +95,7 @@ const setup = Effect.gen(function* () {
     ) => service.review({ threadId: owner, turnItemId, action }, client);
     return { fiber, review, shown: Deferred.await(shown), events };
   });
-  return { service, stored, calls, valueReads, entry: entry!, revision, start };
+  return { service, store, stored, calls, valueReads, entry: entry!, revision, start };
 }).pipe(Effect.provide(NodeCrypto.layer));
 
 it.effect("stores only secret metadata in the index and removes superseded values", () =>
@@ -119,6 +119,34 @@ it.effect("stores only secret metadata in the index and removes superseded value
     expect(yield* service.list).toEqual([]);
     expect(stored.size).toBe(1);
   }),
+);
+
+it.effect("only removes an unpublished replacement after an index write error", () =>
+  Effect.gen(function* () {
+    for (const published of [false, true]) {
+      const { store, stored, revision } = yield* setup;
+      const fault = new ServerSecretStore.SecretStorePersistError({ resource: "index" });
+      const service = yield* makeCredentials({
+        ...store,
+        set: (key, bytes) =>
+          (published ? store.set(key, bytes) : Effect.void).pipe(
+            Effect.andThen(Effect.fail(fault)),
+          ),
+      });
+      yield* Effect.flip(
+        service.manage({
+          action: "edit",
+          ...revision,
+          name: fields.name,
+          value: "replacement",
+        }),
+      );
+      const [listed] = yield* service.list;
+      const value = stored.get("custom-credential--value--" + listed!.revision);
+      expect(new TextDecoder().decode(value)).toBe(published ? "replacement" : secret);
+      if (!published) expect(stored.size).toBe(2);
+    }
+  }).pipe(Effect.provide(NodeCrypto.layer)),
 );
 
 it.effect(

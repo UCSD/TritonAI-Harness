@@ -240,7 +240,7 @@ function CredentialDialog({
     if (editor.mode === "delete")
       return void save({ action: "delete", id: editor.entry.id, revision: editor.entry.revision });
     const fields = { name: name.trim() };
-    setValue("");
+    // A successful save unmounts the dialog. Keep the masked value for a retry.
     void save(
       entry
         ? {

@@ -142,7 +142,7 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
-import { isUserCredentialTurn } from "../secrets/CustomCredentials.ts";
+import { isCredentialTurn } from "../secrets/CustomCredentials.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -1512,6 +1512,8 @@ const make = Effect.gen(function* () {
     let owner = parent;
     let ownerRun = run;
     const visited = new Set<ThreadId>();
+    const writes = threadManagement.agentWrites;
+    if (!writes) return yield* denied;
     while (true) {
       const current = owner.thread;
       if (
@@ -1525,8 +1527,15 @@ const make = Effect.gen(function* () {
       )
         return yield* denied;
       visited.add(current.id);
-      if (current.lineage.relationshipToParent !== "subagent") break;
-      const parentId = current.lineage.parentThreadId;
+      const child = current.lineage.relationshipToParent === "subagent";
+      const parentId = child ? current.lineage.parentThreadId : undefined;
+      const inputs = yield* loadThreadRecords(current.id, ["messages", "contextTransfers"], {
+        messageRunIds: [ownerRun.id],
+        messageRoles: ["user"],
+      });
+      if (!isCredentialTurn(current.id, ownerRun, inputs, writes, parentId ?? undefined))
+        return yield* denied;
+      if (!child) break;
       if (!parentId) return yield* denied;
       const next = yield* loadThreadRecords(parentId, ["runs", "subagents"], {
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
@@ -1552,23 +1561,6 @@ const make = Effect.gen(function* () {
       ownerRun = active;
     }
     const ownerThreadId = owner.thread.id;
-    // A provider-native helper can share the parent's MCP session. Check the initiating
-    // user turn for the whole delegation, including calls that arrive on that session.
-    const { messages, contextTransfers } = yield* loadThreadRecords(
-      ownerThreadId,
-      ["messages", "contextTransfers"],
-      { messageRunIds: [ownerRun.id], messageRoles: ["user"] },
-    );
-    if (
-      !threadManagement.agentWrites ||
-      !isUserCredentialTurn(
-        ownerThreadId,
-        ownerRun,
-        { messages, contextTransfers },
-        threadManagement.agentWrites,
-      )
-    )
-      return yield* denied;
     if (scope.expiresAt !== undefined && (yield* Clock.currentTimeMillis) >= scope.expiresAt)
       return yield* denied;
     if (scope.revalidate) {

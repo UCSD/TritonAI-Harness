@@ -65,7 +65,7 @@ interface Grant {
   readonly until: number;
 }
 
-export function isUserCredentialTurn(
+export function isCredentialTurn(
   threadId: ThreadId,
   run: Pick<OrchestrationV2Run, "id" | "userMessageId" | "requestedAt">,
   {
@@ -73,6 +73,7 @@ export function isUserCredentialTurn(
     contextTransfers,
   }: Pick<OrchestrationV2ThreadProjection, "messages" | "contextTransfers">,
   agentWrites: AgentThreadWrites,
+  delegatedBy: ThreadId | undefined,
 ) {
   if (agentWrites.since(threadId, DateTime.toEpochMillis(run.requestedAt))) return false;
   return !(
@@ -85,20 +86,34 @@ export function isUserCredentialTurn(
         transfer.targetRunId === run.id &&
         transfer.createdBy !== "user",
     ) ||
-    messages.some(
-      (message) =>
-        !message.submittedByCredentialManager ||
+    messages.some((message) => {
+      if (
         message.scheduledTaskId ||
         message.workflowScript ||
         message.linkedSender ||
-        message.senderThreadId ||
         message.notification ||
         message.delegatedCompletion ||
         message.idleCompaction ||
-        message.context?.guest ||
+        message.context?.guest
+      )
+        return true;
+      // The parent sends the initial task. Only that message is covered by the
+      // delegation. Steers and other inputs need their own user provenance.
+      if (
+        delegatedBy &&
+        message.id === run.userMessageId &&
+        message.senderThreadId === delegatedBy &&
+        message.createdBy === "agent" &&
+        message.creationSource === "mcp"
+      )
+        return false;
+      return (
+        !message.submittedByCredentialManager ||
+        message.senderThreadId ||
         message.createdBy !== "user" ||
-        (message.creationSource !== "web" && message.creationSource !== "mobile"),
-    )
+        (message.creationSource !== "web" && message.creationSource !== "mobile")
+      );
+    })
   );
 }
 
@@ -178,7 +193,25 @@ export const makeCredentials = Effect.fn("Credentials.make")(function* (
         .pipe(
           Effect.mapError(unavailable),
           Effect.tapError(() =>
-            created ? store.remove(address(created)).pipe(Effect.ignore) : Effect.void,
+            Effect.gen(function* () {
+              // A permission or directory sync error can follow the atomic rename.
+              // Only discard a staged value if the index proves it is unused.
+              const published = yield* Effect.option(list);
+              if (
+                current &&
+                (Option.isNone(published) ||
+                  !published.value.some((item) => item.revision === current.revision))
+              ) {
+                invalidate((item) => item.revision === current.revision);
+              }
+              if (
+                created &&
+                Option.isSome(published) &&
+                !published.value.some((item) => item.revision === created.revision)
+              ) {
+                yield* store.remove(address(created)).pipe(Effect.ignore);
+              }
+            }),
           ),
         );
       if (current) {

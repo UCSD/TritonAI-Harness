@@ -359,7 +359,7 @@ it.effect.each([
   ),
 );
 
-it.effect("only marks authorized writes to another thread for the lifetime of its turn", () => {
+it.effect("only committed writes mark a turn", () => {
   const writes = new ThreadManagement.AgentThreadWrites();
   const write = (threadId?: ThreadId) =>
     call("writes_threads", supervised, threadId === undefined ? {} : { threadId });
@@ -370,6 +370,8 @@ it.effect("only marks authorized writes to another thread for the lifetime of it
     expect(writes.since(supervisedThreadId, 0)).toBe(false);
     expect(writes.since(fullAccessThreadId, 0)).toBe(false);
     expect(yield* write(planThreadId)).toBe("ran");
+    expect(writes.since(planThreadId, 0)).toBe(false);
+    writes.record(planThreadId, 1);
     expect(writes.since(planThreadId, 0)).toBe(true);
     expect(new ThreadManagement.AgentThreadWrites().since(planThreadId, 0)).toBe(false);
     writes.forget(planThreadId);
