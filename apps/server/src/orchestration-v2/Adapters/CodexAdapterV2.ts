@@ -4328,6 +4328,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               firstRunOrdinal: null,
               lastRunOrdinal: null,
               handoffIds: [],
+              ...(managedRoute === undefined
+                ? {}
+                : {
+                    dynamicToolNames: input.context.providerThread.dynamicToolNames,
+                    dynamicToolFingerprint: input.context.providerThread.dynamicToolFingerprint,
+                  }),
               forkedFrom: {
                 providerThreadId: input.context.providerThread.id,
                 providerTurnId: input.context.providerTurnId,
