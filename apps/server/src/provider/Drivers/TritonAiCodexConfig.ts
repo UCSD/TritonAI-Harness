@@ -47,10 +47,6 @@ export function makeTritonAiCodexConfigArgs(
     `${providerKey}.requires_openai_auth=false`,
     "--config",
     `${providerKey}.stream_idle_timeout_ms=300000`,
-    "--config",
-    "features.multi_agent=false",
-    "--config",
-    "features.multi_agent_v2=false",
     // Preserve Harness's planning tool after Codex 0.152 changed its default.
     "--config",
     "tools.update_plan.enabled=true",
