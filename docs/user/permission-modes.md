@@ -44,8 +44,10 @@ Approvals appear inline in the conversation. Approve or reject one and the agent
 there.
 
 Choose an app or project default in **Settings → Threads → New threads → Permissions**.
-An upgrade preserves saved defaults and remembered choices. To switch an existing thread
-from **Auto** to **Auto-accept edits**, use **Permissions** in that thread's composer.
+Earlier versions could leave the app setting blank when you selected **Auto** because it
+was already the default. After upgrading, a blank setting uses **Auto-accept edits**.
+Select **Auto** again if you want automatic review. Stored overrides and remembered composer
+choices still apply. To change an existing thread, use **Permissions** in its composer.
 
 ## Opening Websites in the Browser
 
@@ -117,6 +119,11 @@ boundary; the exact per-provider translation is internal and may change.
   asked, including a subagent. Other pending requests stay unanswered.
 - **Codex**: In **Full access**, skips dangerous-command prompts, though managed network
   restrictions can still prompt unless commands were allowed for the session.
+- **OpenCode and Antigravity** can apply workspace edits without asking in **Auto-accept edits**.
+  Choose **Supervised** to review those edits.
+- **[Cursor on Windows](./cursor.md)** cannot start in **Auto-accept edits**. Choose
+  **Supervised** before sending a message. Cursor uses Auto-review without filesystem
+  isolation on Windows.
 - **Grok**: No **Auto-accept edits** (falls back to Supervised). **Supervised** maps to ask mode
   even if the Grok CLI config is set to always-approve, and **Full access** to always-approve.
   File approvals offer a session-wide allow; command approvals do not.

@@ -126,6 +126,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ManagedPolicy.laye
       }).pipe(Effect.provide(makeManagedServerSettingsLayer())),
     );
 
+    it.effect("applies the new default to an older settings file and keeps project Auto", () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("existing-project");
+        // The old writer omitted app-level Auto even when the user selected it.
+        yield* fs.writeFileString(
+          config.settingsPath,
+          encodeUnknownJson({
+            projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: "auto" } },
+          }),
+        );
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const settings = yield* service.getSettings;
+        assert.equal(settings.defaultRuntimeMode, "auto-accept-edits");
+        assert.equal(settings.projectSettingsOverrides[projectId]?.defaultRuntimeMode, "auto");
+      }).pipe(Effect.provide(makeManagedServerSettingsLayer())),
+    );
+
     describe.each(
       Array.from(["approval-required", "auto", "full-access"] as const, (scenario) => ({
         scenario,
