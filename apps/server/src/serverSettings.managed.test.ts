@@ -118,8 +118,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ManagedPolicy.laye
       }).pipe(Effect.scoped, Effect.provide(makeManagedServerSettingsLayer())),
     );
 
+    it.effect("defaults to Auto-accept edits when no permission mode was saved", () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const settings = yield* serverSettings.getSettings;
+        assert.equal(settings.defaultRuntimeMode, "auto-accept-edits");
+      }).pipe(Effect.provide(makeManagedServerSettingsLayer())),
+    );
+
     describe.each(
-      Array.from(["approval-required", "full-access"] as const, (scenario) => ({ scenario })),
+      Array.from(["approval-required", "auto", "full-access"] as const, (scenario) => ({
+        scenario,
+      })),
     )("case $scenario", ({ scenario: defaultRuntimeMode }) => {
       it.effect(
         `preserves the ${defaultRuntimeMode} default and project override after reload`,

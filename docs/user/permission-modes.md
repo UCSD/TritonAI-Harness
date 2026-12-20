@@ -9,8 +9,8 @@ The mode is set per thread, from the mode control in the message composer. Chang
 thread does not change any other thread. A thread created from inside another thread keeps that
 thread's mode. New threads opened in the app remember the last mode you chose in the composer
 on that device, including after restarting the app. Until you choose a mode, new threads use
-your app or project default, which starts as **Auto**. Existing threads and their explicit
-composer choices keep their mode.
+your app or project default, which starts as **Auto-accept edits**. Existing threads keep
+their mode.
 
 On web and desktop, an unsent draft also keeps the mode stored when it was created, including
 after an upgrade or a change to app/project defaults. A draft created earlier in Full access
@@ -29,13 +29,13 @@ the parent conversation with the subagent's name, so you can respond without swi
 need additional permissions, file-changing operations, and write tools pause and wait for approval.
 Exact command handling depends on the provider; work outside the workspace remains restricted.
 
-**Auto-accept edits**: auto-approve edits, ask before other actions. File changes go through
-without prompting; commands and anything else still stop for approval.
+**Auto-accept edits** (default) lets Codex edit files and run commands inside the workspace
+sandbox. When a command needs approval to run outside the sandbox, Codex asks you.
 
-**Auto** (default): routine actions proceed without you; risky ones still ask. How this is enforced depends
-on the provider: Codex delegates routine approvals to an AI reviewer, Claude uses its own auto
-permission mode, and providers without an equivalent (such as OpenCode) fall back to asking, like
-Supervised.
+**Auto** lets an AI reviewer decide whether to approve eligible Codex actions, including
+commands that run outside the sandbox. The reviewer can approve them without asking you.
+Claude uses its own auto permission mode. Providers without an equivalent (such as OpenCode)
+fall back to asking, like Supervised.
 
 **Full access**: allow commands and edits without prompts. The agent runs
 unattended until it finishes or asks a question of its own.
@@ -43,10 +43,9 @@ unattended until it finishes or asks a question of its own.
 Approvals appear inline in the conversation. Approve or reject one and the agent continues from
 there.
 
-Choose an app or project default in **Settings → Threads → New threads → Permissions**. Saved overrides keep
-their selected mode and supply the fallback before you choose a composer mode. With no saved
-override or remembered choice, new threads use **Auto**, including after an upgrade;
-existing threads are unchanged.
+Choose an app or project default in **Settings → Threads → New threads → Permissions**.
+An upgrade preserves saved defaults and remembered choices. To switch an existing thread
+from **Auto** to **Auto-accept edits**, use **Permissions** in that thread's composer.
 
 ## Opening Websites in the Browser
 
@@ -94,8 +93,8 @@ Use **Full access** for work in a worktree or a sandbox you can throw away.
 Use **Supervised** when you want commands needing additional permissions and file changes to wait
 for approval, or the first time you run an unfamiliar task.
 
-**Auto-accept edits** suits refactors where the edits are the point and you only care about the
-shell commands.
+Use **Auto-accept edits** to let Codex work in the workspace while you review requests for
+additional access.
 
 ## Provider Behavior
 
