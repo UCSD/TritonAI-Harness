@@ -1393,58 +1393,28 @@ const make = Effect.gen(function* () {
 
   yield* Effect.addFinalizer(() => stop.pipe(Effect.ignore));
 
-  const readLiveMetrics = Effect.fn("desktop.chromeBrowser.readLiveMetrics")(function* (
-    bridge: RunningChromeBridge,
-  ) {
-    const now = yield* Clock.currentTimeMillis;
-    return yield* Effect.tryPromise({
-      try: async () => {
-        const sessionsRaw = await bridge
-          .execute({
+  const readActiveSessionCount = Effect.fn("desktop.chromeBrowser.readActiveSessionCount")(
+    function* (bridge: RunningChromeBridge) {
+      const now = yield* Clock.currentTimeMillis;
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const sessions = await bridge.execute({
             sessionId: "harness-desktop-status",
             operation: "session.list",
             args: {},
             deadlineMs: now + 2_000,
-          })
-          .catch(() => null);
-        if (!Array.isArray(sessionsRaw)) {
-          return { activeSessionCount: 0, pendingAccessCount: 0 };
-        }
-        const activeSessionIds = sessionsRaw
-          .filter(
-            (entry): entry is { readonly sessionId: string; readonly ended?: boolean } =>
-              isRecord(entry) && entry.ended !== true && typeof entry.sessionId === "string",
-          )
-          .map((entry) => entry.sessionId);
-        if (activeSessionIds.length === 0) {
-          return { activeSessionCount: 0, pendingAccessCount: 0 };
-        }
-        const accessResponses = await Promise.all(
-          activeSessionIds.map((sessionId) =>
-            bridge
-              .execute({
-                sessionId,
-                operation: "access.status",
-                args: {},
-                deadlineMs: now + 2_000,
-              })
-              .catch(() => null),
-          ),
-        );
-        let pendingAccessCount = 0;
-        for (const accessRaw of accessResponses) {
-          if (isRecord(accessRaw) && Array.isArray(accessRaw.pending)) {
-            pendingAccessCount += accessRaw.pending.length;
-          }
-        }
-        return {
-          activeSessionCount: activeSessionIds.length,
-          pendingAccessCount,
-        };
-      },
-      catch: () => ({ activeSessionCount: 0, pendingAccessCount: 0 }),
-    }).pipe(Effect.orElseSucceed(() => ({ activeSessionCount: 0, pendingAccessCount: 0 })));
-  });
+          });
+          return Array.isArray(sessions)
+            ? sessions.filter(
+                (entry) =>
+                  isRecord(entry) && entry.ended !== true && typeof entry.sessionId === "string",
+              ).length
+            : 0;
+        },
+        catch: () => 0,
+      }).pipe(Effect.orElseSucceed(() => 0));
+    },
+  );
 
   const getState = Effect.fn("desktop.chromeBrowser.getState")(function* (enabled: boolean) {
     const bridge = yield* Ref.get(runningRef);
@@ -1453,10 +1423,8 @@ const make = Effect.gen(function* () {
     const nativeHostRegistered = yield* Ref.get(nativeHostRegisteredRef);
     const nativeHostError = yield* Ref.get(nativeHostErrorRef);
     const status = bridge?.getStatus();
-    const metrics =
-      bridge && status?.connected
-        ? yield* readLiveMetrics(bridge)
-        : { activeSessionCount: 0, pendingAccessCount: 0 };
+    const activeSessionCount =
+      bridge && status?.connected ? yield* readActiveSessionCount(bridge) : 0;
     return {
       enabled,
       running: bridge !== undefined,
@@ -1471,8 +1439,8 @@ const make = Effect.gen(function* () {
       pairingMode: status?.pairingMode ?? null,
       nativeHostRegistered,
       nativeHostError,
-      activeSessionCount: metrics.activeSessionCount,
-      pendingAccessCount: metrics.pendingAccessCount,
+      activeSessionCount,
+      pendingAccessCount: bridge?.getAccess()?.pending.length ?? 0,
       error,
     } satisfies DesktopChromeBrowserState;
   });

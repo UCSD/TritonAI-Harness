@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { ChromeAccessSettings } from "../desktop/ChromeAccessDialog";
+import { ChromeAccessSettings, ChromePendingAccessBadge } from "../desktop/ChromeAccessDialog";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
@@ -210,11 +210,7 @@ export function ChromeBrowserSetting() {
               {gt("{count} active", { count: state.activeSessionCount })}
             </span>
           )}
-          {state?.connected && state.pendingAccessCount > 0 && (
-            <span className="rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-foreground">
-              {gt("Pending website requests: {count}", { count: state.pendingAccessCount })}
-            </span>
-          )}
+          {state?.connected && <ChromePendingAccessBadge />}
         </div>
 
         {state?.enabled && !state.connected && isStoreDistribution && (

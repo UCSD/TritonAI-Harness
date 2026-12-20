@@ -43,6 +43,20 @@ function subscribe(notify: () => void) {
   };
 }
 
+export function ChromePendingAccessBadge() {
+  const gt = useGT();
+  const count = useSyncExternalStore(
+    subscribe,
+    () => current?.pending.length ?? 0,
+    () => 0,
+  );
+  return count > 0 ? (
+    <span className="rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-foreground">
+      {gt("Pending website requests: {count}", { count: count })}
+    </span>
+  ) : null;
+}
+
 function useChromeAccess() {
   const state = useSyncExternalStore(
     subscribe,

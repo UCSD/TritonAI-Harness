@@ -2,7 +2,11 @@ import type { DesktopChromeAccessChange, DesktopChromeAccessState } from "@t3too
 import { expect, it } from "vite-plus/test";
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
-import { ChromeAccessDialog, ChromeAccessSettings } from "./ChromeAccessDialog";
+import {
+  ChromeAccessDialog,
+  ChromeAccessSettings,
+  ChromePendingAccessBadge,
+} from "./ChromeAccessDialog";
 
 const request = {
   origin: "https://accounts.example:8443",
@@ -67,12 +71,15 @@ it("shows the exact origin and task, grants once by default and supports revocat
     <>
       <ChromeAccessDialog />
       <ChromeAccessSettings />
+      <ChromePendingAccessBadge />
     </>,
   );
+  await expect.element(screen.getByText("Pending website requests: 1")).toBeInTheDocument();
   await expect.element(screen.getByText(request.origin)).toBeVisible();
   await expect.element(screen.getByText(request.taskName)).toBeVisible();
   await screen.getByRole("button", { name: "Allow for this task" }).click();
   await expect.element(screen.getByText("Allow website access?")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Pending website requests: 1")).not.toBeInTheDocument();
   expect(bridge.changes).toEqual([
     { connectionId: "profile", action: "decide", decision: "once", requestId: "request" },
   ]);
