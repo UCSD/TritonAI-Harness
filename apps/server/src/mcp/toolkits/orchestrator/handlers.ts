@@ -137,6 +137,25 @@ const handlers = {
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
+  credential_list: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const credentials = yield* service.listCredentials(scope);
+      return {
+        credentials: credentials
+          .filter((entry) => input.name === undefined || entry.name === input.name)
+          .map(({ name }) => ({ name })),
+      };
+    }),
+  ),
+  credential_request: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.requestWithCredential(scope, input);
+    }),
+  ),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

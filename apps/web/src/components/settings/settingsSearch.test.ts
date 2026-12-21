@@ -115,7 +115,11 @@ describe("searchSettings", () => {
   it.each([false, true])(
     "keeps navigation and discovery aligned with developer mode %s",
     (developerMode) => {
-      const paths = settingsNavGroups(false, developerMode).flatMap((group) => group.paths);
+      const groups = settingsNavGroups(false, developerMode);
+      const code = groups.find((group) => decodeMsg(group.heading) === "Code");
+      expect(code?.paths[0]).toBe("/settings/developer");
+      expect(code?.headingHidden).toBeFalsy();
+      const paths = groups.flatMap((group) => group.paths);
       const items = filterAvailableSettingsSearchItems({
         developerMode,
         hasCloudPublicConfig: false,
@@ -135,7 +139,6 @@ describe("searchSettings", () => {
         expect(items.some((item) => item.to === path)).toBe(developerMode);
       }
       expect(paths).toContain("/settings/projects");
-      expect(paths).toContain("/settings/developer");
       for (const [query, target] of [
         ["tracked folders", "project-repositories"],
         ["t3.json", "project-actions"],

@@ -188,6 +188,7 @@
   "81f613bb68d85bb7": "채팅에 표시하지 않고, 이 에이전트의 명령이 24시간 동안 읽을 수 있는 비공개 파일에 보관됩니다",
   "07b56c0c12bd2de1": "채팅에 표시하지 않고, 이 에이전트의 명령이 24시간 동안 읽을 수 있는 비공개 파일들에 보관됩니다",
   "8c2d901183b4e219": "시크릿 붙여 넣기",
+  "901e31add5842c65": "승인됨",
   "610aea624f895a78": "안전하게 저장되어 비공개로 유지됩니다",
   "329b7854b7e0546e": "{example}과(와) 같은 1Password 참조를 사용하세요.",
   "d68b539295c009d3": "{count, plural, other {작업 {count}개를 위임함}}",
@@ -226,6 +227,10 @@
   "160e547dde9acd47": "{count, plural, other {대기 중인 질문 요청 {count}개 읽기 시도함}}",
   "e3d1cdf864354683": "{count, plural, other {대기 중인 질문 요청 {count}개에 답변함}}",
   "17f78424a768a8d5": "{count, plural, other {대기 중인 질문 요청 {count}개 답변 시도함}}",
+  "0d2b29866f0f94ea": "{count, plural, other {저장된 시크릿 목록을 {count}회 조회함}}",
+  "cddf8191ef105fb5": "{count, plural, other {저장된 시크릿 목록 조회 {count}회 시도함}}",
+  "4e52ec9f07a9b442": "{count, plural, other {저장된 시크릿으로 요청 {count}건을 보냄}}",
+  "db52200c0471cc32": "{count, plural, other {저장된 시크릿으로 요청 {count}건을 시도함}}",
   "7265a10d823ae08f": "{count, plural, other {시크릿 {count}개를 요청함}}",
   "bd4141e4464734ae": "{count, plural, other {시크릿 {count}개 요청 시도함}}",
   "3685ecb8634fe00c": "{count, plural, other {워크트리 {count}개로 넘김}}",
@@ -1016,6 +1021,8 @@
   "ad8172e048016a67": "{status, select, inProgress {예약된 작업 업데이트 중} completed {예약된 작업 업데이트 완료} failed {예약된 작업 업데이트 실패} declined {예약된 작업 업데이트 거부됨} stopped {예약된 작업 업데이트 중지됨} other {예약된 작업 업데이트 중}}",
   "3983da99adfa059f": "{status, select, inProgress {예약된 작업 삭제 중} completed {예약된 작업 삭제 요청함} failed {예약된 작업 삭제 실패} declined {예약된 작업 삭제 거부됨} stopped {예약된 작업 삭제 중지됨} other {예약된 작업 삭제 중}}",
   "2e5bcbeed3f7c7d5": "{status, select, inProgress {시크릿 요청 중} completed {시크릿 요청 완료} failed {시크릿 요청 실패} declined {시크릿 요청 거부됨} stopped {시크릿 요청 중지됨} other {시크릿 요청 중}}",
+  "a6f103e30ae9031a": "{status, select, inProgress {저장된 시크릿 목록 조회 중} completed {저장된 시크릿 목록을 조회함} failed {저장된 시크릿 목록을 조회하지 못함} declined {저장된 시크릿 목록 조회가 거부됨} stopped {저장된 시크릿 목록 조회를 중지함} other {저장된 시크릿 목록 조회 중}}",
+  "a4829d5c11a11319": "{status, select, inProgress {저장된 시크릿 사용 중} completed {저장된 시크릿을 사용함} failed {저장된 시크릿을 사용하지 못함} declined {저장된 시크릿 사용이 거부됨} stopped {저장된 시크릿 사용을 중지함} other {저장된 시크릿 사용 중}}",
   "a757271eccdd18e9": "{status, select, inProgress {Creating TritonAI threads} completed {Created TritonAI threads} failed {Failed to create TritonAI threads} declined {Declined to create TritonAI threads} stopped {Stopped creating TritonAI threads} other {Creating TritonAI threads}}",
   "7bb1dab8df0cff1d": "{status, select, inProgress {Starting a TritonAI thread} completed {Started a TritonAI thread} failed {Failed to start a TritonAI thread} declined {Declined to start a TritonAI thread} stopped {Stopped starting a TritonAI thread} other {Starting a TritonAI thread}}",
   "4da52c1fe2d5534d": "{status, select, inProgress {Listing TritonAI threads} completed {Listed TritonAI threads} failed {Failed to list TritonAI threads} declined {Declined to list TritonAI threads} stopped {Stopped listing TritonAI threads} other {Listing TritonAI threads}}",
@@ -4162,7 +4169,15 @@
   "668011706b04e43c": "풀 리퀘스트를 탐색하려면 이 환경의 {product} 서버를 업데이트하세요.",
   "5e7157db126f1641": "이슈를 사용할 수 없음",
   "5f0cc5bcf80945ff": "이슈를 탐색하려면 이 환경의 {product} 서버를 업데이트하세요.",
+  "600ec35aabcfeb4a": "이 주소로 {name}을(를) 보낼까요?",
+  "b3c4915677e0adca": "기본 스레드와 이 스레드의 모든 활성 로컬 하위 에이전트가 쿼리 매개변수를 바꿔 {path}을(를) 읽을 수 있습니다. 쓰기에는 항상 승인이 필요합니다.",
+  "308cc9fd8256365e": "권한이 있는 사용자가 이 요청을 검토해야 합니다.",
+  "2130e868ea04ad87": "이 요청이 만료되었거나 검토할 수 없습니다.",
   "6435447ce7656f13": "{label} 표시",
+  "2063d99aee5230d0": "4시간 동안 읽기 허용",
+  "9dc182f79ccad771": "스레드 전체에서 읽기 허용",
+  "65947ad9a6cae20d": "한 번만 허용",
+  "a4041294c608e5de": "요청 검토",
   "993dcd04611f9571": "안전하게 저장",
   "ccbe48efc8e30c52": "사이드 채팅 \"{title}\"을(를) 삭제할까요?",
   "3a859b690f41e899": "대화 기록이 영구적으로 삭제됩니다.",
@@ -8380,6 +8395,15 @@
     },
     ". 눈앞의 기기에 이 코드가 표시되는 경우에만 승인하세요."
   ],
+  "3cea955610a45dbd": [
+    "Harness가 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 헤더로 시크릿을 전송합니다."
+  ],
   "7c5eb60743d53f71": "거부",
   "0ecf3435b0434d1b": [
     {
@@ -10117,6 +10141,26 @@
   ],
   "080160002915c666": "새 기기 승인 필요",
   "73dd0f86f5363431": "기기가 다시 연결하려면 여기에서 승인을 받아야 합니다.",
+  "d88b62f44cc5ac66": "여러 줄 시크릿 준비됨",
+  "318462ac645e7a7d": "65,536자 이내로 입력하세요.",
+  "f0526cefc81d5a97": "현재 시크릿을 유지하려면 비워 두세요. 저장하면 승인이 취소됩니다.",
+  "43afccdedcdfd888": "값을 입력하거나 여러 줄을 붙여넣으세요.",
+  "da49b8271b9dffa0": "삭제",
+  "2a3fb5d7391611a6": "시크릿 추가",
+  "770737dc693fe852": "여기에서 시크릿이 암호화됩니다. 에이전트는 이름을 볼 수 있으며 사용처는 사용자가 승인합니다.",
+  "2bc3819674e31891": "구성됨",
+  "559b15d555ad4105": "승인 취소",
+  "aba29e77e52bca46": "삭제",
+  "bfdd51ee1998c66d": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "을(를) 삭제하고 관련 승인을 모두 취소할까요? 이 작업은 되돌릴 수 없습니다."
+  ],
+  "590d247e73671fe9": "에이전트가 알아볼 수 있는 이름을 선택하세요. 개인 정보는 시크릿 필드에 입력하세요.",
+  "4f113bb0bc732b3d": "지우기",
   "6c7762bd72cea808": "다시 연결 중: {error}",
   "6cced6a88a19f1f2": "다시 연결 중",
   "8cbb63fdff9fde72": "연결 실패: {error}",
@@ -10291,6 +10335,18 @@
   "d2eb8c8788659b41": "헤더",
   "1971a6feb62352ca": "접두사",
   "e9a3c5489591db26": "인코딩",
+  "45e8b44c8b7367c2": "승인이 취소되었습니다.",
+  "03f8cd928e0ab909": "시크릿을 업데이트할 수 없습니다. 권한을 확인한 후 다시 시도하세요.",
+  "4f05dbb10a706d87": "저장된 시크릿을 불러오지 못했습니다. 새로 고침을 해 보세요.",
+  "a532ad88ec7faac3": "시크릿을 관리할 환경을 선택하세요.",
+  "fa8671fb4e0d187c": "시크릿을 관리하려면 공급자 및 설정에 대한 접근 권한이 필요합니다.",
+  "66cc21ee8f39f1f2": "시크릿 로드 중…",
+  "eb4eb5fa7dd86a69": "저장된 시크릿 없음",
+  "d27e828b2347e4c0": "시크릿을 삭제할까요?",
+  "213d41e27bb5d923": "시크릿 편집",
+  "57ae1e652f020029": "시크릿 추가",
+  "010d6772b1a63e89": "캠퍼스 보고서",
+  "cf48c3e34676b145": "시크릿 교체",
   "743a7f2b5a9630e5": "시크릿",
   "8b023484be3a3b1c": "변경 안 함",
   "c2c1eb12ddf8465a": "공유 시크릿",
@@ -10384,6 +10440,21 @@
   "1c9374501ee389d3": "1Password 계정을 추가한 뒤 제공자 변수의 소스로 선택하세요.",
   "382541febe15f472": "계정 표시 전환",
   "40426afd511710f8": "지원되지 않는 제공자({kind})",
+  "55643b5e19734541": [
+    "",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "을(를) ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "에서 업데이트하여 시크릿을 저장하세요."
+  ],
   "fa551327f599487c": [
     "시크릿 제공자를 관리하려면 ",
     {
@@ -12409,6 +12480,8 @@
   "cbf49f84e7f456e5": "부하 분산",
   "6f1a769805a28197": "자동 머신 환경 리소스 cpu 메모리 용량 선호도 가중치 공유 프로젝트",
   "563b1163723f019b": "풀 리퀘스트 공유",
+  "bf5b96ac1f084f8d": "저장된 시크릿",
+  "b1255db9a0444f7e": "API 키 Bearer 토큰 사용자 지정 시크릿 인증 api key",
   "40c9f6f66a0139ff": "시크릿 제공자",
   "fd4ec272764a2405": "1Password 볼트 자격 증명 API 키",
   "ff679e74f97044e6": "시크릿 제공자 추가",

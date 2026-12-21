@@ -1,3 +1,4 @@
+import { credentialManagerSubmission } from "./orchestration-v2/CredentialProvenance.ts";
 import { commandFeatureUsage } from "./telemetry/FeatureUsage.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
 import * as DailyMemory from "./memory/DailyMemory.ts";
@@ -2250,6 +2251,7 @@ export const layerWsRpc = (
           threadFind: true,
           threadFindProgressive: true,
           secretProviderSettings: true,
+          customCredentials: true,
           secretReferences: true,
           secretRequestReferences: true,
           featureFlags: {
@@ -2574,6 +2576,9 @@ export const layerWsRpc = (
                                   ...(input.initialMessage.messageId === undefined
                                     ? {}
                                     : { messageId: input.initialMessage.messageId }),
+                                  ...(currentSession.scopes.includes(AuthProvidersManageScope)
+                                    ? { [credentialManagerSubmission]: true as const }
+                                    : {}),
                                   text: input.initialMessage.text,
                                   attachments: input.initialMessage.attachments,
                                   ...(input.initialMessage.context === undefined
@@ -2766,6 +2771,9 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(guestShares.create(input)),
           ),
+        [WS_METHODS.credentialsManage]: (input) => secretRequests.manageCredentials(input),
+        [WS_METHODS.credentialsReview]: (input) =>
+          secretRequests.reviewCredential(input, currentSessionId),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(secretRequests.answer(input)),

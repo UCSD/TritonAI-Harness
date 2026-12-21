@@ -1,4 +1,5 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
+import { credentialManagerSubmission } from "./CredentialProvenance.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -390,6 +391,9 @@ export const layerExecutor: Layer.Layer<
                       .dispatch({
                         type: "message.dispatch",
                         commandId: CommandId.make(`command:steer-follow-up:${effect.id}`),
+                        ...(message.submittedByCredentialManager
+                          ? { [credentialManagerSubmission]: true }
+                          : {}),
                         threadId: effect.threadId,
                         messageId: message.id,
                         ...(error.steerDeclined ? { steerFollowUpOfRunId: run.id } : {}),

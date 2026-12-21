@@ -416,7 +416,28 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
+/** An agent can change queued text or answer a question without adding a new message.
+ * Keep this marker with the thread service so separate environments never share it. */
+export class AgentThreadWrites {
+  readonly #latest = new Map<ThreadId, number>();
+  record(id: ThreadId, at: number) {
+    this.#latest.set(id, Math.max(at, this.#latest.get(id) ?? at));
+  }
+  since(id: ThreadId, requestedAt: number) {
+    const at = this.#latest.get(id);
+    if (at === undefined) return false;
+    if (at >= requestedAt) return true;
+    this.forget(id);
+    return false;
+  }
+  forget(id: ThreadId) {
+    this.#latest.delete(id);
+  }
+}
+
 export interface ThreadManagementServiceShape {
+  /** A thread service without write tracking cannot authorize saved secrets. */
+  readonly agentWrites?: AgentThreadWrites;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
@@ -1701,6 +1722,8 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      // Native workflow stops go directly to the provider, outside the event sink.
+      limit?.onThreadWrite?.(input.threadId, yield* Clock.currentTimeMillis);
     },
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );
@@ -1913,6 +1936,7 @@ const make = Effect.gen(function* () {
   });
 
   return ThreadManagementService.of({
+    agentWrites: new AgentThreadWrites(),
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(

@@ -242,6 +242,22 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "List\nListing\nListed\nsaved secrets",
+    {
+      detail: msg(
+        "{status, select, inProgress {Listing saved secrets} completed {Listed saved secrets} failed {Failed to list saved secrets} declined {Declined to list saved secrets} stopped {Stopped listing saved secrets} other {Listing saved secrets}}",
+      ),
+    },
+  ],
+  [
+    "Use\nUsing\nUsed\na saved secret",
+    {
+      detail: msg(
+        "{status, select, inProgress {Using a saved secret} completed {Used a saved secret} failed {Failed to use a saved secret} declined {Declined to use a saved secret} stopped {Stopped using a saved secret} other {Using a saved secret}}",
+      ),
+    },
+  ],
+  [
     "Create\nCreating\nCreated\nTritonAI threads",
     {
       detail: msg(

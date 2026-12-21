@@ -188,6 +188,7 @@
   "81f613bb68d85bb7": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "07b56c0c12bd2de1": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "8c2d901183b4e219": "Geheimnis einfügen",
+  "901e31add5842c65": "Genehmigt",
   "610aea624f895a78": "Sicher gespeichert und privat gehalten",
   "329b7854b7e0546e": "Verwende eine 1Password-Referenz wie {example}.",
   "d68b539295c009d3": "{count, plural, one {{count} Aufgabe delegiert} other {{count} Aufgaben delegiert}}",
@@ -226,6 +227,10 @@
   "160e547dde9acd47": "{count, plural, one {Versucht, {count} offene Frage zu lesen} other {Versucht, {count} offene Fragen zu lesen}}",
   "e3d1cdf864354683": "{count, plural, one {{count} offene Frage beantwortet} other {{count} offene Fragen beantwortet}}",
   "17f78424a768a8d5": "{count, plural, one {Versucht, {count} offene Frage zu beantworten} other {Versucht, {count} offene Fragen zu beantworten}}",
+  "0d2b29866f0f94ea": "{count, plural, one {Gespeicherte Geheimnisse {count}-mal aufgelistet} other {Gespeicherte Geheimnisse {count}-mal aufgelistet}}",
+  "cddf8191ef105fb5": "{count, plural, one {Versucht, gespeicherte Geheimnisse {count}-mal aufzulisten} other {Versucht, gespeicherte Geheimnisse {count}-mal aufzulisten}}",
+  "4e52ec9f07a9b442": "{count, plural, one {{count} Anfrage mit einem gespeicherten Geheimnis gesendet} other {{count} Anfragen mit einem gespeicherten Geheimnis gesendet}}",
+  "db52200c0471cc32": "{count, plural, one {{count} Anfrage mit einem gespeicherten Geheimnis versucht} other {{count} Anfragen mit einem gespeicherten Geheimnis versucht}}",
   "7265a10d823ae08f": "{count, plural, one {Nach {count} Geheimnis gefragt} other {Nach {count} Geheimnissen gefragt}}",
   "bd4141e4464734ae": "{count, plural, one {Versucht, nach {count} Geheimnis zu fragen} other {Versucht, nach {count} Geheimnissen zu fragen}}",
   "3685ecb8634fe00c": "{count, plural, one {An {count} Worktree übergeben} other {An {count} Worktrees übergeben}}",
@@ -1016,6 +1021,8 @@
   "ad8172e048016a67": "{status, select, inProgress {Geplante Aufgabe wird aktualisiert} completed {Geplante Aufgabe aktualisiert} failed {Geplante Aufgabe konnte nicht aktualisiert werden} declined {Aktualisieren einer geplanten Aufgabe abgelehnt} stopped {Aktualisieren einer geplanten Aufgabe abgebrochen} other {Geplante Aufgabe wird aktualisiert}}",
   "3983da99adfa059f": "{status, select, inProgress {Geplante Aufgabe wird gelöscht} completed {Löschen einer geplanten Aufgabe angefordert} failed {Geplante Aufgabe konnte nicht gelöscht werden} declined {Löschen einer geplanten Aufgabe abgelehnt} stopped {Löschen einer geplanten Aufgabe abgebrochen} other {Geplante Aufgabe wird gelöscht}}",
   "2e5bcbeed3f7c7d5": "{status, select, inProgress {Fragt nach einem Geheimnis} completed {Nach einem Geheimnis gefragt} failed {Nach einem Geheimnis konnte nicht gefragt werden} declined {Fragen nach einem Geheimnis abgelehnt} stopped {Fragen nach einem Geheimnis abgebrochen} other {Fragt nach einem Geheimnis}}",
+  "a6f103e30ae9031a": "{status, select, inProgress {Gespeicherte Geheimnisse werden aufgelistet} completed {Gespeicherte Geheimnisse aufgelistet} failed {Gespeicherte Geheimnisse konnten nicht aufgelistet werden} declined {Auflisten gespeicherter Geheimnisse abgelehnt} stopped {Auflisten gespeicherter Geheimnisse abgebrochen} other {Gespeicherte Geheimnisse werden aufgelistet}}",
+  "a4829d5c11a11319": "{status, select, inProgress {Gespeicherte Geheimnisse werden verwendet} completed {Gespeicherte Geheimnisse verwendet} failed {Gespeicherte Geheimnisse konnten nicht verwendet werden} declined {Verwendung gespeicherter Geheimnisse abgelehnt} stopped {Verwendung gespeicherter Geheimnisse abgebrochen} other {Gespeicherte Geheimnisse werden verwendet}}",
   "a757271eccdd18e9": "{status, select, inProgress {Creating TritonAI threads} completed {Created TritonAI threads} failed {Failed to create TritonAI threads} declined {Declined to create TritonAI threads} stopped {Stopped creating TritonAI threads} other {Creating TritonAI threads}}",
   "7bb1dab8df0cff1d": "{status, select, inProgress {Starting a TritonAI thread} completed {Started a TritonAI thread} failed {Failed to start a TritonAI thread} declined {Declined to start a TritonAI thread} stopped {Stopped starting a TritonAI thread} other {Starting a TritonAI thread}}",
   "4da52c1fe2d5534d": "{status, select, inProgress {Listing TritonAI threads} completed {Listed TritonAI threads} failed {Failed to list TritonAI threads} declined {Declined to list TritonAI threads} stopped {Stopped listing TritonAI threads} other {Listing TritonAI threads}}",
@@ -4179,7 +4186,15 @@
   "668011706b04e43c": "Aktualisiere den {product}-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "5e7157db126f1641": "Issues nicht verfügbar",
   "5f0cc5bcf80945ff": "Aktualisiere den {product}-Server dieser Umgebung, um Issues zu durchsuchen.",
+  "600ec35aabcfeb4a": "{name} an diese Adresse senden?",
+  "b3c4915677e0adca": "Der Hauptthread und alle seine aktiven lokalen Unteragenten dürfen {path} mit unterschiedlichen Abfrageparametern lesen. Schreibzugriffe erfordern immer eine Bestätigung.",
+  "308cc9fd8256365e": "Ein berechtigter Nutzer muss diese Anfrage prüfen.",
+  "2130e868ea04ad87": "Diese Anfrage ist abgelaufen oder konnte nicht geprüft werden.",
   "6435447ce7656f13": "{label} anzeigen",
+  "2063d99aee5230d0": "Lesezugriff für 4 Stunden erlauben",
+  "9dc182f79ccad771": "Lesezugriff für den gesamten Thread erlauben",
+  "65947ad9a6cae20d": "Einmal erlauben",
+  "a4041294c608e5de": "Anfrage prüfen",
   "993dcd04611f9571": "Sicher speichern",
   "ccbe48efc8e30c52": "Nebenchat „{title}“ löschen?",
   "3a859b690f41e899": "Dadurch wird sein Gesprächsverlauf dauerhaft gelöscht.",
@@ -8421,6 +8436,15 @@
     },
     ". Genehmige nur, wenn das Gerät vor dir diesen Code anzeigt."
   ],
+  "3cea955610a45dbd": [
+    "Harness sendet das Geheimnis im Header ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "7c5eb60743d53f71": "Ablehnen",
   "0ecf3435b0434d1b": [
     "Vertrauenswürdig seit",
@@ -10164,6 +10188,26 @@
   ],
   "080160002915c666": "Genehmigung für neue Geräte verlangen",
   "73dd0f86f5363431": "Das Gerät muss hier genehmigt werden, bevor es sich erneut verbinden kann.",
+  "d88b62f44cc5ac66": "Mehrzeiliges Geheimnis bereit",
+  "318462ac645e7a7d": "Verwende höchstens 65.536 Zeichen.",
+  "f0526cefc81d5a97": "Leer lassen, um das aktuelle Geheimnis zu behalten. Beim Speichern werden Genehmigungen widerrufen.",
+  "43afccdedcdfd888": "Gib einen Wert ein oder füge mehrere Zeilen ein.",
+  "da49b8271b9dffa0": "Löschen",
+  "2a3fb5d7391611a6": "Geheimnis hinzufügen",
+  "770737dc693fe852": "Geheimnisse werden hier verschlüsselt. Agenten sehen ihre Namen. Du genehmigst, wo jedes Geheimnis verwendet wird.",
+  "2bc3819674e31891": "Eingerichtet",
+  "559b15d555ad4105": "Genehmigungen widerrufen",
+  "aba29e77e52bca46": "Löschen",
+  "bfdd51ee1998c66d": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " entfernen und alle zugehörigen Genehmigungen aufheben? Dies kann nicht rückgängig gemacht werden."
+  ],
+  "590d247e73671fe9": "Wähle einen für Agenten verständlichen Namen. Trage private Informationen nur im Feld für das Geheimnis ein.",
+  "4f113bb0bc732b3d": "Leeren",
   "6c7762bd72cea808": "Verbindung wird wiederhergestellt: {error}",
   "6cced6a88a19f1f2": "Verbindung wird wiederhergestellt",
   "8cbb63fdff9fde72": "Verbindung fehlgeschlagen: {error}",
@@ -10338,6 +10382,18 @@
   "d2eb8c8788659b41": "Header",
   "1971a6feb62352ca": "Präfix",
   "e9a3c5489591db26": "Kodierung",
+  "45e8b44c8b7367c2": "Genehmigungen widerrufen.",
+  "03f8cd928e0ab909": "Geheimnisse konnten nicht aktualisiert werden. Prüfe deine Berechtigungen und versuche es erneut.",
+  "4f05dbb10a706d87": "Gespeicherte Geheimnisse konnten nicht geladen werden. Versuche, die Seite zu aktualisieren.",
+  "a532ad88ec7faac3": "Wähle eine Umgebung aus, um ihre Geheimnisse zu verwalten.",
+  "fa8671fb4e0d187c": "Zum Verwalten von Geheimnissen brauchst du Zugriff auf Anbieter und Einstellungen.",
+  "66cc21ee8f39f1f2": "Geheimnisse werden geladen…",
+  "eb4eb5fa7dd86a69": "Keine gespeicherten Geheimnisse",
+  "d27e828b2347e4c0": "Geheimnis löschen?",
+  "213d41e27bb5d923": "Geheimnis bearbeiten",
+  "57ae1e652f020029": "Geheimnis hinzufügen",
+  "010d6772b1a63e89": "Campusberichte",
+  "cf48c3e34676b145": "Geheimnis ersetzen",
   "743a7f2b5a9630e5": "Geheimnis",
   "8b023484be3a3b1c": "Unverändert",
   "c2c1eb12ddf8465a": "Gemeinsames Geheimnis",
@@ -10432,6 +10488,21 @@
   "1c9374501ee389d3": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
   "382541febe15f472": "Kontosichtbarkeit umschalten",
   "40426afd511710f8": "Nicht unterstützter Anbieter ({kind})",
+  "55643b5e19734541": [
+    "Aktualisiere ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " auf ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    ", um dort Geheimnisse zu speichern."
+  ],
   "fa551327f599487c": [
     "Aktualisiere ",
     {
@@ -12467,6 +12538,8 @@
   "cbf49f84e7f456e5": "Lastverteilung",
   "6f1a769805a28197": "automatisch rechner umgebung ressourcen cpu speicher kapazität präferenz gewichtung gemeinsame projekte",
   "563b1163723f019b": "Pull-Request-Freigabe",
+  "bf5b96ac1f084f8d": "Gespeicherte Geheimnisse",
+  "b1255db9a0444f7e": "api-schlüssel bearer-token eigene geheimnisse authentifizierung",
   "40c9f6f66a0139ff": "Geheimnisanbieter",
   "fd4ec272764a2405": "1password tresor zugangsdaten api-schlüssel",
   "ff679e74f97044e6": "Geheimnisanbieter hinzufügen",
