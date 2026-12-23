@@ -23,6 +23,7 @@ export function useTeamMemoryCopies(environmentId: EnvironmentId): TeamMemoryCop
       if (result && !("error" in result) && result.mirrors) setMirrors(result.mirrors);
     },
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the environment's local team copies when the page mounts.
   useEffect(() => {
     void apply({ action: "mirror-list" });
   }, [apply]);

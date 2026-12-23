@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 import { watchComputerUseState } from "./watchComputerUseState";
 import { GettingStartedContextHint } from "../onboarding/GettingStartedContextHint";
 
 export function ComputerUseSetting() {
+  const searchableSetting = useSearchableSetting();
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   const [state, setState] = useState<DesktopComputerUseState | null>(null);
   const [pending, setPending] = useState(false);
@@ -16,6 +17,7 @@ export function ComputerUseSetting() {
   const [readError, setReadError] = useState<string | null>(null);
   const watcher = useRef<ReturnType<typeof watchComputerUseState> | null>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to native desktop permission and driver state and dispose the observer on unmount.
   useEffect(() => {
     if (!bridge || pending) return;
     const observer = watchComputerUseState({

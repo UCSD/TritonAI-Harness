@@ -23,7 +23,7 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import extractZip from "extract-zip";
+import extractWindowsCuaDriverArchive from "@electron-internal/extract-zip";
 import rootPackageJson from "../package.json" with { type: "json" };
 import webPackageJson from "../apps/web/package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
@@ -60,7 +60,8 @@ import {
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
-import { prepareWindowsCuaDriver } from "./lib/windows-cua-driver.ts";
+import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -127,8 +128,7 @@ const StageWorkspaceConfig = Schema.Struct({
 });
 type StageWorkspaceConfig = typeof StageWorkspaceConfig.Type;
 
-// electron-webauthn declares TypeScript as a peer only for its typings. pnpm
-// auto-installs missing peers, which would ship a compiler inside the app.
+// TypeScript is a typings-only peer; pnpm auto-installation would ship a compiler.
 const STAGE_PACKAGE_EXTENSIONS = {
   "electron-webauthn": { peerDependenciesMeta: { typescript: { optional: true } } },
   "@electron-webauthn/macos": { peerDependenciesMeta: { typescript: { optional: true } } },
@@ -143,6 +143,14 @@ const decodePluginRuntimeManifest = Schema.decodeUnknownSync(
 );
 const decodeReleasePackageManifest = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+const decodePreparedServerCacheManifest = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      format: Schema.Literals([1]),
+      entries: Schema.Array(Schema.Struct({ file: Schema.String, module: Schema.String })),
+    }),
+  ),
 );
 const decodeWorkspaceConfig = Schema.decodeEffect(fromYaml(WorkspaceConfig));
 const encodeStageWorkspaceConfig = Schema.encodeEffect(fromYaml(StageWorkspaceConfig));
@@ -309,7 +317,7 @@ export class PackagedDesktopUpdateConfigMissingError extends Schema.TaggedError<
   "PackagedDesktopUpdateConfigMissingError",
   {
     configPath: Schema.String,
-    platform: Schema.Literals(["mac", "win"]),
+    platform: BuildPlatform,
     arch: BuildArch,
   },
 ) {
@@ -321,7 +329,7 @@ export class PackagedDesktopUpdateConfigMissingError extends Schema.TaggedError<
 export class DesktopUpdatePublishConfigurationMissingError extends Schema.TaggedError<DesktopUpdatePublishConfigurationMissingError>()(
   "DesktopUpdatePublishConfigurationMissingError",
   {
-    platform: Schema.Literals(["mac", "win"]),
+    platform: BuildPlatform,
     updateChannel: Schema.Literals(["latest", "nightly"]),
   },
 ) {
@@ -399,7 +407,6 @@ const ManagedPluginCompositionBuildFailure = Schema.Literals([
   "invalid-composition",
   "invalid-configuration",
   "skip-build",
-  "unsupported-platform",
 ]);
 
 export class ManagedPluginCompositionBuildError extends Schema.TaggedError<ManagedPluginCompositionBuildError>()(
@@ -603,8 +610,8 @@ export class LinuxDesktopBuildPrerequisitesMissingError extends Schema.TaggedErr
         ? ["Add the requested Rust target with:", `  rustup target add ${this.rustTarget}`]
         : []),
       "",
-      "For other distributions, see docs/operations/development.md#linux-appimage-prerequisites.",
-      "Then rerun `vp run dist:desktop:linux`.",
+      "For other distributions, see docs/operations/00_development.md#linux-appimage-prerequisites.",
+      "Then rerun your original build command with the same flags.",
     ].join("\n");
   }
 }
@@ -650,7 +657,7 @@ const WINDOWS_DESKTOP_BUILD_PREREQUISITES = [
   { id: "python", description: "Python 3 for node-gyp" },
   {
     id: "msvc",
-    description: "Visual Studio Build Tools with C++, Windows SDK, and Spectre libraries",
+    description: "Visual Studio Build Tools with C++, Windows SDK, and MSVC build tools",
   },
   { id: "tar", description: "tar to inspect the bundled WSL runtime archive" },
 ] as const;
@@ -675,7 +682,7 @@ export class WindowsDesktopBuildPrerequisitesMissingError extends Schema.TaggedE
       "Install Rust from https://rustup.rs and add the requested target:",
       `  rustup target add ${this.rustTarget}`,
       "Install Python 3 and the Visual Studio Build Tools components listed in",
-      "docs/operations/development.md#windows-installer-prerequisites.",
+      "docs/operations/00_development.md#windows-installer-prerequisites.",
       "",
       "Then rerun the desktop artifact command.",
     ].join("\n");
@@ -699,7 +706,7 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
 export class CuaDriverArtifactError extends Schema.TaggedError<CuaDriverArtifactError>()(
   "CuaDriverArtifactError",
   {
-    operation: Schema.Literals(["download", "checksum", "extract", "prepare"]),
+    operation: Schema.Literals(["download", "checksum", "extract"]),
     platform: BuildPlatform,
     arch: BuildArch,
     expectedSha256: Schema.String,
@@ -941,6 +948,15 @@ export class DesktopBuildDistDirectoryMissingError extends Schema.TaggedError<De
 ) {
   override get message(): string {
     return `Build completed but dist directory was not found at ${this.distPath}`;
+  }
+}
+
+export class DesktopBuildArtifactCopyError extends Schema.TaggedError<DesktopBuildArtifactCopyError>()(
+  "DesktopBuildArtifactCopyError",
+  { from: Schema.String, to: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Failed to copy build artifact ${this.from} to ${this.to}.`;
   }
 }
 
@@ -1408,8 +1424,7 @@ export const DESKTOP_MANAGED_PLUGIN_FILE_SET = {
 } as const;
 export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
 export const DESKTOP_FILE_EXCLUSIONS = [
-  // Cursor finds platform assets by walking up from argv[1]. Keep them outside
-  // asar so spawning helpers and loading native addons both use real paths.
+  // Cursor walks from argv[1] to platform assets; helpers and native addons need real paths outside ASAR.
   "!**/node_modules/@cursor/sdk-*/**/*",
   "!apps/desktop/prod-resources/cursor-sdk",
   "!apps/desktop/prod-resources/cursor-sdk/**/*",
@@ -1423,9 +1438,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
-  // Windows stages the server sidecar below prod-resources so electron-builder
-  // can copy it using project-relative extraResources matchers. Keep those
-  // staging inputs out of app.asar; they are emitted once at resources/.
+  "!apps/desktop/prod-resources/apple-speech",
+  "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1438,11 +1452,11 @@ export const MAC_FILE_EXCLUSIONS = [
   "!**/node_modules/node-pty/prebuilds/win32-*/**/*",
   "!**/node_modules/node-pty/third_party/conpty/**/*",
 ] as const;
-// Production plugins are materialized into a verified temporary snapshot before import. Their
+// Legacy Effect v2 production plugins are staged to a temporary directory before import. Their
 // Harness-owned Effect peer is linked from app.asar.unpacked because a filesystem symlink cannot
 // traverse Electron's virtual asar filesystem. Keep the full dependency tree available beside
 // Effect so its own runtime imports resolve from that real filesystem location.
-export const MAC_ASAR_UNPACK = ["**/node_modules/**"] as const;
+export const POSIX_ASAR_UNPACK = ["**/node_modules/**"] as const;
 // Linux builds node-pty from source, so every prebuild in the package is for
 // another platform (58 MB of it Windows debug symbols).
 export const LINUX_FILE_EXCLUSIONS = [
@@ -1450,24 +1464,19 @@ export const LINUX_FILE_EXCLUSIONS = [
   "!**/node_modules/node-pty/prebuilds/darwin-*/**/*",
 ] as const;
 
-// node-pty publishes both Darwin prebuilds in one package. Single-architecture
-// apps only need the native target; universal apps need both.
+// Native packages (node-pty, objc-js) ship prebuilds for both Darwin architectures; only universal
+// apps need both. macOS 27 warns that an arm64 app holding x64-only code won't open on macOS 28.
 export function resolveMacFileExclusions(arch?: typeof BuildArch.Type) {
   if (arch === undefined || arch === "universal") {
     return [...MAC_FILE_EXCLUSIONS];
   }
 
   const unusedArch = arch === "arm64" ? "x64" : "arm64";
-  return [...MAC_FILE_EXCLUSIONS, `!**/node_modules/node-pty/prebuilds/darwin-${unusedArch}/**/*`];
+  return [...MAC_FILE_EXCLUSIONS, `!**/node_modules/**/prebuilds/darwin-${unusedArch}/**/*`];
 }
-// Windows ships the server tree (bundle + node_modules) as a separate
-// resources/server.asar sidecar instead of loose files: the NSIS installer then
-// extracts a handful of large archives instead of thousands of small files,
-// which dominates install (and update) time.
+// Large ASAR sidecars avoid NSIS extracting thousands of loose files during installs and updates.
 export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
-// dlopen/spawn need real files, so native modules, shared libraries, and
-// helper executables live in each archive's .unpacked sibling (the standard
-// asar redirect convention). Everything else stays packed.
+// Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
 export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
@@ -1477,10 +1486,7 @@ export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
   "**/*.so.*",
   "**/*.dylib",
 ] as const;
-// Mirrors DESKTOP_FILE_EXCLUSIONS for the hand-packed sidecar: the Claude SDK
-// platform packages are dead weight (see above), and node_modules/.bin shims
-// are never spawned at runtime (and are symlinks on POSIX build hosts, which
-// the asar extraction path deliberately does not support).
+// Keep sidecar exclusions aligned with the app; .bin symlinks are unused and unsupported by ASAR extraction.
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/node_modules/@cursor/sdk-*",
   "**/node_modules/@cursor/sdk-*/**",
@@ -1566,8 +1572,13 @@ export const LINUX_CAPTURE_EXTRA_RESOURCES = [
 export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/browser-secret", to: "browser-secret" },
 ] as const;
+export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
+] as const;
 
-export const CUA_DRIVER_VERSION = "0.19.3" as const;
+export { extractWindowsCuaDriverArchive };
+
+export const CUA_DRIVER_VERSION = "0.76.7" as const;
 
 interface CuaDriverReleaseAsset {
   readonly fileName: string;
@@ -1577,23 +1588,23 @@ interface CuaDriverReleaseAsset {
 const CUA_DRIVER_RELEASE_ASSETS = {
   mac: {
     fileName: `cua-driver-rs-${CUA_DRIVER_VERSION}-darwin-universal-binary.tar.gz`,
-    sha256: "733e28a3782ac8d325f8fce8b5d97486c1054af755b40dfd086151b34c79377e",
+    sha256: "71958881656f428ef9eb868fc7ef5add47199fdfe432fb942b557714dff6a7da",
   },
   "linux-x64": {
     fileName: `cua-driver-rs-${CUA_DRIVER_VERSION}-linux-x86_64-binary.tar.gz`,
-    sha256: "3db9d4257d84bacaf7eb104d225f85613ce67edbb20d6eeb83c1384b6d8a5b10",
+    sha256: "6a6a4a4227b36a8e3e68f1ca7baa3fec38353622ec0d8b8694fbf74a9ef922f8",
   },
   "linux-arm64": {
     fileName: `cua-driver-rs-${CUA_DRIVER_VERSION}-linux-arm64-binary.tar.gz`,
-    sha256: "68c4bc4455250384b6e0fc6ab99ed2be5de8944de4ecea00fc3f4a88d8f4d460",
+    sha256: "f50338aee93549956285210db69fb0b67dc26d95fe919cdb78deef0d2e2435ae",
   },
   "win-x64": {
     fileName: `cua-driver-rs-${CUA_DRIVER_VERSION}-windows-x86_64-binary.zip`,
-    sha256: "51a316b14ec9667c04106d8aff80d696ded427cb64cef48de09095e4709f583d",
+    sha256: "56dd30a79899235662e46a2d4f7f01339921391a97fa405c92775e8c75546824",
   },
   "win-arm64": {
     fileName: `cua-driver-rs-${CUA_DRIVER_VERSION}-windows-arm64-binary.zip`,
-    sha256: "a26b27ae3470f36fa4b12805caae88db510e5cd60e30522bda6b492963727701",
+    sha256: "4f4c10d8b0b7ab237542d306a3e87d86511005f3a1554ebacdfaa9e04d922fb2",
   },
 } as const satisfies Record<string, CuaDriverReleaseAsset>;
 
@@ -1806,6 +1817,8 @@ const MAC_HARDENED_RUNTIME_ENTITLEMENTS = `    <key>com.apple.security.cs.allow-
     <key>com.apple.security.device.audio-input</key>
     <true/>
     <key>com.apple.security.device.camera</key>
+    <true/>
+    <key>com.apple.security.automation.apple-events</key>
     <true/>`;
 
 /**
@@ -2132,13 +2145,7 @@ export function resolveKeyringNativeArtifacts(
   }));
 }
 
-/**
- * Same nesting problem as the Clerk passkey binaries: pnpm keeps the platform
- * package under `@napi-rs/keyring`, electron-builder only retains collected
- * top-level dependencies, and the generated loader checks for a sibling
- * `keyring.<platform>.node` before falling back to the package. Staging the
- * binary beside `index.js` lets that first branch win.
- */
+/** electron-builder omits pnpm-nested platform packages; stage keyring's binary beside its loader, which checks there first. */
 const stageKeyringNativeBinaries = Effect.fn("stageKeyringNativeBinaries")(function* (
   stageAppDir: string,
   platform: typeof BuildPlatform.Type,
@@ -2169,9 +2176,7 @@ const stageKeyringNativeBinaries = Effect.fn("stageKeyringNativeBinaries")(funct
   }
 });
 
-// pnpm nests the architecture package under @clerk/electron-passkeys, while electron-builder only
-// retains collected top-level dependencies. The SDK loader checks beside index.js first, so stage
-// the binary there and let electron-builder's native-addon handling unpack it from the ASAR.
+// Stage pnpm-nested Clerk binaries beside index.js so the loader finds them and electron-builder unpacks them.
 const stageClerkPasskeyNativeBinaries = Effect.fn("stageClerkPasskeyNativeBinaries")(function* (
   stageAppDir: string,
   platform: typeof BuildPlatform.Type,
@@ -2237,11 +2242,7 @@ export const assertPackagedDesktopUpdateConfig = Effect.fn("assertPackagedDeskto
     readonly productName: string;
     readonly version?: string;
   }) {
-    if (
-      input.platform === "linux" ||
-      (input.version !== undefined && isDesktopPreviewVersion(input.version))
-    )
-      return;
+    if (input.version !== undefined && isDesktopPreviewVersion(input.version)) return;
 
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2317,9 +2318,7 @@ export function createStageWorkspaceConfig(input: {
   const { platform, arch, allowBuilds, patchedDependencies, overrides } = input;
   const hostOs = platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux";
   const hostCpu = arch === "universal" ? ["arm64", "x64"] : [arch];
-  // Linux AppImages execute a Linux/glibc Node process that loads
-  // Linux-native optional deps at runtime. Keep libc explicit so pnpm
-  // includes those optional packages in the staged production install.
+  // Linux AppImages require glibc native optional dependencies; tell pnpm explicitly.
   const supportedArchitectures =
     platform === "linux"
       ? {
@@ -2521,8 +2520,7 @@ function invalidMockUpdateServerPortReason(
   if (!Number.isFinite(parsed)) return "not-numeric";
   if (!Number.isInteger(parsed)) return "not-integer";
   if (parsed < 1 || parsed > 65535) return "out-of-range";
-  // This mapper is only called after schema decoding failed. An otherwise
-  // valid integer therefore used a representation the decoder did not accept.
+  // Decoding already failed; valid integers here used unsupported representations.
   return "not-numeric";
 }
 
@@ -2881,7 +2879,6 @@ function windowsVswherePrerequisiteScript(arch: typeof BuildArch.Type): string {
     arch === "arm64"
       ? ["Microsoft.VisualStudio.Component.VC.Tools.ARM64"]
       : ["Microsoft.VisualStudio.Component.VC.Tools.x86.x64"];
-  const spectreArch = arch === "arm64" ? "arm64" : "x64";
   return [
     "$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\\Installer\\vswhere.exe'",
     "if (!(Test-Path $vswhere)) { exit 1 }",
@@ -2891,7 +2888,6 @@ function windowsVswherePrerequisiteScript(arch: typeof BuildArch.Type): string {
     "if (!$kitsRoot -or !(Test-Path (Join-Path $kitsRoot 'Lib'))) { exit 1 }",
     "$msvcToolset = Get-ChildItem (Join-Path $install 'VC\\Tools\\MSVC') -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1",
     "if (!$msvcToolset) { exit 1 }",
-    `if (!(Test-Path (Join-Path $msvcToolset.FullName 'lib\\spectre\\${spectreArch}'))) { exit 1 }`,
   ].join("; ");
 }
 
@@ -2944,10 +2940,7 @@ function trimTrailingSeparators(value: string): string {
   return value.slice(0, end);
 }
 
-/**
- * The share is the highest real directory on a UNC path: `\\server` on its own
- * is not one, so the ancestor walk must stop there.
- */
+/** Stop UNC ancestor walks at the share; a bare server is not a directory root. */
 function uncShareRootLength(value: string): number {
   const isUnc = value.startsWith("\\\\") || value.startsWith("//");
   if (!isUnc) return 0;
@@ -2963,9 +2956,7 @@ export function ancestorNodeModulesPaths(
   startDir: string,
   separator: string,
 ): ReadonlyArray<string> {
-  // Walks with lastIndexOf rather than splitting into segments so UNC roots
-  // (\\server\share) and drive roots keep their prefix instead of being
-  // rebuilt into a relative path that silently resolves against the build cwd.
+  // Splitting/rebuilding can lose UNC or drive roots; preserve their prefixes with lastIndexOf.
   const paths: string[] = [];
   let current = trimTrailingSeparators(startDir);
   const uncRootLength = uncShareRootLength(current);
@@ -2987,7 +2978,7 @@ const NativeMarkerManifest = Schema.Struct({
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   optionalDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
-const decodeNativeMarkerManifest = Schema.decodeUnknownSync(
+const decodeNativeMarkerManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(NativeMarkerManifest),
 );
 
@@ -3027,13 +3018,12 @@ const hasNativeLoaderMarkers = Effect.fn("hasNativeLoaderMarkers")(function* (pa
   if (!(yield* exists(manifestPath))) return false;
   const source = yield* fs.readFileString(manifestPath).pipe(Effect.orElseSucceed(() => ""));
   if (source === "") return false;
-  const manifest = yield* Effect.try(() => decodeNativeMarkerManifest(source)).pipe(
-    Effect.orElseSucceed(() => null),
-  );
-  if (manifest === null) return false;
-  return Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies }).some(
-    (dependency) => dependency.startsWith("node-gyp-build"),
-  );
+  const manifest = decodeNativeMarkerManifest(source);
+  if (Option.isNone(manifest)) return false;
+  return Object.keys({
+    ...manifest.value.dependencies,
+    ...manifest.value.optionalDependencies,
+  }).some((dependency) => dependency.startsWith("node-gyp-build"));
 });
 
 export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservingSymlinks")(
@@ -3041,10 +3031,7 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
-    // Effect's Node implementation delegates directory copies to fs.cp, whose
-    // default rewrites links into absolute source-tree references. Recreate every
-    // in-tree directory link as a junction rooted in the isolated copy so the
-    // probe cannot resolve through staging and Windows needs no symlink privilege.
+    // fs.cp rewrites links into the source tree. Recreate local junctions so probes remain isolated without symlink privileges.
     yield* fs.copy(source, destination);
 
     const restoreRelativeSymlinks = Effect.fn("build-desktop-artifact.restoreRelativeSymlinks")(
@@ -3098,11 +3085,22 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
 export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBundleIsSelfContained")(
   function* (input: {
     readonly asarPath: string;
-    readonly targetArch: typeof BuildArch.Type;
+    /**
+     * Set for the Windows sidecar, whose natives load only on a matching
+     * win32/linux host. Omit to always run the probe (macOS payload checks).
+     */
+    readonly targetArch?: typeof BuildArch.Type;
     readonly verbose: boolean;
   }) {
     const hostPlatform = yield* HostProcess.Platform;
     const hostArchitecture = yield* HostProcess.Architecture;
+    // A PR preview's bundle is untrusted and this job may hold signing secrets, so never run it.
+    if (yield* Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false))) {
+      yield* Effect.log(
+        "[desktop-artifact] Skipped the bundle self-check for an untrusted bundle.",
+      );
+      return "skipped" as const;
+    }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -3125,8 +3123,9 @@ export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBund
     // extraction and link validation above, but execute its module graph only
     // on a host that can load one of those native dependency sets.
     if (
-      (hostPlatform !== "win32" && hostPlatform !== "linux") ||
-      hostArchitecture !== input.targetArch
+      input.targetArch !== undefined &&
+      ((hostPlatform !== "win32" && hostPlatform !== "linux") ||
+        hostArchitecture !== input.targetArch)
     ) {
       yield* Effect.log(
         `[desktop-artifact] Skipped server sidecar runtime check on ${hostPlatform}/${hostArchitecture}; requires win32/${input.targetArch} or linux/${input.targetArch}.`,
@@ -3154,22 +3153,15 @@ export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBund
       });
     }
 
-    // --version exercises the eagerly loaded module graph, which is where a
-    // missing dependency shows up, without starting a server or touching disk
-    // state. It does not cover lazily imported externals: node-pty is checked
-    // by the WSL preflight probe at runtime, while ffi-rs, @ff-labs/fff-node
-    // and the bun adapters are covered by the shared runtime-external closure
-    // and emitted-bundle checks.
+    // --version probes eager dependencies without server state. Lazy native externals need
+    // the WSL preflight, shared runtime-external closure, and emitted-bundle checks.
     const probeEnv: NodeJS.ProcessEnv = { ...process.env };
     removeEnvironmentKeys(probeEnv, ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "NODE_PATH"]);
     probeEnv.NODE_PATH = "";
     yield* runCommand(
       ChildProcess.make(
         process.execPath,
-        // --no-global-search-paths because clearing NODE_PATH is not enough:
-        // CommonJS resolution still falls back to $HOME/.node_modules,
-        // $HOME/.node_libraries and the install prefix, so a globally installed
-        // copy of a missing dependency would quietly satisfy this check.
+        // Clearing NODE_PATH leaves CommonJS global fallbacks; disable them so host packages cannot satisfy missing dependencies.
         ["--no-global-search-paths", entryPoint, "--version"],
         {
           cwd: probeApp,
@@ -3218,8 +3210,7 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const [rustTarget] = resolveResourceMonitorRustTargets("linux", input.arch);
-  // Release CI restores these binaries from a cache keyed on the crate sources and
-  // skips the Rust toolchain on a hit, so the build must be skippable too.
+  // CI skips Rust on helper-cache hits; allow reuse without rebuilding.
   const reuseHelpers = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS").pipe(
     Config.withDefault(false),
   );
@@ -3410,7 +3401,7 @@ const stageCuaDriver = Effect.fn("stageCuaDriver")(function* (input: {
   yield* fs.makeDirectory(extractedDirectory, { recursive: true });
   if (input.platform === "win") {
     yield* Effect.tryPromise({
-      try: () => extractZip(archivePath, { dir: extractedDirectory }),
+      try: () => extractWindowsCuaDriverArchive(archivePath, { dir: extractedDirectory }),
       catch: (cause) =>
         new CuaDriverArtifactError({
           operation: "extract",
@@ -3452,33 +3443,28 @@ const stageCuaDriver = Effect.fn("stageCuaDriver")(function* (input: {
     });
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "cua-driver");
-  const destinationPath = path.join(destinationDirectory, executableName);
+  yield* stageExtractedCuaDriver(extractedPath, input.stageResourcesDir, input.platform);
+});
+
+export const stageExtractedCuaDriver = Effect.fn("stageExtractedCuaDriver")(function* (
+  extractedPath: string,
+  stageResourcesDir: string,
+  platform: typeof BuildPlatform.Type,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const destinationDirectory = path.join(stageResourcesDir, "cua-driver");
+  const destinationPath = path.join(destinationDirectory, path.basename(extractedPath));
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* fs.makeDirectory(destinationDirectory, { recursive: true });
-  if (input.platform === "win") {
-    const bytes = yield* fs.readFile(extractedPath);
-    const prepared = yield* Effect.try({
-      try: () => prepareWindowsCuaDriver(bytes, input.arch === "arm64" ? "arm64" : "x64"),
-      catch: (cause) =>
-        new CuaDriverArtifactError({
-          operation: "prepare",
-          platform: input.platform,
-          arch: input.arch,
-          expectedSha256: asset.sha256,
-          actualSha256,
-          cause,
-        }),
-    });
-    yield* fs.writeFile(destinationPath, prepared);
-  } else {
-    yield* fs.copyFile(extractedPath, destinationPath);
-  }
+  // Preserve the upstream Windows signature. The embedded host suppresses
+  // console creation itself when the parent has no console.
+  yield* fs.copyFile(extractedPath, destinationPath);
   yield* fs.copyFile(
     path.join(yield* RepoRoot, "third_party/cua-driver/LICENSE.md"),
     path.join(destinationDirectory, "LICENSE.md"),
   );
-  if (input.platform !== "win") yield* fs.chmod(destinationPath, 0o755);
+  if (platform !== "win") yield* fs.chmod(destinationPath, 0o755);
 });
 
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
@@ -3489,10 +3475,7 @@ export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (inp
   readonly verbose: boolean;
 }) {
   if (input.platform !== "linux") return;
-  // The helper links against the host's libsecret, so it can only be built on
-  // Linux; the build script is a no-op elsewhere. A Linux artifact from another
-  // host would ship without it and every v11 cookie import would report the
-  // keyring as unavailable, so refuse rather than package that silently.
+  // The helper links host libsecret and only builds on Linux; reject cross-host packaging that would silently omit it.
   const hostPlatform = yield* HostProcess.Platform;
   if (hostPlatform !== "linux") {
     return yield* new LinuxBrowserSecretHostError({ hostPlatform });
@@ -3511,6 +3494,31 @@ export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (inp
       { cwd: input.repoRoot },
     ),
     { label: "build Linux browser secret helper", verbose: input.verbose },
+  );
+});
+
+export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-apple-speech.mjs"),
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(input.stageResourcesDir, "apple-speech", "t3-apple-speech"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS Apple Speech helper", verbose: input.verbose },
   );
 });
 
@@ -3776,11 +3784,7 @@ export const assertDesktopUpdatePublishConfiguration = Effect.fn(
   readonly mockUpdates: boolean;
   readonly version?: string;
 }) {
-  if (
-    input.platform === "linux" ||
-    input.mockUpdates ||
-    (input.version !== undefined && isDesktopPreviewVersion(input.version))
-  )
+  if (input.mockUpdates || (input.version !== undefined && isDesktopPreviewVersion(input.version)))
     return;
   if (yield* resolveGitHubPublishConfig(input.updateChannel)) return;
 
@@ -3816,13 +3820,9 @@ export const assertNightlySourceVersions = Effect.fn("assertNightlySourceVersion
   }
 });
 
-// Pull request builds (`-pr.<n>.`) and the maintainers' preview train
-// (`-preview.<date>.<run>`) are downloaded by hand and never through an
-// updater. Building them without a publish config means electron-builder
-// emits no `latest*.yml`/`nightly*.yml` manifests or blockmaps for them and
-// the app ships without `app-update.yml`, so neither a stable nor a nightly
-// install can be pointed at one of these releases, and the build itself
-// reports that no update feed is configured instead of polling.
+// PR and maintainer preview builds are manual downloads without publish configuration.
+// Omit updater manifests, blockmaps, and app-update.yml so stable/nightly clients cannot
+// consume them, and report that no update feed is configured.
 export function isDesktopPreviewVersion(version: string): boolean {
   return /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version);
 }
@@ -3851,9 +3851,7 @@ export function resolveMockUpdateServerUrl(mockUpdateServerPort: number | undefi
   return `http://localhost:${mockUpdateServerPort ?? 3000}`;
 }
 
-// Electron Builder detects pnpm from npm_config_user_agent, whose value uses
-// user-agent syntax (pnpm/11.10.0) rather than packageManager syntax
-// (pnpm@11.10.0).
+// electron-builder reads user-agent syntax (pnpm/version), not packageManager syntax (pnpm@version).
 export function resolvePackageManagerUserAgent(packageManager: string): string {
   const trimmed = packageManager.trim();
   const versionSeparator = trimmed.lastIndexOf("@");
@@ -3898,6 +3896,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const buildConfig: Record<string, unknown> = {
+    afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     // Squirrel.Mac validates updates against the installed app's signing identity.
     // Keep the original bundle ID so existing Nightly installs can update.
     appId: platform === "mac" ? DESKTOP_APP_ID : resolveTritonAiDesktopIdentity(version).appId,
@@ -3905,6 +3904,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     extraMetadata: { name: resolveTritonAiDesktopIdentity(version).packageName },
     artifactName: "TritonAI-Harness-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
+    // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
+    // binary as Node, and that mode still accepts inspector flags.
+    electronFuses: {
+      enableNodeCliInspectArguments: false,
+      // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
+      resetAdHocDarwinSignature: platform === "mac" && !signed,
+    },
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
       ...(platform === "mac"
@@ -3917,27 +3923,22 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     directories: {
       buildResources: "apps/desktop/resources",
     },
-    // Windows ships the server tree in its hand-packed sidecar. macOS unpacks the
-    // Harness-owned dependency tree that verified production-plugin snapshots link at runtime.
-    ...(platform === "mac" ? { asarUnpack: [...MAC_ASAR_UNPACK] } : {}),
-    // Smart unpack extracts entire native packages, including JavaScript and
-    // metadata. Windows keeps those files archived so native dependencies do
-    // not inflate the loose-file count and slow NSIS installation.
+    // macOS and Linux plugin snapshots link to the unpacked dependency tree. Windows keeps the
+    // server in its own archive and disables smart unpack to limit loose installer files.
     ...(platform === "win"
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
-      : {}),
+      : { asarUnpack: [...POSIX_ASAR_UNPACK] }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
-  // A missing `publish` makes electron-builder infer a GitHub feed from
-  // GH_TOKEN/GITHUB_TOKEN. The staged app has no repository to resolve it
-  // against, so writing update manifests then crashes on a null config.
+  // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
@@ -3967,12 +3968,22 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
           "TritonAI Harness connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+        NSCalendarsUsageDescription:
+          "Commands you run in TritonAI Harness may need access to your calendars.",
+        NSCalendarsFullAccessUsageDescription:
+          "Commands you run in TritonAI Harness may need to read and write your calendar events.",
+        NSCalendarsWriteOnlyAccessUsageDescription:
+          "Commands you run in TritonAI Harness may need to add events to your calendars.",
         NSMicrophoneUsageDescription:
           "TritonAI Harness uses the microphone for voice dictation and commands run by terminals and coding agents.",
         NSScreenCaptureUsageDescription:
           "TritonAI Harness captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
           "TritonAI Harness lets commands run by terminals and coding agents use the camera.",
+        NSAppleEventsUsageDescription:
+          "TritonAI Harness lets commands run by terminals and coding agents control other apps.",
+        NSSpeechRecognitionUsageDescription:
+          "TritonAI Harness transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -4011,15 +4022,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
-      // Give the themed installer its own Finder volume name. Finder caches
-      // DMG window backgrounds by volume name, so reusing a generic name can
-      // make a newly built background look unchanged during testing.
+      // Finder caches DMG backgrounds by volume name; give each installer its own.
       title: `${resolveDesktopProductName(version)} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,
       window: {
         width: 640,
-        // The DMG backend derives bounds from the image, including Finder's
-        // 32px title bar. Keep the last 32px of the artwork free of content.
+        // DMG bounds include Finder's 32px title bar; keep that artwork strip clear.
         height: 432,
       },
       contents: [
@@ -4032,19 +4040,18 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   }
 
   if (platform === "linux") {
-    // electron-builder 26 defaults to its legacy AppImage runtime, which
-    // dynamically loads the system libfuse2 library. Pin the static runtime so
-    // the AppImage also launches on distributions that only provide FUSE 3.
+    // Pin the static AppImage runtime so hosts with only FUSE 3 do not need libfuse2.
     buildConfig.toolsets = { appimage: "1.0.3" };
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
       target: target === "AppImage" ? [target, "deb"] : [target],
       executableName: resolveTritonAiDesktopIdentity(version).packageName,
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: "UC San Diego <dbalders@users.noreply.github.com>",
       protocols: [
         {
           name: TRITONAI_APP_BASE_NAME,
@@ -4054,18 +4061,26 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ],
       desktop: {
         entry: {
+          // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
           StartupWMClass: resolveTritonAiDesktopIdentity(version).packageName,
         },
       },
     };
+    // electron-updater replaces an installed AppImage in place only when its name has no x.y.z version.
+    if (buildConfig.publish) {
+      buildConfig.appImage = {
+        artifactName:
+          updateChannel === "nightly"
+            ? "TritonAI-Harness-Nightly-${arch}.${ext}"
+            : "TritonAI-Harness-${arch}.${ext}",
+      };
+    }
     buildConfig.deb = {
       // FPM runs outside the staged app directory, so source paths must be absolute.
       fpm: [
-        `${path.join(repoRoot, "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml")}=/usr/share/metainfo/com.t3tools.t3code.metainfo.xml`,
-        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/t3code/copyright`,
+        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/${resolveTritonAiDesktopIdentity(version).packageName}/copyright`,
       ],
-      // Debian 13 and Ubuntu 24.04 renamed some for 64-bit time; the old name
-      // is the fallback for older releases.
+      // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
       depends: [
         "libasound2t64 | libasound2",
         "libatspi2.0-0t64 | libatspi2.0-0",
@@ -4094,13 +4109,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const winConfig: Record<string, unknown> = {
       target: [target],
       icon: "icon.ico",
-      // Smart App Control validates unpacked native addons independently from
-      // the signed desktop executable. Extend release signing to every native
-      // Windows library that Electron or the server sidecar loads at runtime.
+      // Smart App Control validates unpacked native libraries independently; sign them too.
       signExts: [".node", ".dll"],
-      // Resource editing applies the product metadata and icon independently
-      // of code signing. Disabling it for local unsigned builds leaves the
-      // packaged executable with Electron's stock icon.
+      // Resource editing sets product icons even when code signing is disabled.
       signAndEditExecutable: true,
     };
     if (signed && (yield* HostProcess.Platform) === "win32") {
@@ -4191,9 +4202,7 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   }
 });
 
-// The desktop app verifies the digest inside the distro before extracting, and
-// the digest also names the extracted runtime's cache directory, so it must be
-// computed from the exact bytes that ship.
+// The digest verifies extraction and names the cache; hash the exact archive bytes that ship.
 export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(function* (input: {
   readonly sourceArchivePath: string;
   readonly archivePath: string;
@@ -4220,9 +4229,7 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
   );
 });
 
-// Mirrors cliArchiveStem in scripts/build-cli-archive.ts (which imports from
-// this module, so it cannot be imported here). WSL runs the same CPU arch as
-// the Windows host.
+// Match cliArchiveStem without its circular import. WSL uses the Windows host's architecture.
 export const wslRuntimeArchiveStem = (version: string, arch: typeof BuildArch.Type): string =>
   `t3-${version}-linux-${arch}`;
 
@@ -4239,10 +4246,7 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // Native addons are unpacked only when they are Windows PE ("MZ") binaries.
-  // Signed builds Authenticode-sign every unpacked .node file, which fails on
-  // the darwin and linux prebuilds some packages (node-pty) ship alongside
-  // their win32 ones. The Windows primary never loads those, so they stay packed.
+  // Unpack/sign only Windows PE addons; packages also carry foreign prebuilds that Authenticode cannot sign.
   const unpackGlobs: string[] = [...WINDOWS_SERVER_ASAR_UNPACK_GLOBS];
   for (const entry of yield* fs.readDirectory(input.sourceDir, { recursive: true })) {
     if (!entry.endsWith(".node")) continue;
@@ -4265,8 +4269,7 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
       createPackageWithOptions(input.sourceDir, input.asarPath, {
         dot: true,
         unpack: `{${unpackGlobs.join(",")}}`,
-        // glob 13 (via @electron/asar 4) matches `ignore` relative to `cwd`,
-        // not against the absolute paths it crawls, so anchor it at the source.
+        // glob 13 (@electron/asar 4) resolves ignores against cwd; anchor them at the source.
         globOptions: {
           cwd: input.sourceDir,
           ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch),
@@ -4344,8 +4347,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
       patchedDependencies: sidecarPatchedDependencies,
       overrides: input.overrides,
     }),
-    // The tree gets packed into server.asar, which cannot carry pnpm's
-    // symlink/junction layout, so install a physical, hoisted node_modules.
+    // server.asar cannot carry pnpm symlinks or junctions; install physical hoisted dependencies.
     nodeLinker: "hoisted" as const,
   };
   const sidecarWorkspaceConfigString = yield* encodeStageWorkspaceConfig(sidecarWorkspaceConfig);
@@ -4418,6 +4420,45 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
   }
 
   return count;
+});
+
+const countManifestBackedServerCacheFiles = Effect.fn(
+  "desktopArtifact.countManifestBackedServerCacheFiles",
+)(function* (resourcesDir: string, asarPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cacheDir = path.join(resourcesDir, "server-compile-cache");
+  const serialized = yield* fs.readFileString(path.join(cacheDir, "manifest.json"));
+  const manifest = yield* decodePreparedServerCacheManifest(serialized);
+  if (manifest.entries.length === 0) return 0;
+  const files = new Set<string>();
+  const modules = new Set<string>();
+  for (const entry of manifest.entries) {
+    if (
+      !/^[a-f0-9]{8}$/.test(entry.file) ||
+      !/^server\.asar\/apps\/server\/dist\/[^/\\]+\.mjs$/.test(entry.module) ||
+      files.has(entry.file) ||
+      modules.has(entry.module)
+    )
+      return 0;
+    const module = yield* Effect.try({
+      try: () =>
+        statFile(asarPath, path.join(...entry.module.slice("server.asar/".length).split("/"))),
+      catch: (cause) =>
+        new WindowsPackagedPayloadValidationError({
+          reason: "sidecar-invalid",
+          packagedAppDir: path.dirname(resourcesDir),
+          cause,
+        }),
+    });
+    if (!("size" in module) || (yield* fs.stat(path.join(cacheDir, entry.file))).type !== "File")
+      return 0;
+    files.add(entry.file);
+    modules.add(entry.module);
+  }
+  // Only the manifest and its unique, existing server-module cache files get
+  // an allowance. Unexpected cache files still count against the original budget.
+  return files.size + 1;
 });
 
 export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
@@ -4555,7 +4596,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const fileLimit = input.fileLimit ?? WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT;
+  const baseFileLimit = input.fileLimit ?? WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT;
   const isFile = (filePath: string) =>
     fs.stat(filePath).pipe(
       Effect.map((stat) => stat.type === "File"),
@@ -4593,9 +4634,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
 
   const unpackedFiles = yield* Effect.try({
     try: () => {
-      // @electron/asar resolves entry names using the host path separator.
-      // POSIX separators work on Linux/macOS but fail on Windows even when the
-      // entry is present in the archive.
+      // @electron/asar requires host separators even for archive entry names.
       statFile(asarPath, path.join("apps", "server", "dist", "bin.mjs"));
       if (input.managedPluginRuntimeVersion !== undefined) {
         const runtime = decodePluginRuntimeManifest(
@@ -4720,8 +4759,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
       );
     }
     const members = parseWslRuntimeArchiveMembers(listing.stdout);
-    // A release archive unpacks to one directory named after its stem; the
-    // desktop app's WSL install script relies on that layout to find `t3`.
+    // The WSL installer finds t3 under the archive's single stem-named directory.
     const stem = wslRuntimeArchiveStem(input.appVersion, input.targetArch);
     const topLevel = new Set(members.map((member) => member.split("/")[0]));
     if (topLevel.size !== 1 || !topLevel.has(stem)) {
@@ -4757,6 +4795,11 @@ export const validateWindowsPackagedPayload = Effect.fn(
   }
 
   const fileCount = yield* countPayloadFiles(packagedAppDir);
+  const preparedCacheFileCount = yield* countManifestBackedServerCacheFiles(
+    resourcesDir,
+    asarPath,
+  ).pipe(Effect.orElseSucceed(() => 0));
+  const fileLimit = baseFileLimit + preparedCacheFileCount;
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",
@@ -4781,7 +4824,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   });
 
   yield* Effect.log(
-    `[desktop-artifact] Validated Windows payload structure (${String(fileCount)} files, ${String(unpackedFiles.length)} sidecar natives); runtime checks: Windows primary ${windowsPrimaryNativeLoad}, server sidecar ${sidecarSelfContainment}.`,
+    `[desktop-artifact] Validated Windows payload structure (${String(fileCount)} files including ${String(preparedCacheFileCount)} manifest-backed cache files, ${String(unpackedFiles.length)} sidecar natives); runtime checks: Windows primary ${windowsPrimaryNativeLoad}, server sidecar ${sidecarSelfContainment}.`,
   );
   return {
     packagedAppDir,
@@ -4789,6 +4832,70 @@ export const validateWindowsPackagedPayload = Effect.fn(
     unpackedFiles,
     runtimeChecks: { windowsPrimaryNativeLoad, sidecarSelfContainment },
   } as const;
+});
+
+export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAppMissingError>()(
+  "MacPackagedAppMissingError",
+  { stageDistDir: Schema.String },
+) {
+  override get message(): string {
+    return `Expected electron-builder to leave a packaged .app with Contents/Resources/app.asar under ${this.stageDistDir}/mac*.`;
+  }
+}
+
+export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
+  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const asarPaths: string[] = [];
+    for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
+      if (!entry.startsWith("mac")) continue;
+      const outputDir = path.join(input.stageDistDir, entry);
+      const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
+      for (const app of apps) {
+        if (app.endsWith(".app")) {
+          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
+        }
+      }
+    }
+    if (asarPaths.length === 0) {
+      return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
+    }
+    for (const asarPath of asarPaths) {
+      yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+    }
+    yield* Effect.log(
+      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+    );
+  },
+);
+
+export class LinuxPackagedAppMissingError extends Schema.TaggedError<LinuxPackagedAppMissingError>()(
+  "LinuxPackagedAppMissingError",
+  { stageDistDir: Schema.String },
+) {
+  override get message(): string {
+    return `Expected electron-builder to leave resources/app.asar under ${this.stageDistDir}/linux*-unpacked.`;
+  }
+}
+
+export const validateLinuxPackagedPayload = Effect.fn(
+  "desktopArtifact.validateLinuxPackagedPayload",
+)(function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const asarPaths = (yield* fs.readDirectory(input.stageDistDir))
+    .filter((entry) => entry.startsWith("linux") && entry.endsWith("-unpacked"))
+    .map((entry) => path.join(input.stageDistDir, entry, "resources/app.asar"));
+  if (asarPaths.length === 0) {
+    return yield* new LinuxPackagedAppMissingError({ stageDistDir: input.stageDistDir });
+  }
+  for (const asarPath of asarPaths) {
+    yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+  }
+  yield* Effect.log(
+    `[desktop-artifact] Validated Linux payload (${String(asarPaths.length)} app bundle(s)).`,
+  );
 });
 
 const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
@@ -4807,7 +4914,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
-  const appVersion = options.version ?? serverPackageJson.version;
+  const appVersion =
+    options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
   yield* assertNightlySourceVersions(appVersion, {
     desktop: desktopPackageJson.version,
     server: serverPackageJson.version,
@@ -4957,12 +5065,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       cause: "Managed production plugins cannot be composed with --skip-build.",
     });
   }
-  if (configuredPluginSource && options.platform !== "mac" && options.platform !== "win") {
-    return yield* new ManagedPluginCompositionBuildError({
-      failure: "unsupported-platform",
-      cause: `Managed production plugins are unsupported for ${options.platform}.`,
-    });
-  }
   const pluginSnapshotRoot = path.join(stageRoot, "plugin-composition-input");
   const pluginBuildInput: {
     readonly composition: ManagedPluginComposition;
@@ -5051,9 +5153,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     }
   }
 
-  // An inlined native loader resolves its prebuilds relative to the bundle and
-  // quietly falls back to a slower pure-JS path, so this fails the build rather
-  // than shipping a silent regression.
+  // Inlined native loaders resolve relative to the bundle and can silently fall back to slower JS; reject them.
   {
     const chunkNames = (yield* fs.readDirectory(distDirs.serverDist)).filter((entry) =>
       entry.endsWith(".mjs"),
@@ -5073,8 +5173,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         packages: [...inlined].sort(),
       });
     }
-    // No regions at all means the scan went blind (marker format changed), not
-    // that the bundle is clean.
+    // Zero regions means the marker scan failed, not that the bundle is clean.
     if (totalRegions === 0) {
       return yield* new InlinedExternalPackageError({
         packages: ["<no module regions found; the bundle scan needs updating>"],
@@ -5223,6 +5322,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  yield* stageAppleSpeech({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
 
   yield* assertPlatformBuildResources(
     options.platform,
@@ -5337,7 +5443,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description: "TritonAI Harness desktop build",
     license: "MIT",
     // Required by the .deb control file.
-    homepage: "https://github.com/dbalders/TritonAI-Harness",
+    homepage: "https://github.com/UCSD/TritonAI-Harness",
     author: "UC San Diego",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
@@ -5474,8 +5580,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     }
   }
   if (options.platform === "linux") {
-    // fpm compresses the .deb with the system xz through tar. Threaded mode
-    // takes seconds on a many-core runner instead of about two minutes.
+    // fpm uses system xz through tar; threading cuts compression time on many-core runners.
     buildEnv.XZ_DEFAULTS = "-T0";
   }
   if (options.platform === "win") {
@@ -5582,6 +5687,19 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     productName: resolveDesktopProductName(appVersion),
   });
 
+  // The probe runs on the host Node, so a cross-arch build skips it.
+  if (
+    options.platform === "linux" &&
+    hostPlatform === "linux" &&
+    options.arch === (yield* HostProcess.Architecture)
+  ) {
+    yield* validateLinuxPackagedPayload({ stageDistDir, verbose: options.verbose });
+  }
+  // x64 builds on arm64 runners; the arm64 check covers the shared JS bundle.
+  if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
+    yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
+  }
+
   if (options.platform === "mac" && options.target === "dmg") {
     yield* buildMacDmg({
       stageDistDir,
@@ -5591,29 +5709,22 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
-  const stageEntries = yield* fs.readDirectory(stageDistDir);
-  yield* fs.makeDirectory(options.outputDir, { recursive: true });
-  const proofPlatform =
-    options.platform === "mac" || options.platform === "win" ? options.platform : null;
-  const compositionOutputPath = proofPlatform
-    ? path.join(options.outputDir, managedPluginProofFileName(proofPlatform, options.arch))
-    : null;
-  const compositionInputPath = proofPlatform
-    ? path.join(options.outputDir, managedPluginProofInputFileName(proofPlatform, options.arch))
-    : null;
-  if (compositionOutputPath) yield* fs.remove(compositionOutputPath, { force: true });
-  if (compositionInputPath) yield* fs.remove(compositionInputPath, { force: true });
+  const compositionOutputPath = path.join(
+    options.outputDir,
+    managedPluginProofFileName(options.platform, options.arch),
+  );
+  const compositionInputPath = path.join(
+    options.outputDir,
+    managedPluginProofInputFileName(options.platform, options.arch),
+  );
+  yield* fs.remove(compositionOutputPath, { force: true });
+  yield* fs.remove(compositionInputPath, { force: true });
 
-  const copiedArtifacts: string[] = [];
-  for (const entry of stageEntries) {
-    const from = path.join(stageDistDir, entry);
-    const stat = yield* fs.stat(from).pipe(Effect.orElseSucceed(() => null));
-    if (!stat || stat.type !== "File") continue;
-
-    const to = path.join(options.outputDir, entry);
-    yield* fs.copyFile(from, to);
-    copiedArtifacts.push(to);
-  }
+  const copiedArtifacts = yield* copyDesktopBuildArtifacts(
+    stageDistDir,
+    options.outputDir,
+    options.target === "dir",
+  );
 
   if (copiedArtifacts.length === 0) {
     return yield* new DesktopBuildNoArtifactsProducedError({
@@ -5667,9 +5778,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   if (pluginComposition) {
-    if (!compositionInputPath) {
-      throw new Error("Managed plugin composition has no supported platform proof target.");
-    }
     const compositionJson = yield* encodeJsonString(pluginComposition);
     yield* fs.writeFileString(compositionInputPath, `${compositionJson}\n`);
   }
@@ -5684,6 +5792,43 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
 ) {
   const repoRoot = yield* RepoRoot;
   return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
+});
+
+export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (
+  stageDistDir: string,
+  outputDir: string,
+  includeDirectories = false,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stageEntries = yield* fs.readDirectory(stageDistDir);
+  yield* fs.makeDirectory(outputDir, { recursive: true });
+
+  const copiedArtifacts: string[] = [];
+  for (const entry of stageEntries) {
+    const from = path.join(stageDistDir, entry);
+    const stat = yield* fs.stat(from).pipe(Effect.orElseSucceed(() => null));
+    if (!stat || (stat.type !== "File" && !(includeDirectories && stat.type === "Directory")))
+      continue;
+
+    const to = path.join(outputDir, entry);
+    // Replace whatever a reused output dir already holds at this path. fs.cp refuses to
+    // overwrite a directory with a file or a file with a directory, and only merges into
+    // an existing directory, so a stale entry of either type must go first.
+    yield* fs.remove(to, { recursive: true, force: true });
+    yield* Effect.tryPromise({
+      try: () =>
+        NodeFSP.cp(from, to, {
+          recursive: true,
+          force: true,
+          verbatimSymlinks: true,
+        }),
+      catch: (cause) => new DesktopBuildArtifactCopyError({ from, to, cause }),
+    });
+    copiedArtifacts.push(to);
+  }
+
+  return copiedArtifacts;
 });
 
 const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {

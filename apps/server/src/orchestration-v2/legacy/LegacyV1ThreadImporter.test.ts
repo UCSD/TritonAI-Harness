@@ -1,30 +1,35 @@
 import { assert, it } from "@effect/vitest";
 import {
-  EventId,
-  ProviderThreadId,
-  ProviderDriverKind,
-  OrchestrationV2ProviderThread,
-  ThreadId,
   ComposerContextId,
+  EventId,
+  MessageId,
+  OrchestrationV2ProviderThread,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
   type OrchestrationMessageContext,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Tracer from "effect/Tracer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as Statement from "effect/sql/Statement";
+import * as Stream from "effect/Stream";
+
 import { listLinkedPullRequestThreads } from "../../pullRequest/linkedThreads.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
-import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
+import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
-import * as Exit from "effect/Exit";
-import * as Statement from "effect/sql/Statement";
 
-const layerDatabase = SqlitePersistence.layerMemory;
+import { layerReaderDatabase, traceSqlRouting } from "../../persistence/testkit/SqliteRouting.ts";
+
+const layerDatabase = layerReaderDatabase;
 const layerEventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(layerDatabase));
 const layerProjectionStoreProvided = ProjectionStore.layer.pipe(Layer.provideMerge(layerDatabase));
 const layerStoresProvided = Layer.mergeAll(
@@ -36,14 +41,14 @@ const layerEventSinkProvided = EventSink.layer.pipe(Layer.provide(layerStoresPro
 const layerImporterProvided = LegacyV1ThreadImporter.layer.pipe(
   Layer.provide(Layer.mergeAll(layerStoresProvided, layerEventSinkProvided)),
 );
-const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
+const layerProjectionReplayProvided = ProjectionReplay.layer.pipe(
   Layer.provide(layerStoresProvided),
 );
 const layerTest = Layer.mergeAll(
   layerStoresProvided,
   layerEventSinkProvided,
   layerImporterProvided,
-  layerProjectionMaintenanceProvided,
+  layerProjectionReplayProvided,
 );
 
 const seedPendingTranscripts = Effect.gen(function* () {
@@ -82,6 +87,72 @@ const seedPendingTranscripts = Effect.gen(function* () {
   yield* importer.reconcileShells;
 });
 
+it.effect("routes shell selectors to readers while imports stay writable", () =>
+  Effect.gen(function* () {
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const sql = yield* SqlClient.SqlClient;
+    const { queries, trace } = traceSqlRouting();
+    yield* seedPendingTranscripts.pipe(trace);
+    const selectors = queries.filter(
+      ({ query }) =>
+        query.includes("FROM projection_threads AS thread") ||
+        query.includes("FROM orchestration_v2_legacy_imports AS legacy_import") ||
+        query.includes("FROM projection_thread_messages AS message"),
+    );
+    assert.lengthOf(selectors, 6);
+    assert.deepEqual([...new Set(selectors.map((row) => row.connection))], ["reader"]);
+    assert.deepEqual(yield* importer.reconcileShells, {
+      importedThreadCount: 0,
+      importedMessageCount: 0,
+    });
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`
+        INSERT INTO projection_threads (
+          thread_id, project_id, title, model_selection_json, runtime_mode,
+          interaction_mode, created_at, updated_at
+        ) VALUES (
+          'thread:uncommitted', 'project:background', 'Uncommitted legacy title',
+          '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+        yield* sql`
+          INSERT INTO projection_thread_messages (
+            message_id, thread_id, role, text, is_streaming, created_at, updated_at
+          ) VALUES (
+            'message:uncommitted', 'thread:uncommitted', 'user', 'Uncommitted preview', 0,
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+          )
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_remove(payload_json, '$.pinnedAt')
+          WHERE thread_id = 'thread:first'
+        `;
+        yield* sql`
+          UPDATE projection_threads SET pinned_at = '2026-01-01T00:00:00.000Z'
+          WHERE thread_id = 'thread:first'
+        `;
+        const result = yield* importer.reconcileShells;
+        assert.deepEqual(result, { importedThreadCount: 2, importedMessageCount: 1 });
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const repaired = yield* projections.getThreadProjection(ThreadId.make("thread:first"));
+        assert.equal(DateTime.formatIso(repaired.thread.pinnedAt!), "2026-01-01T00:00:00.000Z");
+        const imported = yield* projections.getThreadProjection(
+          ThreadId.make("thread:uncommitted"),
+        );
+        assert.equal(imported.messages[0]?.text, "Uncommitted preview");
+        assert.equal(
+          (yield* projections.getThreadProjection(ThreadId.make("thread:uncommitted"))).thread
+            .title,
+          "Uncommitted legacy title",
+        );
+      }),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "keeps hydrating later transcripts after a defect and leaves the failed thread pending",
   () =>
@@ -90,12 +161,16 @@ it.effect(
       const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       yield* seedPendingTranscripts;
-      yield* sql`
-        UPDATE projection_thread_messages SET created_at = '0000-not-a-date'
-        WHERE message_id = 'thread:first:old'
-      `;
 
-      yield* importer.importPendingTranscripts;
+      yield* importer.importPendingTranscripts.pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          return query.includes("FROM projection_thread_messages") &&
+            params.includes("thread:first")
+            ? Effect.die("transcript read failed")
+            : Effect.succeed(statement);
+        }),
+      );
 
       const later = yield* projections.getThreadProjection(ThreadId.make("thread:later"));
       assert.deepStrictEqual(
@@ -118,6 +193,7 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+// regression: #15920 one bad legacy message stopped the server from starting
 it.effect("propagates interruption from transcript reads and retry-marker writes", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -153,54 +229,267 @@ it.effect("propagates interruption from transcript reads and retry-marker writes
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
-  it.effect("uses the created-thread index for startup migration checks", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
-      const statements: string[] = [];
-      const tracer = Tracer.make({
-        span(options) {
-          const span = new Tracer.NativeSpan(options);
-          const end = span.end.bind(span);
-          span.end = (endTime, exit) => {
-            end(endTime, exit);
-            const query = span.attributes.get("db.query.text");
-            if (
-              typeof query === "string" &&
-              query.includes("FROM projection_threads AS thread") &&
-              query.includes("FROM orchestration_events AS event")
-            ) {
-              statements.push(query);
-            }
-          };
-          return span;
+// regression: #427 preserve migration activity, native file stashes and fatal shutdown
+it.effect("preserves newer thread activity while hydrating legacy transcripts", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const events = yield* EventStore.EventStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:legacy-activity");
+    const shellAt = "2026-01-04T00:00:00.000Z";
+    const source = [
+      ["message:activity:1", "user", "2026-01-01T01:00:00.000Z"],
+      ["message:activity:2", "assistant", "2026-01-01T02:00:00.000Z"],
+      ["message:activity:3", "user", "2026-01-02T01:00:00.000Z"],
+      ["message:activity:4", "assistant", "2026-01-02T02:00:00.000Z"],
+    ] as const;
+    yield* sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at
+      ) VALUES (
+        'project:legacy-activity', 'Legacy project', '/tmp/legacy-activity', '[]',
+        '2026-01-01T00:00:00.000Z', ${shellAt}
+      )
+    `;
+    yield* sql`
+      INSERT INTO projection_threads (
+        thread_id, project_id, title, model_selection_json, runtime_mode,
+        interaction_mode, created_at, updated_at
+      ) VALUES (
+        ${threadId}, 'project:legacy-activity', 'Preserved shell',
+        '{"instanceId":"codex","model":"gpt-5.4"}', 'approval-required', 'plan',
+        '2026-01-01T00:00:00.000Z', ${shellAt}
+      )
+    `;
+    for (const [id, role, at] of source) {
+      yield* sql`
+        INSERT INTO projection_thread_messages (
+          message_id, thread_id, role, text, is_streaming, created_at, updated_at
+        ) VALUES (${id}, ${threadId}, ${role}, ${id}, 0, ${at}, ${at})
+      `;
+    }
+    const sourceRows = yield* sql`
+      SELECT * FROM projection_thread_messages WHERE thread_id = ${threadId} ORDER BY message_id
+    `;
+    yield* importer.reconcileShells;
+    const shell = yield* projections.getThread(threadId);
+    assert.deepEqual(shell.updatedAt, DateTime.makeUnsafe(shellAt));
+    assert.deepStrictEqual(
+      (yield* projections.getThreadProjection(threadId)).messages.map((message) => message.id),
+      source.slice(2).map(([id]) => MessageId.make(id)),
+    );
+
+    assert.deepStrictEqual(yield* importer.ensureTranscript(threadId), {
+      importedThreadCount: 1,
+      importedMessageCount: 2,
+    });
+    const readActivity = Effect.gen(function* () {
+      const projection = yield* projections.getThreadProjection(threadId);
+      const [row] = yield* sql<{ readonly scalar: string; readonly payload: string }>`
+        SELECT updated_at AS scalar, json_extract(payload_json, '$.updatedAt') AS payload
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `;
+      return {
+        scalar: row?.scalar,
+        payload: row?.payload,
+        sqlThread: DateTime.formatIso(projection.thread.updatedAt),
+        sqlProjection: DateTime.formatIso(projection.updatedAt),
+      };
+    });
+    const expectedActivity = (at: string) => ({
+      scalar: at,
+      payload: at,
+      sqlThread: at,
+      sqlProjection: at,
+    });
+    assert.deepStrictEqual(yield* readActivity, expectedActivity(shellAt));
+    const hydrated = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(hydrated.thread, shell);
+    assert.deepStrictEqual(
+      hydrated.messages.map((message) => [
+        message.id,
+        DateTime.formatIso(message.createdAt),
+        DateTime.formatIso(message.updatedAt),
+      ]),
+      source.map(([id, , at]) => [id, at, at]),
+    );
+    assert.deepStrictEqual(
+      hydrated.turnItems.map((item) => [
+        item.id,
+        item.ordinal,
+        item.startedAt && DateTime.formatIso(item.startedAt),
+        item.completedAt && DateTime.formatIso(item.completedAt),
+        DateTime.formatIso(item.updatedAt),
+      ]),
+      source.map(([id, , at], index) => [`migration:v1:turn-item:${id}`, index + 1, at, at, at]),
+    );
+    const historyEvents = yield* events.read({ threadId }).pipe(Stream.runCollect);
+    for (const [id, , at] of source) {
+      assert.deepStrictEqual(
+        historyEvents
+          .filter(({ event }) =>
+            [`migration:v1:message:${id}`, `migration:v1:turn-item:${id}`].includes(event.id),
+          )
+          .map(({ event }) => DateTime.formatIso(event.occurredAt)),
+        [at, at],
+      );
+    }
+    assert.deepStrictEqual(yield* importer.ensureTranscript(threadId), {
+      importedThreadCount: 0,
+      importedMessageCount: 0,
+    });
+    assert.deepStrictEqual(yield* events.read({ threadId }).pipe(Stream.runCollect), historyEvents);
+    assert.deepStrictEqual(yield* readActivity, expectedActivity(shellAt));
+    assert.deepStrictEqual(
+      yield* sql`
+        SELECT * FROM projection_thread_messages WHERE thread_id = ${threadId} ORDER BY message_id
+      `,
+      sourceRows,
+    );
+
+    const liveAt = "2026-01-05T00:00:00.000Z";
+    const message = hydrated.messages[0]!;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:legacy-activity:live-message"),
+          type: "message.updated",
+          threadId,
+          occurredAt: DateTime.makeUnsafe(liveAt),
+          payload: { ...message, text: "Live update", updatedAt: DateTime.makeUnsafe(liveAt) },
         },
-      });
+      ],
+    });
+    assert.deepStrictEqual(yield* readActivity, expectedActivity(liveAt));
+    assert.deepEqual(yield* projections.getThread(threadId), {
+      ...shell,
+      updatedAt: DateTime.makeUnsafe(liveAt),
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
 
-      assert.equal(yield* importer.pendingThreadCount.pipe(Effect.withTracer(tracer)), 0);
-      assert.deepStrictEqual(yield* importer.reconcileShells.pipe(Effect.withTracer(tracer)), {
-        importedThreadCount: 0,
-        importedMessageCount: 0,
-      });
-      assert.lengthOf(statements, 2);
-      for (const statement of statements) {
-        const plan = yield* sql.unsafe<{ readonly detail: string }>(
-          `EXPLAIN QUERY PLAN ${statement}`,
-        );
-        assert.match(
-          plan.map((row) => row.detail).join("\n"),
-          /SEARCH event USING INDEX orchestration_events_v2_created_threads_idx \(stream_id=\?\)/,
-        );
-      }
-    }),
-  );
+// regression: #30813 a malformed V1 timestamp stopped the server from starting
+it.effect("imports legacy rows with malformed timestamps and keeps the archive marker", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const malformed = "2026-07-13T14:13:00.3NZ";
+    yield* sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at
+      ) VALUES (
+        'project:malformed', 'Legacy project', '/tmp/legacy-malformed', '[]',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO projection_threads (
+        thread_id, project_id, title, model_selection_json, runtime_mode,
+        interaction_mode, created_at, updated_at, archived_at
+      ) VALUES (
+        'thread:malformed', 'project:malformed', 'Legacy thread',
+        '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+        '2026-07-13T14:00:00.000Z', ${malformed}, ${malformed}
+      )
+    `;
+    yield* sql`
+      INSERT INTO projection_thread_messages (
+        message_id, thread_id, role, text, is_streaming, created_at, updated_at
+      ) VALUES (
+        'message:malformed', 'thread:malformed', 'user', 'Question', 0,
+        ${malformed}, '2026-07-13T14:13:00.000Z'
+      )
+    `;
 
+    assert.deepStrictEqual(yield* importer.reconcileShells, {
+      importedThreadCount: 1,
+      importedMessageCount: 1,
+    });
+    const projection = yield* projections.getThreadProjection(ThreadId.make("thread:malformed"));
+    assert.isNotNull(projection.thread.archivedAt);
+    assert.deepStrictEqual(
+      projection.messages.map((message) => message.text),
+      ["Question"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("caches the absent legacy transcript for a native V2 thread", () =>
+  Effect.gen(function* () {
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:v2-born");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:v2-born"),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: threadId,
+            projectId: ProjectId.make("project:v2-born"),
+            title: "Native V2 thread",
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-6" },
+            createdBy: "user",
+            creationSource: "web",
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: threadId,
+            },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+      ],
+    });
+    const before = yield* projections.getThreadProjection(threadId);
+    let legacyLookups = 0;
+    for (let read = 0; read < 3; read++) {
+      const summary = yield* importer.ensureTranscript(threadId).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, parameters] = statement.compile();
+          if (
+            query.includes("FROM orchestration_v2_legacy_imports") &&
+            parameters[0] === threadId
+          ) {
+            legacyLookups++;
+          }
+          return Effect.succeed(statement);
+        }),
+      );
+      assert.deepStrictEqual(summary, { importedThreadCount: 0, importedMessageCount: 0 });
+    }
+    assert.equal(legacyLookups, 1);
+    assert.deepStrictEqual(yield* projections.getThreadProjection(threadId), before);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
   it.effect("imports lightweight shells, hydrates transcripts, and remains idempotent", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
-      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make("thread:legacy-import");
@@ -594,7 +883,7 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
-      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make("thread:legacy-metadata-upgrade");
@@ -751,21 +1040,25 @@ it.layer(layerTest)("Harness V1 goal continuity", (it) => {
           importedMessageCount: 0,
         });
         yield* importer.ensureTranscript(threadId);
-        yield* (yield* ProjectionMaintenance.ProjectionMaintenanceV2).rebuild;
+        yield* (yield* ProjectionReplay.ProjectionReplay).rebuild;
         assert.deepStrictEqual(
           (yield* projections.getThreadProjection(threadId)).thread.legacyGoal,
           projection.thread.legacyGoal,
         );
         const eventSink = yield* EventSink.EventSinkV2;
         const occurredAt = DateTime.makeUnsafe(at);
-        const nativeOwner = yield* Schema.decodeUnknownEffect(OrchestrationV2ProviderThread)({
+        const nativeOwner = yield* compiledDecodeEffect1({
           id: ProviderThreadId.make("provider-thread:goal-import"),
           driver: ProviderDriverKind.make("codex"),
           providerInstanceId: projection.thread.providerInstanceId,
           providerSessionId: null,
           appThreadId: threadId,
           ownerNodeId: null,
-          nativeThreadRef: { driver: "codex", nativeId: "native:goal-import", strength: "strong" },
+          nativeThreadRef: {
+            driver: "codex",
+            nativeId: "native:goal-import",
+            strength: "strong",
+          },
           nativeConversationHeadRef: null,
           status: "idle",
           firstRunOrdinal: null,
@@ -795,82 +1088,18 @@ it.layer(layerTest)("Harness V1 goal continuity", (it) => {
           (yield* projections.getThreadShell(threadId))?.goal,
           projection.thread.legacyGoal,
         );
-        const nativeGoal = { objective: "Explicit native replacement", status: "paused" as const };
+        const nativeGoal = {
+          objective: "Explicit native replacement",
+          status: "paused" as const,
+        };
         yield* updateOwner({ ...nativeOwner, goal: nativeGoal, legacyGoalSuperseded: true });
         assert.deepStrictEqual((yield* projections.getThreadShell(threadId))?.goal, nativeGoal);
         yield* updateOwner({ ...nativeOwner, goal: null, legacyGoalSuperseded: true });
         assert.isNull((yield* projections.getThreadShell(threadId))?.goal);
-        yield* (yield* ProjectionMaintenance.ProjectionMaintenanceV2).rebuild;
+        yield* (yield* ProjectionReplay.ProjectionReplay).rebuild;
         assert.isNull((yield* projections.getThreadShell(threadId))?.goal);
       }),
   );
 });
 
-it.layer(layerTest)("LegacyV1ThreadImporter transcript lookup", (it) => {
-  it.effect("finds imported messages on the V2 thread index, past the thread's V1 events", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
-      const threadId = ThreadId.make("thread:legacy-lookup");
-      yield* sql`
-        INSERT INTO projection_projects (
-          project_id, title, workspace_root, default_model_selection_json, scripts_json,
-          created_at, updated_at, deleted_at
-        ) VALUES (
-          'project:legacy-lookup', 'Legacy project', '/tmp/legacy-lookup',
-          '{"instanceId":"codex","model":"gpt-5.4"}', '[]',
-          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
-        )
-      `;
-      yield* sql`
-        INSERT INTO projection_threads (
-          thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
-          created_at, updated_at
-        ) VALUES (
-          ${threadId}, 'project:legacy-lookup', 'Migrated conversation',
-          '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default',
-          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
-        )
-      `;
-      yield* sql`
-        INSERT INTO projection_thread_messages (
-          message_id, thread_id, role, text, is_streaming, created_at, updated_at
-        ) VALUES (
-          'message:legacy-lookup:1', ${threadId}, 'user', 'Question', 0,
-          '2026-01-01T01:00:00.000Z', '2026-01-01T01:00:00.000Z'
-        )
-      `;
-      yield* importer.reconcileShells;
-
-      const statements: string[] = [];
-      const tracer = Tracer.make({
-        span(options) {
-          const span = new Tracer.NativeSpan(options);
-          const end = span.end.bind(span);
-          span.end = (endTime, exit) => {
-            end(endTime, exit);
-            const query = span.attributes.get("db.query.text");
-            if (
-              typeof query === "string" &&
-              /^\s*SELECT event_id\s+FROM orchestration_events/.test(query)
-            ) {
-              statements.push(query);
-            }
-          };
-          return span;
-        },
-      });
-      yield* importer.ensureTranscript(threadId).pipe(Effect.withTracer(tracer));
-
-      assert.lengthOf(statements, 1);
-      const plan = yield* sql.unsafe<{ readonly detail: string }>(
-        `EXPLAIN QUERY PLAN ${statements[0]}`,
-        [threadId, "migration:v1:message:%"],
-      );
-      assert.match(
-        plan.map((row) => row.detail).join("\n"),
-        /USING INDEX idx_orchestration_events_agent_stream_sequence \(stream_id=\?\)/,
-      );
-    }),
-  );
-});
+const compiledDecodeEffect1 = Schema.decodeEffect(OrchestrationV2ProviderThread);

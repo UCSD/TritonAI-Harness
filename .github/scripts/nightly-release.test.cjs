@@ -10,6 +10,7 @@ test("publication rejects stable tags, other repositories, and non-default branc
     tag: "v0.3.4-nightly.20260912.1",
   };
   assertNightlyPublication(valid);
+  assertNightlyPublication({ ...valid, repository: "UCSD/TritonAI-Harness" });
   for (const tag of [
     "v0.3.4",
     "0.3.4",
@@ -19,7 +20,13 @@ test("publication rejects stable tags, other repositories, and non-default branc
   ])
     assert.throws(() => assertNightlyPublication({ ...valid, tag }));
   assert.throws(() => assertNightlyPublication({ ...valid, ref: "refs/heads/test" }));
-  assert.throws(() => assertNightlyPublication({ ...valid, repository: "pingdotgg/t3code" }));
+  for (const repository of [
+    "pingdotgg/t3code",
+    "UCSD/UCSD-Skills-Library",
+    "ucsd-evil/TritonAI-Harness",
+    "UCSD/TritonAI-Harness-fork",
+  ])
+    assert.throws(() => assertNightlyPublication({ ...valid, repository }));
 });
 
 function fixture(eventName, inputs = {}) {
@@ -63,23 +70,29 @@ test("manual proof builds without publishing; manual publication is explicit", a
   assert.equal(publish.outputs.stable_version, "0.3.3");
 });
 
-test("schedule is opt-in and skips the latest published nightly source", async () => {
-  const disabled = fixture("schedule");
-  disabled.enabled = "";
-  await resolveNightly(disabled);
-  assert.equal(disabled.outputs.build, "false");
+test("scheduled nightly skips only when both Harness and Plugins commits are unchanged", async () => {
+  const pluginsHead = "b".repeat(40);
   const unchanged = fixture("schedule");
   unchanged.github.paginate = async () => [
     {
-      tag_name: "v0.3.4-nightly.20260911.1",
+      tag_name: "v0.3.4-nightly.20260912.1",
       prerelease: true,
       draft: false,
-      published_at: "2026-09-11T08:17:00Z",
+      published_at: "2026-09-12T08:17:00Z",
+      body: `Plugins commit: ${"1".repeat(40)}\n\nSource commit: ${unchanged.context.sha}\nPlugins commit: ${pluginsHead}`,
     },
   ];
+  unchanged.github.rest.repos.getCommit = async ({ repo }) => ({
+    data: { sha: repo === "TritonAI-Plugins" ? pluginsHead : unchanged.context.sha },
+  });
   await resolveNightly(unchanged);
   assert.equal(unchanged.outputs.build, "false");
-  const changed = fixture("schedule");
-  await resolveNightly(changed);
-  assert.equal(changed.outputs.build, "true");
+
+  const pluginsMoved = fixture("schedule");
+  pluginsMoved.github.paginate = unchanged.github.paginate;
+  pluginsMoved.github.rest.repos.getCommit = async ({ repo }) => ({
+    data: { sha: repo === "TritonAI-Plugins" ? "c".repeat(40) : pluginsMoved.context.sha },
+  });
+  await resolveNightly(pluginsMoved);
+  assert.equal(pluginsMoved.outputs.build, "true");
 });

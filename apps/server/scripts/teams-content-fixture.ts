@@ -1,14 +1,10 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalConsole:off preferSchemaOverJson:off - dev-only launcher; plain Node around one Effect server program.
 /**
- * Synthetic Teams content fixture: the real Harness server (HTTP + WebSocket routes, orchestration,
- * TeamProjectService, TeamStorageService) with only the campus account service, Microsoft sign-in,
- * SharePoint/Graph, and the agent replaced by local synthetic stand-ins. Stop it by sending SIGTERM
- * to the printed pid; that stops the server, its provider processes, and the web dev server.
- *
- *   T3_TEAMS_CONTENT_FIXTURE=1 node apps/server/scripts/teams-content-fixture.ts start \
- *     --home-dir <new absolute dir> --port <server port> --web-port <web port> [--no-web]
- *   node apps/server/scripts/teams-content-fixture.ts control --home-dir <dir> <action> [args]
+ * The real Harness server with synthetic campus, Microsoft, SharePoint, and agent stand-ins.
+ * T3_TEAMS_CONTENT_FIXTURE=1 node apps/server/scripts/teams-content-fixture.ts start --home-dir <new dir> --port <port> --web-port <port> [--no-web]
+ * node apps/server/scripts/teams-content-fixture.ts control --home-dir <dir> <action> [args]
+ * Send SIGTERM to the printed pid to stop the server, its providers, and the web dev server.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -185,6 +181,7 @@ async function start(flags: Map<string, string | true>) {
     { ServerConfig },
     NodeRuntime,
     NodeServices,
+    NodeCrypto,
     NetService,
     Effect,
     Layer,
@@ -196,6 +193,7 @@ async function start(flags: Map<string, string | true>) {
     import("../src/config.ts"),
     import("@effect/platform-node/NodeRuntime"),
     import("@effect/platform-node/NodeServices"),
+    import("@effect/platform-node/NodeCrypto"),
     import("@t3tools/shared/Net"),
     import("effect/Effect"),
     import("effect/Layer"),
@@ -303,6 +301,7 @@ async function start(flags: Map<string, string | true>) {
         mode: Option.some("web" as const),
         port: Option.some(port),
         host: Option.some("127.0.0.1"),
+        lan: Option.some(false),
         baseDir: Option.some(layout.baseDir),
         cwd: Option.some(layout.workspace),
         devUrl:
@@ -323,7 +322,7 @@ async function start(flags: Map<string, string | true>) {
       Effect.provideService(ServerConfig, { ...config, shellEnvironmentPrepared: true }),
       Effect.provideService(ServerTeamServices, teamServices),
     );
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer)));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)));
   NodeRuntime.runMain(program);
 }
 

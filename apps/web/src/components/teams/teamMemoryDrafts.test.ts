@@ -341,7 +341,7 @@ describe("team memory in drafts", () => {
     inheritDraftTeamReferences(edit, ["saved-reference"]);
     insert(reference("new-reference", edit));
     const moved = prompt(edit);
-    useComposerDraftStore.getState().moveComposerPromptAndImages(edit, thread);
+    useComposerDraftStore.getState().moveComposerContent(edit, thread);
     moveDraftTeamMemory(edit, thread);
     expect(draftTeamReferenceIds(thread, moved)).toEqual(["saved-reference", "new-reference"]);
     expect(draftTeamReferenceIds(edit, "")).toEqual([]);

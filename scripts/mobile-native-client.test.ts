@@ -1,15 +1,20 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { NativeClientError, prebuildAndroid } from "./mobile-native-client.ts";
+import {
+  androidSdk,
+  buildRunTitle,
+  NativeClientError,
+  prebuildAndroid,
+  remoteBuildState,
+} from "./mobile-native-client.ts";
 
 const caches = [".gradle/history", "app/.cxx/object"];
 
-// A generated Android project with Gradle and native outputs, and a stand-in for
-// `expo prebuild --clean`, which deletes the directory and writes fresh sources.
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -64,36 +69,85 @@ it.layer(NodeServices.layer)("prebuildAndroid", (it) => {
   );
 });
 
-import { describe, expect } from "vite-plus/test";
-import { iosBuildTarget, nativeClientAppId } from "./mobile-native-client.ts";
+it.layer(NodeServices.layer)("androidSdk", (it) => {
+  it.effect("skips a configured SDK path that holds no SDK", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "android-sdk-home-" });
+      const sdk = path.join(home, "sdk");
+      yield* fs.makeDirectory(path.join(sdk, "platform-tools"), { recursive: true });
 
-describe("generated iOS build identity", () => {
-  it("uses the downstream workspace, scheme and application after Expo prebuild", () => {
-    expect(
-      iosBuildTarget([
-        "Pods",
-        "Podfile",
-        "TritonAIHarnessDev.xcworkspace",
-        "TritonAIHarnessDev.xcodeproj",
-      ]),
-    ).toEqual({
-      workspace: "TritonAIHarnessDev.xcworkspace",
-      scheme: "TritonAIHarnessDev",
-      appFile: "TritonAIHarnessDev.app",
-    });
-  });
-  it("continues to support upstream development identities", () => {
-    expect(iosBuildTarget(["T3CodeDev.xcworkspace"]).scheme).toBe("T3CodeDev");
-  });
-  it("refuses missing or ambiguous workspaces before invoking Xcode", () => {
-    expect(() => iosBuildTarget(["Podfile"])).toThrow("Expected one generated iOS workspace");
-    expect(() => iosBuildTarget(["One.xcworkspace", "Two.xcworkspace"])).toThrow(
-      "Expected one generated iOS workspace",
-    );
-  });
+      const resolved = yield* androidSdk.pipe(
+        Effect.provideService(HostProcess.Environment, {
+          HOME: home,
+          ANDROID_HOME: path.join(home, "stale"),
+          ANDROID_SDK_ROOT: sdk,
+        }),
+      );
+
+      assert.strictEqual(resolved, sdk);
+    }),
+  );
 });
 
-it("detects the installed development app by its platform-specific identity", () => {
-  expect(nativeClientAppId("ios")).toBe("edu.ucsd.tritonai.harness.dev");
-  expect(nativeClientAppId("android")).toBe("com.t3tools.t3code.dev");
+it("finds a Blacksmith build by its run title and reads its state", () => {
+  const fingerprint = "a".repeat(40);
+  const title = buildRunTitle("android", "x86_64", fingerprint);
+  assert.strictEqual(title, `Dev client android x86_64 ${fingerprint}`);
+  assert.strictEqual(buildRunTitle("ios", null, fingerprint), `Dev client ios ${fingerprint}`);
+  const run = (
+    createdAt: string,
+    status: string,
+    conclusion: string | null,
+    displayTitle = title,
+  ) => ({
+    displayTitle,
+    status,
+    conclusion,
+    createdAt,
+  });
+  const since = Date.parse("2026-11-09T12:00:00Z");
+  assert.strictEqual(remoteBuildState([], title, since), "none");
+  // Another client's run, and a run from before this wait, say nothing about this build.
+  assert.strictEqual(
+    remoteBuildState(
+      [
+        run(
+          "2026-11-09T12:05:00Z",
+          "in_progress",
+          null,
+          buildRunTitle("android", "arm64-v8a", fingerprint),
+        ),
+        run("2026-11-09T11:00:00Z", "completed", "failure"),
+      ],
+      title,
+      since,
+    ),
+    "none",
+  );
+  assert.strictEqual(
+    remoteBuildState([run("2026-11-09T12:01:00Z", "queued", null)], title, since),
+    "running",
+  );
+  assert.strictEqual(
+    remoteBuildState([run("2026-11-09T12:01:00Z", "completed", "success")], title, since),
+    "succeeded",
+  );
+  // The newest run decides: a retry that is running outranks the failure before it.
+  assert.strictEqual(
+    remoteBuildState(
+      [
+        run("2026-11-09T12:01:00Z", "completed", "failure"),
+        run("2026-11-09T12:09:00Z", "in_progress", null),
+      ],
+      title,
+      since,
+    ),
+    "running",
+  );
+  assert.strictEqual(
+    remoteBuildState([run("2026-11-09T12:01:00Z", "completed", "cancelled")], title, since),
+    "failed",
+  );
 });

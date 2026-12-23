@@ -1,22 +1,9 @@
 import { getManagedCodexSettings } from "../managedPolicy.ts";
 /**
- * DailyMemory - writes this device's daily notes into the general memory
- * vault, and keeps the Codex memory skill in step with the Memory setting.
- *
- * The summarizer remembers the last day it finished. On startup, every hour,
- * and when Memory is turned on, it summarizes each finished day after that
- * one, oldest first, and records each day only after its note is written. A
- * run that stops halfway resumes at the first unfinished day. Days without
- * thread activity or inbox notes are recorded without calling the model.
- *
- * Once every finished day is done, today's note is written too, and rewritten
- * at most every four hours while there is new activity. It stays partial until
- * the day ends and the final pass replaces it.
- *
- * Each check then runs the team pass (`teamDailyPass.ts`) on the same rhythm,
- * for work in projects linked to a team. It never reads the personal vault and
- * has its own lock, so a slow personal summary doesn't hold back a thread
- * someone chose not to share.
+ * Summarize finished days oldest first and checkpoint only after writing; retry unfinished work.
+ * Skip empty days. Update today at most every four hours, then replace its note after the day ends.
+ * Keep the Codex memory skill in sync. The team pass (teamDailyPass.ts) runs last under its own
+ * lock and never reads the personal vault, so a slow summary doesn't delay a withdrawal.
  */
 import {
   type ServerMemoryStatus,
@@ -372,7 +359,9 @@ const resolveProjectNoteNames = Effect.fn("memory.resolveProjectNoteNames")(func
   return names;
 });
 
-/** @public Service construction is part of the canonical Effect module API. */
+/**
+ * @public
+ */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettingsService;

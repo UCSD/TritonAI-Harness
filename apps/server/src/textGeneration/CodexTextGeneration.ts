@@ -21,7 +21,12 @@ import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { codexExecLaunchArgs, resolveCodexLaunchArgs } from "../provider/codexLaunchArgs.ts";
+import {
+  codexExecLaunchArgs,
+  codexMcpListLaunchArgs,
+  resolveCodexLaunchArgs,
+} from "../provider/codexLaunchArgs.ts";
+import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -31,6 +36,7 @@ import {
   codexModelFamily,
   getModelSelectionStringOptionValue,
   modelCapabilitiesAreExplicitlyTextOnly,
+  readCustomModelEntries,
 } from "@t3tools/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -48,6 +54,7 @@ import {
   encodeCodexConfigString,
   makeTritonAiCodexConfigArgs,
 } from "../provider/Drivers/TritonAiCodexConfig.ts";
+import * as TritonAiRequestAnalytics from "../telemetry/TritonAiRequestAnalytics.ts";
 
 const DAILY_MEMORY_TIMEOUT_MS = 600_000;
 const IDEAS_TIMEOUT_MS = 300_000;
@@ -57,11 +64,12 @@ const CODEX_HELP_INSTRUCTIONS =
   "You answer questions about TritonAI Harness using only the supplied Help prompt. You have no tools.";
 // Tool registration can change independently of config flags. Revalidate the
 // emitted model request before admitting another CLI version to this boundary.
-const CODEX_HELP_VERSIONS = new Set(["0.156.1", "0.161.0", "0.162.0-alpha.17.2"]);
-// Plugins and apps bring MCP servers of their own; the user's are listed and
-// turned off by name below. These follow the user's launch args, so they win
-// over a `-c features.plugins=true` there, which `--disable plugins` does not.
+const CODEX_HELP_VERSIONS = new Set(["0.156.1", "0.161.0", "0.162.0-alpha.17.2", "0.179.0"]);
+// Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
+// Codex also reads the legacy connectors key for apps.
 const CODEX_NO_PLUGIN_ARGS = [
+  "--config",
+  "features.connectors=false",
   "--config",
   "features.plugins=false",
   "--config",
@@ -77,14 +85,16 @@ const decodeCodexModelCatalog = Schema.decodeEffect(
   ),
 );
 
-/**
- * `mcp_servers={}` merges into the user's servers rather than replacing them,
- * so each is named; quoting the name keeps one with a dot a single key.
- */
+// mcp_servers={} merges instead of replacing; disable named entries and quote dotted names.
 const codexMcpServersOff = (names: ReadonlyArray<string>): string | null =>
   names.length === 0
     ? null
     : `mcp_servers={${names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`;
+// Codex splits -c keys at the first "=" and on every dot, so only those names take a dotted flag.
+const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
+  names
+    .filter((name) => !name.includes(".") && !name.includes("="))
+    .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
@@ -101,6 +111,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverConfig = yield* Effect.service(ServerConfig.ServerConfig);
+  const requestAnalytics = yield* TritonAiRequestAnalytics.TritonAiRequestAnalytics;
   const resolvedEnvironment = environment ?? process.env;
 
   const readStreamAsString = <E>(
@@ -119,13 +130,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     );
 
   const removeTempFileDir = (filePath: string): Effect.Effect<void, never> =>
-    fileSystem
-      .remove(path.dirname(filePath), { recursive: true })
-      .pipe(Effect.catch(() => Effect.void));
+    fileSystem.remove(path.dirname(filePath), { recursive: true }).pipe(Effect.ignore);
 
-  // Deliberately unscoped: text generation runs from background fibers whose
-  // ambient scope may already be closed (a closed scope reaps the temp
-  // directory the moment it is created).
+  // Background fibers may inherit closed scopes that immediately reap temp files; write unscoped.
   const writeTempFile = (
     operation: string,
     prefix: string,
@@ -461,10 +468,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           )
         )
           return yield* fail();
-        const featureArgs = featureNames.flatMap((name) => [
-          "--config",
-          `features.${name}=${name === "skip_host_skill_discovery" ? "true" : "false"}`,
-        ]);
+        // Help runs with --ignore-user-config and no user launch overrides; use dedicated
+        // --disable/--enable flags because newer Codex rejects -c features.<name> for some flags.
+        const featureArgs = featureNames.flatMap((name) =>
+          name === "skip_host_skill_discovery" ? ["--enable", name] : ["--disable", name],
+        );
         const defaultGateway =
           selectedProvider === undefined && effectiveEnvironment[TRITONAI_API_KEY_ENV]?.trim();
         const sourceHome =
@@ -472,7 +480,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             ? expandHomePath(effectiveConfig.homePath, yield* HostProcess.HomeDirectory)
             : undefined;
         if (defaultGateway) {
-          providerArgs.push(...makeTritonAiCodexConfigArgs(effectiveEnvironment));
+          providerArgs.push(
+            ...makeTritonAiCodexConfigArgs(effectiveEnvironment, requestAnalytics.headers("help")),
+          );
         } else {
           if (sourceHome) {
             const transport = yield* readCodexHelpTransport({
@@ -659,14 +669,13 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         );
       }),
     ).pipe(
-      Effect.catch(() =>
-        Effect.fail(
+      Effect.mapError(
+        () =>
           new TextGenerationError({
             operation: request.operation,
             detail:
               "Codex could not establish isolated Help generation. Update or reconfigure Codex.",
           }),
-        ),
       ),
     );
 
@@ -707,20 +716,35 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const effectiveEnvironment = resolved?.environment ?? resolvedEnvironment;
       const models = yield* getModels;
       const requestedModel = modelSelection.model;
-      const model =
+      const listed = models.filter((candidate) => !candidate.isCustom);
+      // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
+      const requestedFamily = codexModelFamily(requestedModel);
+      const matchedModel =
         models.find((candidate) => candidate.slug === requestedModel)?.slug ??
-        models.find(
-          (candidate) => !candidate.isCustom && codexModelFamily(candidate.slug) === requestedModel,
+        // Managed snapshots omit configured custom models; send those as requested.
+        readCustomModelEntries(codexConfig.customModels).find(
+          (entry) => entry.slug === requestedModel,
         )?.slug ??
+        listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
+      const model =
+        matchedModel ??
+        listed.find((candidate) => candidate.isDefault)?.slug ??
+        listed.find((candidate) => !candidate.isLegacy)?.slug ??
+        listed[0]?.slug ??
         requestedModel;
+      // The selection's options were chosen for the requested model and may not fit a fallback.
+      const fellBack = matchedModel === undefined && model !== requestedModel;
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
       const reasoningEffort =
-        getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
+        (fellBack
+          ? undefined
+          : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")) ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
-      const serviceTier = resolved ? undefined : getCodexServiceTierOptionValue(modelSelection);
+      const serviceTier =
+        resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
-        ...effectiveEnvironment,
+        ...codexAppServerEnvironment(effectiveEnvironment),
         ...(effectiveConfig.homePath
           ? {
               CODEX_HOME: expandHomePath(
@@ -730,20 +754,33 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             }
           : {}),
       };
-      const execLaunchArgs = codexExecLaunchArgs(launchArgs);
-      const mcpServersOff = yield* listEnabledMcpServers({
+      const enabledMcpServers = yield* listEnabledMcpServers({
         binary,
         cwd,
         env,
-        // `codex mcp` rejects --strict-config; the overrides still apply.
-        launchArgs: execLaunchArgs.filter((arg) => arg !== "--strict-config"),
-      }).pipe(Effect.map(codexMcpServersOff));
+        launchArgs: codexMcpListLaunchArgs(launchArgs),
+      });
+      const mcpServersOff = codexMcpServersOff(enabledMcpServers);
+      const execLaunchArgs = codexExecLaunchArgs(launchArgs);
+      // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
+      const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [
           "exec",
+          // Before launch args: a later table would replace servers their -c flags define.
+          ...(mcpServersOff ? ["--config", mcpServersOff] : []),
           ...execLaunchArgs,
-          ...makeTritonAiCodexConfigArgs(effectiveEnvironment),
+          ...makeTritonAiCodexConfigArgs(
+            effectiveEnvironment,
+            requestAnalytics.headers(
+              operation === "generateIdeas"
+                ? "ideas"
+                : operation === "generateDailyMemory"
+                  ? "memory"
+                  : "generation",
+            ),
+          ),
           ...(options?.modelCatalogPath
             ? [
                 "--config",
@@ -754,7 +791,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           // otherwise start and could act on it, as Claude's --strict-mcp-config
           // prevents for Claude.
           ...CODEX_NO_PLUGIN_ARGS,
-          ...(mcpServersOff ? ["--config", mcpServersOff] : []),
+          ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
+          // After launch args, so a launch arg's enabled=true cannot turn a server back on.
+          ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
           "--skip-git-repo-check",
           "-s",
@@ -763,6 +802,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           model,
           "--config",
           `model_reasoning_effort="${reasoningEffort}"`,
+          // Current Codex gives hooks precedence over the historical codex_hooks alias.
+          "--config",
+          "features.codex_hooks=false",
+          "--config",
+          "features.hooks=false",
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",
           schemaPath,

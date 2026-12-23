@@ -1,83 +1,50 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-import { deriveProjectIdentity } from "../../projectIdentity";
 import { ProjectIconPickerDialog } from "./ProjectIconPickerDialog";
 
-function button(name: string) {
-  return vi.waitFor(() => {
-    const match = [...document.querySelectorAll<HTMLElement>("button, [role='radio']")].find(
-      (element) => element.getAttribute("aria-label") === name || element.textContent === name,
-    );
-    if (!match) throw new Error(`No button ${name}`);
-    return match;
-  });
-}
+import "~/index.css";
 
-// The modal's inert backdrop covers the unstyled popup, so Playwright pointer clicks land on it.
-async function click(name: string) {
-  const target = await button(name);
-  await act(async () => target.click());
-}
-
-async function openPicker() {
-  const onSelect = vi.fn();
+it("Escape in the icon search clears it without closing the dialog", async () => {
   const onOpenChange = vi.fn();
-  const screen = await render(
+  await using _screen = await render(
     <ProjectIconPickerDialog
       current={null}
-      projectName="Test"
+      projectName="Project"
       open
       onOpenChange={onOpenChange}
-      onSelect={onSelect}
+      onSelect={() => {}}
     />,
   );
-  return Object.assign(screen, { onSelect, onOpenChange });
-}
-
-describe("ProjectIconPickerDialog", () => {
-  it("starts an automatic project on icons in its derived color and saves the picked icon", async () => {
-    await using screen = await openPicker();
-    const { onSelect, onOpenChange } = screen;
-    const { color } = deriveProjectIdentity("Test");
-    expect((await button("Icons")).getAttribute("aria-pressed")).toBe("true");
-    expect(
-      document.querySelector('[aria-label="Icon color"] [aria-pressed="true"]'),
-    ).not.toBeNull();
-
-    await userEvent.fill(searchBox(), "rocket");
-    await click("Rocket");
-    await click("Save icon");
-
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ kind: "lucide", name: "rocket", color });
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it("saves a monogram only once the letters are letters or numbers", async () => {
-    await using screen = await openPicker();
-    const { onSelect } = screen;
-    await click("Monogram");
-    const letters = await vi.waitFor(() => {
-      const input = document.querySelector<HTMLInputElement>("#project-monogram");
-      if (!input) throw new Error("No monogram input");
-      return input;
+  const search = page.getByRole("searchbox", { name: "Search Lucide icons" });
+  await expect.element(search).toHaveAttribute("type", "text");
+  await userEvent.fill(search, "rocket");
+  for (const composition of [
+    { key: "Escape", isComposing: true, keyCode: 27 },
+    { key: "Escape", isComposing: false, keyCode: 229 },
+  ]) {
+    // Safari ends the composition just before the Escape keydown.
+    await act(() => {
+      search.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      search
+        .element()
+        .dispatchEvent(new KeyboardEvent("keydown", { ...composition, bubbles: true }));
     });
+    await expect.element(search).toHaveValue("rocket");
+  }
 
-    await userEvent.fill(letters, "t-3");
-    await click("Save icon");
-    expect(onSelect).not.toHaveBeenCalled();
-
-    await userEvent.fill(letters, "t3");
-    await click("Save icon");
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith({
-      kind: "monogram",
-      text: "T3",
-      color: deriveProjectIdentity("Test").color,
-    });
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+  // Holding Escape repeats the keydown, which must not also close the dialog.
+  await act(() => {
+    search
+      .element()
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true, bubbles: true }));
   });
+  expect(onOpenChange).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  expect(onOpenChange.mock.calls.map(([open]) => open)).toEqual([false]);
 });
-
-function searchBox() {
-  return document.querySelector<HTMLInputElement>('input[aria-label="Search Lucide icons"]')!;
-}

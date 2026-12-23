@@ -79,6 +79,7 @@ export function TeamSharedStorage({
         }
       });
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the team's Microsoft storage status and drop a late answer when the team changes.
   useEffect(() => {
     void run({ action: "status", teamId });
     return () => {
@@ -86,6 +87,7 @@ export function TeamSharedStorage({
       inFlight.current = false;
     };
   }, [run, teamId]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Microsoft sign-in polling timer and cancel it when the flow ends.
   useEffect(() => {
     if (state?.status !== "pending" || !state.flowId || busy) return;
     if (state.expiresAt && Date.parse(state.expiresAt) <= Date.now()) return;

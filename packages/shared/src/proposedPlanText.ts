@@ -1,20 +1,52 @@
+function headingText(line: string): string | null {
+  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/);
+  if (!heading) return null;
+  const text = heading[1] ?? "";
+  return text.replace(/[ \t]#+[ \t]*$/, "").trim();
+}
+
 export function proposedPlanTitle(planMarkdown: string): string | null {
-  const heading = planMarkdown.match(/^\s{0,3}#{1,6}\s+(.+)$/m)?.[1]?.trim();
-  return heading && heading.length > 0 ? heading : null;
+  let fence = "";
+  let comment = false;
+  for (const line of planMarkdown.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    const [, marker = "", info = ""] = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) ?? [];
+    if (fence) {
+      if (marker[0] === fence[0] && marker.length >= fence.length && !info.trim()) fence = "";
+      continue;
+    }
+    if (comment || /^ {0,3}<!--/.test(line)) {
+      comment = !line.includes("-->");
+      continue;
+    }
+    // CommonMark: a backtick fence's info string cannot contain a backtick.
+    if (marker && (marker[0] !== "`" || !info.includes("`"))) {
+      fence = marker;
+      continue;
+    }
+    const heading = headingText(line);
+    if (heading) return heading;
+  }
+  return null;
 }
 
 export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
-  const lines = planMarkdown.trimEnd().split(/\r?\n/);
-  const sourceLines = lines[0] && /^\s{0,3}#{1,6}\s+/.test(lines[0]) ? lines.slice(1) : [...lines];
-  while (sourceLines[0]?.trim().length === 0) {
-    sourceLines.shift();
+  const lines = planMarkdown
+    .replace(/^\uFEFF/, "")
+    .trimEnd()
+    .split(/\r?\n/);
+  let start = 0;
+  while (lines[start]?.trim().length === 0 || headingText(lines[start] ?? "") === "") {
+    start += 1;
   }
-  const firstHeadingMatch = sourceLines[0]?.match(/^\s{0,3}#{1,6}\s+(.+)$/);
-  if (firstHeadingMatch?.[1]?.trim().toLowerCase() === "summary") {
-    sourceLines.shift();
-    while (sourceLines[0]?.trim().length === 0) {
-      sourceLines.shift();
+  if (headingText(lines[start] ?? "")) start += 1;
+  while (lines[start]?.trim().length === 0) {
+    start += 1;
+  }
+  if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
+    start += 1;
+    while (lines[start]?.trim().length === 0) {
+      start += 1;
     }
   }
-  return sourceLines.join("\n");
+  return lines.slice(start).join("\n");
 }

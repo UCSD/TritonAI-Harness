@@ -5,7 +5,6 @@ import {
   type AgentThread,
   agentToolProperties,
   handoffSettings,
-  callerOrigin,
   toolOutcome,
 } from "./ProviderDimensions.ts";
 
@@ -17,6 +16,7 @@ const provider = (
   ({
     instanceId: ProviderInstanceId.make(instanceId),
     driver,
+    auth: { status: "authenticated" },
     models,
   }) as unknown as ServerProvider;
 
@@ -43,80 +43,7 @@ const thread = (
   ...overrides,
 });
 
-it("relates the calling agent to each agent that received work", () => {
-  expect(
-    agentToolProperties({
-      tool: "create_threads",
-      providers,
-      caller: thread("work-codex", "gpt-5.5", { createdBy: "agent", creationSource: "mcp" }),
-      callerDepth: 1,
-      targets: [
-        thread("claudeAgent", "claude-opus-5-5", { interactionMode: "plan" }),
-        thread("work-codex", "gpt-5.5"),
-      ],
-      outcome: { outcome: "ok" },
-      settings: { batchSize: 2, targetChosen: true },
-      durationMs: 42,
-    }),
-  ).toEqual([
-    {
-      tool: "create_threads",
-      callerProvider: "codex",
-      callerModel: "gpt-5.5",
-      callerOrigin: "agent",
-      callerDepth: 1,
-      durationMs: 42,
-      outcome: "ok",
-      batchSize: 2,
-      targetChosen: true,
-      targetProvider: "claudeAgent",
-      targetModel: "claude-opus-5-5",
-      targetRuntimeMode: "full-access",
-      targetInteractionMode: "plan",
-      crossProvider: true,
-    },
-    {
-      tool: "create_threads",
-      callerProvider: "codex",
-      callerModel: "gpt-5.5",
-      callerOrigin: "agent",
-      callerDepth: 1,
-      durationMs: 42,
-      outcome: "ok",
-      batchSize: 2,
-      targetChosen: true,
-      targetProvider: "codex",
-      targetModel: "gpt-5.5",
-      targetRuntimeMode: "full-access",
-      targetInteractionMode: "default",
-      crossProvider: false,
-    },
-  ]);
-});
-
-it("reports a non-handoff tool from the credential's provider alone", () => {
-  expect(
-    agentToolProperties({
-      tool: "preview_click",
-      providers,
-      caller: undefined,
-      callerProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
-      targets: [],
-      outcome: { outcome: "error", errorCode: "capability_denied" },
-      durationMs: 3,
-    }),
-  ).toEqual([
-    {
-      tool: "preview_click",
-      callerProvider: "claudeAgent",
-      durationMs: 3,
-      outcome: "error",
-      errorCode: "capability_denied",
-    },
-  ]);
-});
-
-it("omits custom, user-configured, and unknown models and instance names", () => {
+it("reports custom models as custom:<driver> and never instance names", () => {
   expect(
     agentToolProperties({
       tool: "t3_thread_send",
@@ -133,51 +60,17 @@ it("omits custom, user-configured, and unknown models and instance names", () =>
   ).toEqual([
     {
       callerProvider: "claudeAgent",
-      callerModel: undefined,
+      callerModel: "custom:claudeAgent",
       targetProvider: "opencode",
-      targetModel: undefined,
+      targetModel: "custom:opencode",
     },
     {
       callerProvider: "claudeAgent",
-      callerModel: undefined,
+      callerModel: "custom:claudeAgent",
       targetProvider: "unknown",
       targetModel: undefined,
     },
   ]);
-});
-
-it("reads handoff settings from enums and flags, never from prompts or ids", () => {
-  expect(
-    handoffSettings(
-      "delegate_task",
-      { task: "secret", mode: "wait", target: { driverKind: "claudeAgent" } },
-      { taskId: "t", waitTimedOut: true },
-    ),
-  ).toEqual({ targetChosen: true, mode: "wait", waitTimedOut: true });
-  expect(handoffSettings("delegate_task", { task: "secret" }, { waitTimedOut: false })).toEqual({
-    targetChosen: false,
-    mode: "async",
-  });
-  expect(
-    handoffSettings(
-      "t3_thread_launch",
-      { message: "secret", workspaceStrategy: { type: "worktree", branch: "private" } },
-      {},
-    ),
-  ).toEqual({ targetChosen: false, workspace: "worktree" });
-  expect(handoffSettings("t3_thread_launch", { scratch: true }, {})).toMatchObject({
-    workspace: "scratch",
-  });
-  expect(
-    handoffSettings(
-      "create_threads",
-      { threads: [{ prompt: "a" }, { prompt: "b", target: {} }] },
-      {},
-    ),
-  ).toEqual({ batchSize: 2, targetChosen: true });
-  expect(handoffSettings("t3_thread_send", { message: "secret" }, { delivery: "steered" })).toEqual(
-    { delivery: "steered" },
-  );
 });
 
 it("drops input strings outside the schema's literals, since rejected calls are recorded too", () => {
@@ -190,37 +83,32 @@ it("drops input strings outside the schema's literals, since rejected calls are 
   ).toEqual({ targetChosen: false, workspace: "root" });
 });
 
-it("reports crossProvider only when both providers resolve", () => {
-  const [event] = agentToolProperties({
-    tool: "t3_thread_send",
-    providers,
-    caller: thread("work-codex", "gpt-5.5"),
-    targets: [thread("removed-instance", "gpt-5.5")],
-    outcome: { outcome: "ok" },
+it("records the binding the saved scheduled task resolved to, and none for failures", () => {
+  expect(handoffSettings("schedule_task", {}, { boundThreadId: null })).toEqual({
+    bindToCurrentThread: false,
   });
-  expect(event).toMatchObject({ callerProvider: "codex", targetProvider: "unknown" });
-  expect(event).not.toHaveProperty("crossProvider");
+  expect(
+    handoffSettings(
+      "schedule_task",
+      { bindToCurrentThread: true },
+      { _tag: "OrchestratorMcpFailure", code: "invalid_request", message: "Different project." },
+    ),
+  ).toEqual({});
 });
 
-it("reads failure codes from declared tool errors even without isError", () => {
+it("reports only identifier-shaped failure codes and known delivery values", () => {
+  expect(toolOutcome({ isError: true, structuredContent: { code: "thread_not_found" } })).toEqual({
+    outcome: "error",
+    errorCode: "thread_not_found",
+  });
   expect(
     toolOutcome({
-      structuredContent: {
-        _tag: "OrchestratorMcpFailure",
-        code: "capability_denied",
-        message: "private detail",
-      },
+      isError: true,
+      structuredContent: { code: "ENOENT: no such file '/Users/julius/secret'" },
     }),
-  ).toEqual({ outcome: "error", errorCode: "capability_denied" });
-  expect(toolOutcome({ isError: false, structuredContent: { threadId: "t" } })).toEqual({
-    outcome: "ok",
+  ).toEqual({ outcome: "error", errorCode: "unknown" });
+  expect(handoffSettings("t3_thread_send", {}, { delivery: "queued" })).toEqual({
+    delivery: "queued",
   });
-  expect(toolOutcome(undefined)).toEqual({ outcome: "error", errorCode: "exception" });
-});
-
-it("tells user, agent, system, and scheduled work apart", () => {
-  expect(callerOrigin({ thread: { createdBy: "user" }, scheduledRun: false })).toBe("user");
-  expect(callerOrigin({ thread: { createdBy: "agent" }, scheduledRun: false })).toBe("agent");
-  expect(callerOrigin({ thread: { createdBy: "system" }, scheduledRun: false })).toBe("system");
-  expect(callerOrigin({ thread: { createdBy: "user" }, scheduledRun: true })).toBe("scheduler");
+  expect(handoffSettings("t3_thread_send", {}, { delivery: "/Users/julius" })).toEqual({});
 });

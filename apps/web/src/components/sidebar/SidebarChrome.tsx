@@ -1,6 +1,8 @@
 import { useTeamsEnabled } from "../teams/useTeamsEnabled";
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import {
   ArrowLeftIcon,
+  ArrowRightIcon,
   ChartNoAxesColumnIcon,
   CircleHelpIcon,
   LightbulbIcon,
@@ -12,16 +14,31 @@ import { SidebarAccount } from "../teams/SidebarAccount";
 import { usePendingTeamInvitationCount } from "../teams/useTeamsController";
 import { useUcsdAccount } from "../../hooks/useUcsdAccount";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+
+import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { shortcutLabelForCommand } from "../../keybindings";
+import {
+  navigateHistory,
+  useCanNavigateHistory,
+  type HistoryDirection,
+} from "../../navigationHistory";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/environments";
+import {
+  useIssuesSupported,
+  usePrimaryEnvironmentId,
+  usePullRequestsSupported,
+} from "../../state/environments";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import { Button } from "../ui/button";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -31,8 +48,9 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { Badge } from "../ui/badge";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { readIssueListPreferences } from "../issue/issueListPreferences";
+import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -40,6 +58,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { GettingStartedSidebarEntry } from "../onboarding/GettingStartedHost";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -48,9 +67,10 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const gt = useGT();
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,
-    environmentIdentificationMode === "artwork",
+    environmentIdentificationMode,
   );
   const pillLabel = resolveEnvironmentIdentificationPillLabel(stageLabel);
 
@@ -66,11 +86,19 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         <SidebarTrigger
           variant={backdropVariant ? "media-navigation" : "ghost"}
           className="relative top-auto translate-y-0"
-          aria-label="Toggle main sidebar"
+          aria-label={gt("Toggle main sidebar")}
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <SidebarBrand onBackdrop={backdropVariant !== null} />
+        <div className="flex shrink-0 items-center gap-1">
+          <SidebarBrand onBackdrop={backdropVariant !== null} />
+          {isElectron ? (
+            <div className="hidden items-center md:flex">
+              <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
+              <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
+            </div>
+          ) : null}
+        </div>
         {pillLabel ? (
           <div className="ml-1 flex h-7 items-center">
             <span
@@ -87,8 +115,10 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 });
 
 export function SidebarBrandWidthProbe({
+  isElectron,
   onWidthChange,
 }: {
+  isElectron: boolean;
   onWidthChange: (width: number) => void;
 }) {
   const observeWidth = (probe: HTMLDivElement) => {
@@ -103,17 +133,63 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex">
+      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
         <SidebarBrandIdentity onBackdrop={false} />
+        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
   );
 }
 
+function HistoryNavigationButton({
+  direction,
+  onBackdrop,
+}: {
+  direction: HistoryDirection;
+  onBackdrop: boolean;
+}) {
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const enabled = useCanNavigateHistory(direction);
+  const gt = useGT();
+  const label = direction === "back" ? gt("Go back") : gt("Go forward");
+  const shortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    direction === "back" ? "navigation.back" : "navigation.forward",
+  );
+  const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          aria-label={label}
+          className={cn(
+            "[-webkit-app-region:no-drag]",
+            onBackdrop && "relative top-auto translate-y-0",
+          )}
+          disabled={!enabled}
+          onClick={() => navigateHistory(direction)}
+          size="icon-sm"
+          variant={onBackdrop ? "media-navigation" : "ghost"}
+        />
+      }
+      label={
+        <>
+          {label}
+          {shortcutLabel ? ` (${shortcutLabel})` : ""}
+        </>
+      }
+      side="bottom"
+    >
+      <Icon className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
+}
+
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+  const gt = useGT();
   return (
     <Link
-      aria-label="Go to threads"
+      aria-label={gt("TritonAI Harness home")}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -133,7 +209,8 @@ function SidebarBrandIdentity({ onBackdrop }: { onBackdrop: boolean }) {
         onBackdrop ? "text-white/85" : "text-foreground",
       )}
     >
-      TritonAI
+      {/* The product wordmark, shown as-is in every language. */}
+      {"TritonAI"}
     </span>
   );
 }
@@ -145,7 +222,9 @@ function SidebarUtilityItem({
   count = 0,
   countLabel,
   tooltip = true,
+  isActive = false,
   render,
+  gettingStartedTarget,
 }: {
   icon: ReactNode;
   label: string;
@@ -154,12 +233,15 @@ function SidebarUtilityItem({
   countLabel?: string;
   /** Off where the icon already says enough. */
   tooltip?: boolean;
+  isActive?: boolean;
   render?: ReactElement;
+  gettingStartedTarget?: string;
 }) {
   const button = (
     <SidebarMenuButton
       aria-label={count > 0 && countLabel ? `${label}, ${countLabel}` : label}
-      data-getting-started-target={label === "Settings" ? "settings" : undefined}
+      data-getting-started-target={gettingStartedTarget}
+      isActive={isActive}
       onClick={onClick}
       render={render}
       size="icon"
@@ -169,14 +251,7 @@ function SidebarUtilityItem({
   );
   return (
     <SidebarMenuItem className="relative shrink-0">
-      {tooltip ? (
-        <Tooltip>
-          <TooltipTrigger render={button} />
-          <TooltipPopup side="top">{label}</TooltipPopup>
-        </Tooltip>
-      ) : (
-        button
-      )}
+      {tooltip ? <SharedTooltipTrigger render={button} label={label} /> : button}
       {count > 0 ? (
         <span aria-hidden className="pointer-events-none absolute -top-1 -right-1">
           <Badge size="sm">{count > 9 ? "9+" : count}</Badge>
@@ -187,12 +262,13 @@ function SidebarUtilityItem({
 }
 
 function SidebarIdeasItem({ onClick }: { onClick: () => void }) {
+  const gt = useGT();
   const environmentId = usePrimaryEnvironmentId();
   if (environmentId === null) return null;
   return (
     <SidebarUtilityItem
       icon={<LightbulbIcon />}
-      label="Ideas"
+      label={gt("Ideas")}
       onClick={onClick}
       tooltip={false}
       render={<Link to="/ideas" data-getting-started-target="ideas" />}
@@ -200,13 +276,14 @@ function SidebarIdeasItem({ onClick }: { onClick: () => void }) {
   );
 }
 
-export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   pendingTeamInvitations = 0,
 }: {
   pendingTeamInvitations?: number;
 }) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
+  const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
@@ -214,6 +291,8 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const isOnHelpPage = useLocation({ select: (location) => location.pathname === "/help" });
   const pullRequestsSupported = usePullRequestsSupported();
   const teamsEnabled = useTeamsEnabled(usePrimaryEnvironmentId());
+  const issuesSupported = useIssuesSupported();
+  const developerMode = useDeveloperMode();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -226,9 +305,18 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       search: readPullRequestListPreferences(),
     });
   };
+  const handleIssuesClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/issues", search: readIssueListPreferences() });
+  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
+  };
+
+  const handleHelpClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/help" });
   };
 
   const handleUsageClick = () => {
@@ -245,46 +333,47 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <SidebarMenu>
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            isActive={isOnHelpPage}
-            onClick={closeMobileSidebar}
-            render={<Link to="/help" />}
-          >
-            <CircleHelpIcon />
-            <span>Help</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      </SidebarMenu>
       <SidebarMenu className="flex-row items-center">
         {isOnUtilityPage ? (
           <SidebarMenuItem className="min-w-0 flex-1">
             <SidebarMenuButton onClick={handleBackClick}>
               <ArrowLeftIcon />
-              <span>Back</span>
+              <span>
+                <T>Back</T>
+              </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         ) : (
           <>
             <SidebarUtilityItem
               icon={<SettingsIcon />}
-              label="Settings"
+              label={gt("Settings")}
+              gettingStartedTarget="settings"
               onClick={handleSettingsClick}
             />
-            {pullRequestsSupported ? (
+            {developerMode && pullRequestsSupported ? (
               <SidebarUtilityItem
                 icon={<PullRequestGlyph.pullRequest />}
-                label="Pull Requests"
+                label={gt("Pull requests")}
                 onClick={handlePullRequestsClick}
+              />
+            ) : null}
+            {developerMode && issuesSupported ? (
+              <SidebarUtilityItem
+                icon={<IssueGlyph.issue />}
+                label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+                onClick={handleIssuesClick}
               />
             ) : null}
             {teamsEnabled ? (
               <SidebarUtilityItem
                 icon={<UsersIcon />}
-                label="Teams"
+                label={gt("Teams")}
                 count={pendingTeamInvitations}
-                countLabel={`${pendingTeamInvitations} pending ${pendingTeamInvitations === 1 ? "invitation" : "invitations"}`}
+                countLabel={gt(
+                  "{count, plural, one {{count} pending invitation} other {{count} pending invitations}}",
+                  { count: pendingTeamInvitations },
+                )}
                 onClick={() => {
                   closeMobileSidebar();
                   void navigate({ to: "/teams" });
@@ -293,12 +382,20 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             ) : null}
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
-              label="Usage"
+              label={gt("Usage")}
               onClick={handleUsageClick}
             />
             <SidebarIdeasItem onClick={closeMobileSidebar} />
           </>
         )}
+        {/* Outside the utility-page switch so Help stays reachable next to Back. */}
+        <SidebarUtilityItem
+          icon={<CircleHelpIcon />}
+          isActive={isOnHelpPage}
+          label={gt("Help")}
+          onClick={handleHelpClick}
+        />
+        <SidebarThreadUndoNotice />
         <SidebarUpdatePill />
       </SidebarMenu>
     </div>
@@ -322,7 +419,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   const environmentId = usePrimaryEnvironmentId();
   return (
     <SidebarFooter>
-      <SidebarThreadUndoNotice />
       <GettingStartedSidebarEntry />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />

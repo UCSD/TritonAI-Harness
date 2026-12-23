@@ -1,7 +1,21 @@
-import { assert, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Ref from "effect/Ref";
+import * as Logger from "effect/Logger";
+import * as Console from "effect/Console";
+import * as NodeUtil from "node:util";
+import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
+import {
+  databaseMigrationProgress,
+  DATABASE_MIGRATION_PROGRESS_MESSAGE,
+} from "@t3tools/shared/databaseMigrationLog";
+import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -52,7 +66,61 @@ const POST_032_MIGRATION_IDENTITIES: Array<readonly [number, string]> = [
   [75, "CodexUsageNativeTurnIndex"],
   [76, "RepairClientSettlementTimestamps"],
   [77, "WebhookDedupe"],
-  [78, "TeamSharing"],
+  [78, "ShellStopRequestIndex"],
+  [79, "ThreadMessageSearch"],
+  // Upstream v0.1.4-v0.1.6 migrations 70-76, appended after Harness's shipped 79.
+  [80, "PeerLinks"],
+  [81, "PeerLinkFence"],
+  [82, "WaitingLinkRequestIndex"],
+  [83, "ActiveTurnItemIndexes"],
+  [84, "ExcludeAttachmentPlaceholdersFromSearch"],
+  [85, "SubagentDeliveryState"],
+  [86, "ProjectionProjectsPinArchive"],
+  [87, "RepairBooleanSettledOverride"],
+  [88, "DropOrchestrationEventCorrelationIndex"],
+  [89, "DelegatedRecoveryIndexes"],
+  [90, "ScheduledTaskThreadMode"],
+  [91, "ProjectionMessageSearchText"],
+  // Upstream v0.1.7-v0.1.13 migrations 82-119, appended after Harness's shipped 91.
+  [92, "TurnItemConversationIndex"],
+  [93, "CommandReadIndexes"],
+  [94, "LastExecutedRunIndex"],
+  [95, "TurnItemCounts"],
+  [96, "QueuedTurnInputIndex"],
+  [97, "ProjectionProjectsCustomTitle"],
+  [98, "TurnItemTypeStatusIndex"],
+  [99, "ShellThreadReadIndexes"],
+  [100, "AuthConnectDevices"],
+  [101, "AuthConnectDeniedRequests"],
+  [102, "QueuedTurnInputIndexJsonValid"],
+  [103, "ProviderTurnAttemptIndex"],
+  [104, "TurnItemMessageOrdinalIndex"],
+  [105, "TurnItemInlineWorkOutput"],
+  [106, "RepairStaleTitleRegeneration"],
+  [107, "IssueTrackerBindings"],
+  [108, "ActiveShellIndexIndexes"],
+  [109, "BackgroundRecoveryIndexes"],
+  [110, "TurnStartReadIndexes"],
+  [111, "DelegatedTaskReadIndexes"],
+  [112, "ThreadItemCounts"],
+  [113, "IssueTrackerAdditionalScopes"],
+  [114, "ProjectionProjectsTrackedFolders"],
+  [115, "TaskFolders"],
+  [116, "WorktreePathKeyIndex"],
+  [117, "DeferredSlashCommandIndex"],
+  [118, "AgentFeedback"],
+  [119, "IssueTrackerAccounts"],
+  [120, "Workflows"],
+  [121, "SupersededRunAttemptIndex"],
+  [122, "LayoutCommandApprovals"],
+  [123, "WorkflowSkippedRuns"],
+  [124, "WorkflowRunIndexes"],
+  [125, "WorkflowRunTags"],
+  [126, "ForkHistoryMembership"],
+  [127, "WorkflowMailSender"],
+  [128, "WorkflowPools"],
+  [129, "WorkflowRunSubject"],
+  [130, "TeamSharing"],
 ];
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
@@ -167,134 +235,6 @@ it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })))(
   },
 );
 
-it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })))(
-  "migration upgrade from 033",
-  (it) => {
-    it.effect("retains the backfill identity and appends settled then snoozed", () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-
-        yield* runMigrations({ toMigrationInclusive: 33 });
-
-        const columnsAt33 = yield* sql<{ readonly name: string }>`
-        PRAGMA table_info(projection_threads)
-      `;
-        assert.strictEqual(
-          columnsAt33.some(({ name }) => name === "settled_override"),
-          false,
-        );
-        assert.strictEqual(
-          columnsAt33.some(({ name }) => name === "snoozed_until"),
-          false,
-        );
-
-        const executed = yield* runMigrations();
-        assert.deepStrictEqual(executed, POST_032_MIGRATION_IDENTITIES.slice(1));
-
-        const recorded = yield* sql<{
-          readonly migration_id: number;
-          readonly name: string;
-        }>`
-        SELECT migration_id, name
-        FROM effect_sql_migrations
-        WHERE migration_id >= 33
-        ORDER BY migration_id
-      `;
-        assert.deepStrictEqual(
-          recorded.map(({ migration_id, name }) => [migration_id, name] as const),
-          POST_032_MIGRATION_IDENTITIES,
-        );
-
-        const upgradedColumns = yield* sql<{ readonly name: string }>`
-        PRAGMA table_info(projection_threads)
-      `;
-        assert.deepStrictEqual(
-          upgradedColumns
-            .map(({ name }) => name)
-            .filter((name) =>
-              [
-                "settled_override",
-                "settled_at",
-                "snoozed_until",
-                "snoozed_at",
-                "unsettled_at",
-              ].includes(name),
-            ),
-          ["settled_override", "settled_at", "snoozed_until", "snoozed_at", "unsettled_at"],
-        );
-      }),
-    );
-  },
-);
-
-it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })))(
-  "migration upgrade from 034",
-  (it) => {
-    it.effect("retains settled and appends snoozed as migration 035", () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-
-        yield* runMigrations({ toMigrationInclusive: 34 });
-
-        const columnsAt34 = yield* sql<{ readonly name: string }>`
-        PRAGMA table_info(projection_threads)
-      `;
-        assert.strictEqual(
-          columnsAt34.some(({ name }) => name === "settled_override"),
-          true,
-        );
-        assert.strictEqual(
-          columnsAt34.some(({ name }) => name === "settled_at"),
-          true,
-        );
-        assert.strictEqual(
-          columnsAt34.some(({ name }) => name === "snoozed_until"),
-          false,
-        );
-        assert.strictEqual(
-          columnsAt34.some(({ name }) => name === "snoozed_at"),
-          false,
-        );
-
-        const executed = yield* runMigrations();
-        assert.deepStrictEqual(executed, POST_032_MIGRATION_IDENTITIES.slice(2));
-
-        const recorded = yield* sql<{
-          readonly migration_id: number;
-          readonly name: string;
-        }>`
-        SELECT migration_id, name
-        FROM effect_sql_migrations
-        WHERE migration_id >= 34
-        ORDER BY migration_id
-      `;
-        assert.deepStrictEqual(
-          recorded.map(({ migration_id, name }) => [migration_id, name] as const),
-          POST_032_MIGRATION_IDENTITIES.slice(1),
-        );
-
-        const upgradedColumns = yield* sql<{ readonly name: string }>`
-        PRAGMA table_info(projection_threads)
-      `;
-        assert.deepStrictEqual(
-          upgradedColumns
-            .map(({ name }) => name)
-            .filter((name) =>
-              [
-                "settled_override",
-                "settled_at",
-                "snoozed_until",
-                "snoozed_at",
-                "unsettled_at",
-              ].includes(name),
-            ),
-          ["settled_override", "settled_at", "snoozed_until", "snoozed_at", "unsettled_at"],
-        );
-      }),
-    );
-  },
-);
-
 // Upgrade the database shape already shipped by Harness before appending upstream IDs.
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
   "migration upgrade from shipped Harness 046",
@@ -349,31 +289,186 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
   },
 );
 
-// Upgrade the database shape shipped by Harness through the v0.0.42 integration.
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
-  "migration upgrade from shipped Harness 055",
-  (it) => {
-    it.effect("appends the v0.0.44 upstream migrations without touching existing threads", () =>
-      Effect.gen(function* () {
+it.effect("upgrades the packaged launch fixture and preserves its seeded conversation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "harness-launch-fixture-" });
+      const database = path.join(temp, "statev2.sqlite");
+      yield* fs.copyFile(
+        path.join(
+          import.meta.dirname,
+          "../../../../scripts/fixtures/desktop-launch/statev2.sqlite",
+        ),
+        database,
+      );
+      yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 55 });
-        const timestamp = "2026-09-29T12:00:00.000Z";
-        const model = '{"instanceId":"codex","model":"managed-model"}';
-        yield* sql`INSERT INTO projection_threads (thread_id, project_id, title, model_selection_json, created_at, updated_at) VALUES ('thread-upgrade', 'project-upgrade', 'Preserved thread', ${model}, ${timestamp}, ${timestamp})`;
-        const applied = yield* runMigrations();
-        assert.deepStrictEqual(
-          applied,
-          POST_032_MIGRATION_IDENTITIES.filter(([id]) => id > 55),
+        yield* runMigrations();
+        const threads = yield* sql<{ readonly title: string }>`
+          SELECT json_extract(payload_json, '$.title') AS title
+          FROM orchestration_v2_projection_threads
+        `;
+        const messages = yield* sql<{ readonly text: string }>`
+          SELECT json_extract(payload_json, '$.text') AS text
+          FROM orchestration_v2_projection_messages
+          WHERE thread_id = 'launch-check-thread'
+        `;
+        assert.equal(threads.length, 2);
+        assert.isTrue(threads.some((thread) => thread.title === "Release launch check"));
+        assert.isTrue(
+          messages.some((message) => message.text === "The release opens and shows this thread."),
         );
-        const threads =
-          yield* sql`SELECT title, auto_settle_disabled_at FROM projection_threads WHERE thread_id = 'thread-upgrade'`;
-        assert.deepStrictEqual(threads, [
-          { title: "Preserved thread", auto_settle_disabled_at: null },
-        ]);
-        const viewed = yield* sql`SELECT COUNT(*) AS count FROM pull_request_files_viewed`;
-        assert.deepStrictEqual(viewed, [{ count: 0 }]);
-        assert.deepStrictEqual(yield* runMigrations(), []);
-      }),
-    );
-  },
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: database })));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+const v2Migrations = migrationManifest.filter(([id]) => id >= 59);
+
+const history = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
+  `;
+  return rows.map((row) => [row.migration_id, row.name] as const);
+});
+
+const v2TableCount = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'orchestration_v2_%'
+  `;
+  return rows.length;
+});
+
+describe("runMigrations progress and resume", () => {
+  it.effect("upgrades a database at exactly 58, then rechecks it without a write lock", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 58 });
+      const current = yield* Ref.make<Progress | null>(null);
+      const steps: Array<Progress | null> = [];
+      const loggedSteps: Array<Progress | null> = [];
+      let output = "";
+      const pretty = Logger.consolePretty({ mode: "tty", colors: false });
+      const logger = Logger.make((options) => {
+        pretty.log(options);
+        if (String(options.message).startsWith(DATABASE_MIGRATION_PROGRESS_MESSAGE)) {
+          steps.push(Ref.getUnsafe(current));
+          loggedSteps.push(databaseMigrationProgress(output.slice(-4_000)));
+        }
+      });
+      assert.deepStrictEqual(
+        yield* runMigrations().pipe(
+          Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+          Effect.provideService(Console.Console, {
+            ...globalThis.console,
+            log: (...args) => {
+              output += `${NodeUtil.format(...args)}\n`;
+            },
+          }),
+        ),
+        v2Migrations,
+      );
+      assert.deepStrictEqual(
+        steps,
+        v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
+      );
+      assert.deepStrictEqual(loggedSteps, steps);
+      assert.isNull(yield* Ref.get(current));
+      assert.deepStrictEqual(
+        yield* runMigrations().pipe(
+          Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
+        ),
+        [],
+      );
+      assert.isNull(yield* Ref.get(current));
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.isAbove(yield* v2TableCount, 0);
+
+      // query_only rejects BEGIN IMMEDIATE, which CLI startup would otherwise take on the live database.
+      yield* sql`PRAGMA query_only = ON`;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("keeps the migrations that finished before a later one failed", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 91 });
+      yield* sql`CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT)`;
+
+      const current = yield* Ref.make<Progress | null>(null);
+      const exit = yield* Effect.exit(
+        runMigrations().pipe(
+          Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
+        ),
+      );
+
+      assert.isTrue(Exit.isFailure(exit));
+      assert.isNull(yield* Ref.get(current));
+      assert.deepStrictEqual(
+        yield* history,
+        migrationManifest.filter(([id]) => id <= 94),
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("reapplies peer link migrations whose ledger rows are missing", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 82 });
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id BETWEEN 80 AND 82`;
+
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => id >= 80),
+      );
+      assert.deepStrictEqual(yield* history, migrationManifest);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+});
+
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("v0.1.9 appended migrations", (it) => {
+  it.effect("drops the unused correlation index and keeps correlation values", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 58 });
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json
+        )
+        VALUES (
+          'event-1', 'thread', 'thread-1', 0, 'thread.created', '2026-01-01T00:00:00.000Z',
+          'command-1', NULL, 'correlation-1', 'client', '{}', '{}'
+        )
+      `;
+
+      yield* runMigrations();
+
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'index' AND tbl_name = 'orchestration_events' AND sql IS NOT NULL
+      `;
+      const indexNames = indexes.map((row) => row.name);
+      assert.notInclude(indexNames, "idx_orch_events_correlation_id");
+      for (const kept of [
+        "idx_orch_events_stream_version",
+        "idx_orch_events_stream_sequence",
+        "idx_orch_events_command_id",
+        "idx_orchestration_events_agent_stream_sequence",
+      ]) {
+        assert.include(indexNames, kept);
+      }
+      const events = yield* sql<{ readonly correlation_id: string | null }>`
+        SELECT correlation_id FROM orchestration_events WHERE event_id = 'event-1'
+      `;
+      assert.deepStrictEqual(events, [{ correlation_id: "correlation-1" }]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+});

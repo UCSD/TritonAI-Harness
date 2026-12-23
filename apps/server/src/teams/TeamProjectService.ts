@@ -167,16 +167,10 @@ interface CheckedSkill {
 }
 
 /**
- * Links a local Harness project to one team, which makes it a team workspace: work in it is
- * summarized into the team's daily memory (see `teamDailyAdapter.ts` and
- * `memory/teamDailyPass.ts`). The link is local metadata, not a filesystem boundary: every call
- * reresolves the team from this server-side record and rechecks the caller's campus identity,
- * membership, role, and the exact storage root.
- *
- * Team content is never written into the project workspace, provider homes, or installed skills.
- * Every team the environment's Teams account belongs to is copied read-only into the memory
- * vault's `teams/` folder (see `teamMemoryMirror.ts`), where agents search it. A skill reaches an
- * agent only as text the server adds to messages in a project where that user approved it.
+ * Links a local Harness project to one team. The link is local metadata, not a filesystem boundary:
+ * every call reresolves the team from this record and rechecks the caller's campus identity,
+ * membership, role, and exact storage root. Team content is never written into the workspace,
+ * provider homes, or installed skills. See docs/internals/team-memory.md.
  */
 export class TeamProjectService extends Context.Service<
   TeamProjectService,
@@ -199,15 +193,15 @@ export class TeamProjectService extends Context.Service<
       command: OrchestrationV2Command,
     ) => Effect.Effect<void, TeamsError>;
     /**
-     * What a client dispatch sends: `authorizeOutgoingCommand`, then, for a user message in a
-     * linked project, the approved skills this session's campus identity turned on for that
-     * project, each rechecked now. A skill whose access is gone, whose document changed or was
-     * removed, is left out; a check that can't complete fails the send. Slash commands and other
-     * commands pass unchanged.
+     * Authorizes a client's message, then adds the skills its sender approved for the project, each
+     * rechecked now. A lost, changed, or removed skill is left out; a check that can't complete
+     * fails the send. Slash commands pass unchanged. A launch names its project, since its thread
+     * doesn't exist yet.
      */
     readonly prepareOutgoingCommand: (
       sessionId: string,
       command: OrchestrationV2Command,
+      launchProjectId?: ProjectId,
     ) => Effect.Effect<OrchestrationV2Command, TeamsError>;
     /** Campus sign-out, which also removes the local team copies read through this session. */
     readonly signOutAccount: (
@@ -244,8 +238,8 @@ export const make = Effect.gen(function* () {
   const readMemoryAccount = secrets.get(ACCOUNT_SECRET_NAME).pipe(
     Effect.flatMap((value) =>
       Option.isSome(value)
-        ? decodeMemoryAccount(new TextDecoder().decode(value.value)).pipe(Effect.map(Option.some))
-        : Effect.succeed(Option.none()),
+        ? decodeMemoryAccount(new TextDecoder().decode(value.value)).pipe(Effect.asSome)
+        : Effect.succeedNone,
     ),
     Effect.map(Option.getOrNull),
     Effect.mapError(() => failure("The Teams account for team memory could not be read.")),
@@ -593,22 +587,28 @@ export const make = Effect.gen(function* () {
         return { skill: { ...base, state: "active" }, text: document.text } satisfies CheckedSkill;
       }),
     );
-  const projectOf = (command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>) =>
-    projections.getThreadShell(command.threadId).pipe(
-      Effect.mapError(() => failure("The thread could not be read.")),
-      Effect.map((thread) => thread?.projectId ?? null),
-    );
+  const projectOf = (threadId: ThreadId, launchProjectId: ProjectId | undefined) =>
+    launchProjectId !== undefined
+      ? Effect.succeed(launchProjectId)
+      : projections.getThreadShell(threadId).pipe(
+          Effect.mapError(() => failure("The thread could not be read.")),
+          Effect.map((thread) => thread?.projectId ?? null),
+        );
   /** Adds the session's active project skills to a user message; see `prepareOutgoingCommand`. */
   const applyProjectSkills = Effect.fn("TeamProjectService.applyProjectSkills")(function* (
     sessionId: string,
     command: OrchestrationV2Command,
+    launchProjectId?: ProjectId,
   ) {
     if (!(yield* teamsAccess.enabled)) return command;
     if (
       command.type !== "message.dispatch" ||
       command.createdBy !== "user" ||
       command.creationSource === "mcp" ||
-      command.scheduledTaskId !== undefined
+      command.scheduledTaskId !== undefined ||
+      // The server sends its own text for these, so skills added here would be lost or refused.
+      command.guestMessageId !== undefined ||
+      command.manualContinuationOfRunId !== undefined
     )
       return command;
     const text = command.text;
@@ -621,7 +621,7 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed((): readonly Enabled[] => []),
     );
     if (enabled.length === 0) return command;
-    const projectId = yield* projectOf(command);
+    const projectId = yield* projectOf(command.threadId, launchProjectId);
     if (!projectId || !enabled.some((entry) => entry.link.projectId === projectId)) return command;
     const status = yield* account
       .getStatus(sessionId)
@@ -942,7 +942,7 @@ export const make = Effect.gen(function* () {
       : yield* account.teams(sessionId, { action: "get", teamId: link.teamId }).pipe(
           Effect.map((result) => result.team),
           // A check that can't complete is not evidence the team is gone.
-          Effect.catch((error) => (lostTeam(error) ? Effect.succeed(null) : Effect.fail(error))),
+          Effect.catchIf(lostTeam, () => Effect.succeed(null)),
         );
     if (team?.id === link.teamId && team.state === "ready")
       return yield* new TeamsError({
@@ -1034,6 +1034,7 @@ export const make = Effect.gen(function* () {
   const commandReferences = Effect.fn("TeamProjectService.commandReferences")(function* (
     sessionId: string,
     command: OrchestrationV2Command,
+    launchProjectId?: ProjectId,
   ) {
     if (command.type !== "message.dispatch" && command.type !== "queued-run.edit")
       return [] as readonly Issued[];
@@ -1061,17 +1062,15 @@ export const make = Effect.gen(function* () {
     );
     const blocks = teamContextBlocks(command.text);
     if (blocks.length > 0) {
-      const thread = yield* projections
-        .getThreadShell(command.threadId)
-        .pipe(Effect.mapError(() => failure("The thread could not be read.")));
-      if (!thread) return yield* notLinked();
+      const projectId = yield* projectOf(command.threadId, launchProjectId);
+      if (!projectId) return yield* notLinked();
       const profile = yield* signedInProfile(sessionId);
       const matches = yield* gate.matching({
         text: command.text,
         sessionId,
         issuer: profile.issuer,
         subject: profile.subject,
-        projectId: thread.projectId,
+        projectId,
       });
       // Explicit IDs (and durable queue snapshots) keep their authority. A different
       // issuance of identical text must not append an unrelated session/project.
@@ -1104,10 +1103,8 @@ export const make = Effect.gen(function* () {
       });
     for (const entry of references.values()) {
       yield* authorizeIssued(sessionId, entry, true);
-      const thread = yield* projections
-        .getThreadShell(command.threadId)
-        .pipe(Effect.mapError(() => failure("The thread could not be read.")));
-      if (thread?.projectId !== entry.projectId) return yield* notLinked();
+      if ((yield* projectOf(command.threadId, launchProjectId)) !== entry.projectId)
+        return yield* notLinked();
     }
     return [...references.values()];
   });
@@ -1419,10 +1416,11 @@ export const make = Effect.gen(function* () {
   const prepareOutgoingCommand = Effect.fn("TeamProjectService.prepareOutgoingCommand")(function* (
     sessionId: string,
     command: OrchestrationV2Command,
+    launchProjectId?: ProjectId,
   ) {
-    yield* authorizeOutgoingCommand(sessionId, command);
-    const prepared = yield* applyProjectSkills(sessionId, command);
-    const references = yield* commandReferences(sessionId, prepared);
+    yield* commandReferences(sessionId, command, launchProjectId);
+    const prepared = yield* applyProjectSkills(sessionId, command, launchProjectId);
+    const references = yield* commandReferences(sessionId, prepared, launchProjectId);
     if (prepared.type === "message.dispatch") {
       yield* gate.bind({
         messageId: prepared.messageId,

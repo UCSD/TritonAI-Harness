@@ -101,6 +101,16 @@ interface SessionLane {
 interface LoginOptions {
   readonly returnUrl?: string;
 }
+const decodeTeamsResult = Schema.decodeEffect(Schema.fromJsonString(TeamsResult));
+const decodeTeamsFailure = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      code: TeamsError.fields.code,
+      error: Schema.String.check(Schema.isMaxLength(1024)),
+    }),
+  ),
+);
+
 interface LoginCompletion {
   readonly requestId?: string;
   readonly completionCode?: string;
@@ -587,14 +597,7 @@ export const make = Effect.fn("AccountService.make")(function* (
         );
         yield* allowed;
         if (response.status !== 200) {
-          const failure = yield* Schema.decodeUnknownEffect(
-            Schema.fromJsonString(
-              Schema.Struct({
-                code: TeamsError.fields.code,
-                error: Schema.String.check(Schema.isMaxLength(1024)),
-              }),
-            ),
-          )(body).pipe(
+          const failure = yield* decodeTeamsFailure(body).pipe(
             Effect.mapError(
               () =>
                 new TeamsError({
@@ -605,7 +608,7 @@ export const make = Effect.fn("AccountService.make")(function* (
           );
           return yield* new TeamsError({ code: failure.code, message: failure.error });
         }
-        return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TeamsResult))(body).pipe(
+        return yield* decodeTeamsResult(body).pipe(
           Effect.mapError(
             () =>
               new TeamsError({
@@ -633,7 +636,7 @@ export const make = Effect.fn("AccountService.make")(function* (
                     yield* statusLocked(sessionId, lane);
                 }),
               )
-              .pipe(Effect.catch(() => Effect.void)),
+              .pipe(Effect.ignore),
           { concurrency: 4, discard: true },
         );
       }

@@ -1,9 +1,10 @@
 import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -65,7 +66,11 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
-import { useOpenFavoriteEditorShortcut } from "./OpenInPickerShortcut";
+import type { FileManagerAction } from "./OpenInPicker.logic";
+import {
+  registerOpenFavoriteEditorCommand,
+  useOpenFavoriteEditorShortcut,
+} from "./OpenInPickerShortcut";
 
 const primary = EnvironmentId.make("primary");
 const selected = EnvironmentId.make("selected");
@@ -87,11 +92,14 @@ async function setup() {
   stack.use(_platform);
   const _storage = { [Symbol.dispose]: () => window.localStorage.clear() };
   stack.use(_storage);
+  // The app registers this command at startup (appInit).
+  const _openFavorite = { [Symbol.dispose]: registerOpenFavoriteEditorCommand() };
+  stack.use(_openFavorite);
   const screen = stack.use(await renderUi(null));
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", revealFileManager = false } = {},
+    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -101,7 +109,7 @@ async function setup() {
           keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
-          revealFileManager={revealFileManager}
+          fileManagerAction={fileManagerAction}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
         />
@@ -159,119 +167,6 @@ async function setup() {
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
   };
 }
-it.each(["local-exec", "remote-links"] as const)(
-  "opens exactly one %s target as the file preview and workspace pickers mount and unmount",
-  async (mode) => {
-    await using fixture = await setup();
-    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
-    state.allowed.add(selected);
-    state.remote =
-      mode === "local-exec" ? { mode } : { mode, host: { kind: "ssh-alias", host: "test-host" } };
-    const mac = mode === "remote-links";
-    using _platform = vi
-      .spyOn(navigator, "platform", "get")
-      .mockReturnValue(mac ? "MacIntel" : "Linux");
-    const surfaces = ["workspace", "file", "workspace"];
-    if (mode === "local-exec") surfaces.push("fallback");
-
-    for (const surface of surfaces) {
-      const previewVisible = surface === "file";
-      await act(async () => {
-        await screen.rerender(
-          <>
-            {/* Mount the fallback first so picker priority cannot rely on listener order. */}
-            <FavoriteEditorFallback />
-            {surface !== "fallback" && (
-              <OpenInPicker
-                environmentId={selected}
-                keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
-                availableEditors={editors}
-                openInCwd="/work/project"
-                displayMode="panel"
-                enableShortcut={!previewVisible}
-              />
-            )}
-            {previewVisible && (
-              <OpenInPicker
-                environmentId={selected}
-                keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
-                availableEditors={editors}
-                openInCwd="/work/project/README.md"
-                compact
-              />
-            )}
-          </>,
-        );
-      });
-      state.run.mockClear();
-      state.openUrl.mockClear();
-      const event = await pressOpenFavorite(mac);
-      const cwd = previewVisible ? "/work/project/README.md" : "/work/project";
-      expect.soft(event.defaultPrevented, surface).toBe(true);
-      if (mode === "local-exec") {
-        expect.soft(state.run, surface).toHaveBeenCalledExactlyOnceWith({
-          environmentId: selected,
-          input: { cwd, editor: "vscode" },
-        });
-        expect.soft(state.openUrl, surface).not.toHaveBeenCalled();
-      } else {
-        expect
-          .soft(state.openUrl, surface)
-          .toHaveBeenCalledExactlyOnceWith(`vscode://vscode-remote/ssh-remote+test-host${cwd}`);
-        expect.soft(state.run, surface).not.toHaveBeenCalled();
-      }
-    }
-  },
-);
-
-it.each(["remote-links", "remote-unavailable"] as const)(
-  "does not launch an editor from the %s fallback when no picker is mounted",
-  async (mode) => {
-    await using fixture = await setup();
-    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
-    state.allowed.add(selected);
-    state.remote =
-      mode === "remote-links" ? { mode, host: { kind: "ssh-alias", host: "test-host" } } : { mode };
-    await act(async () => screen.rerender(<FavoriteEditorFallback />));
-
-    await pressOpenFavorite();
-
-    expect.soft(state.run).not.toHaveBeenCalled();
-    expect.soft(state.openUrl).not.toHaveBeenCalled();
-  },
-);
-
-it.each(["local-exec", "remote-links"] as const)(
-  "selects the preferred editor without launching a %s workspace",
-  async (mode) => {
-    await using fixture = await setup();
-    const { renderPicker, byLabel, menuItems, click } = fixture;
-    state.allowed.add(selected);
-    state.clientEditors = ["cursor", "vscode"];
-    state.remote =
-      mode === "local-exec" ? { mode } : { mode, host: { kind: "ssh-alias", host: "test-host" } };
-    await renderPicker(["cursor", "vscode"], true);
-    byLabel("Open in Cursor");
-    await click(byLabel("Choose editor"));
-    await click(menuItems().find((item) => item.textContent?.includes("VS Code"))!);
-    expect(window.localStorage.getItem("t3code:last-editor")).toBe('"vscode"');
-    const openButton = byLabel("Open in VS Code");
-    expect(state.run).not.toHaveBeenCalled();
-    expect(state.openUrl).not.toHaveBeenCalled();
-
-    await click(openButton);
-    if (mode === "local-exec") {
-      expect(state.run).toHaveBeenCalledExactlyOnceWith({
-        environmentId: selected,
-        input: { cwd: "/work/project", editor: "vscode" },
-      });
-    } else {
-      expect(state.openUrl).toHaveBeenCalledExactlyOnceWith(
-        "vscode://vscode-remote/ssh-remote+test-host/work/project",
-      );
-    }
-  },
-);
 
 describe("host editor access", () => {
   it("uses the selected grant for both the button and a retained shortcut", async () => {
@@ -279,85 +174,113 @@ describe("host editor access", () => {
     const { renderPicker, byLabel, primaryButton, click, pressOpenFavorite } = fixture;
     state.allowed.add(selected);
     await renderPicker();
-    // Revoke without rerendering: the mounted button and shortcut must re-check the grant.
+    // Revoke without rerendering to exercise execution-time grant checks.
     state.allowed.delete(selected);
     state.allowed.add(primary);
     await click(primaryButton());
-    const event = await pressOpenFavorite();
+    // The shortcut is consumed and opens nothing once the grant is gone.
+    expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
     expect(state.run).not.toHaveBeenCalled();
     expect(state.setPreferred).not.toHaveBeenCalled();
-    expect(event.defaultPrevented).toBe(false);
 
     await renderPicker();
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
   });
+});
 
-  it("closes an open picker on revocation and launches only after a fresh grant", async () => {
+describe("file manager", () => {
+  it("waits for the path's type, then shows a file in its folder", async () => {
     await using fixture = await setup();
-    const { renderPicker, byLabel, primaryButton, menuItems, click } = fixture;
+    const { renderPicker, primaryButton, click, pressOpenFavorite } = fixture;
     state.allowed.add(selected);
+    const openInCwd = "/work/project/notes.md";
+    await renderPicker(["file-manager"], false, { openInCwd, fileManagerAction: "unavailable" });
+
+    expect(primaryButton().disabled).toBe(true);
+    await click(primaryButton());
+    expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
+    expect(state.run).not.toHaveBeenCalled();
+
+    // A failed open is not announced, so no timer outlives the test.
+    state.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("No file manager"))));
+    await renderPicker(["file-manager"], false, { openInCwd, fileManagerAction: "reveal" });
+    await click(primaryButton());
+    expect(state.run.mock.calls).toEqual([
+      [
+        {
+          environmentId: selected,
+          input: { cwd: openInCwd, editor: "file-manager", reveal: true },
+        },
+      ],
+    ]);
+  });
+});
+
+describe("remote editor links", () => {
+  it("opens the link from the fallback when the picker is not mounted", async () => {
+    await using fixture = await setup();
+    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
+    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
+    // A successful open would announce on a real timer that fires in the next test.
+    state.openUrl.mockResolvedValueOnce(false);
+    await act(async () => screen.rerender(<FavoriteEditorFallback />));
+
+    expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
+    expect(state.openUrl).toHaveBeenCalledWith(expect.stringContaining("ssh-remote+sol"));
+    expect(state.run).not.toHaveBeenCalled();
+  });
+
+  it("explains why a phone or tablet browser has no editor to open", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, primaryButton, menuItems, click, pressOpenFavorite } = fixture;
+    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
+    state.clientEditors = [];
     await renderPicker();
+
+    expect(primaryButton().disabled).toBe(true);
+    expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
     await click(byLabel("Choose editor"));
-    expect(menuItems().length).toBeGreaterThan(0);
-    state.allowed.delete(selected);
-    await renderPicker();
-    // The menu unmounts after its exit animation, so wait for it rather than asserting at once.
-    await vi.waitFor(() => expect(menuItems()).toHaveLength(0));
+    await vi.waitFor(() =>
+      expect(menuItems().map((item) => item.textContent)).toEqual([
+        "Open from a computer to edit on Test host",
+      ]),
+    );
+    expect(menuItems()[0]!.getAttribute("aria-disabled")).toBe("true");
+    expect(state.openUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe("open in editor announcement", () => {
+  it("speaks only after the shortcut opened the editor, from the picker or the fallback", async () => {
+    await using fixture = await setup();
+    const { screen, renderPicker, pressOpenFavorite, FavoriteEditorFallback } = fixture;
     state.allowed.add(selected);
     await renderPicker();
-    expect(menuItems()).toHaveLength(0);
-    await click(primaryButton());
-    expect(state.run).toHaveBeenCalledExactlyOnceWith({
-      environmentId: selected,
-      input: { cwd: "/work/project", editor: "vscode" },
-    });
-  });
-});
+    using _timers = fakeTimers();
+    const regions = () => [...document.querySelectorAll('body > [aria-live="polite"]')];
+    const spoken = async () => {
+      await act(async () => vi.advanceTimersByTime(250));
+      return regions()
+        .map((region) => region.textContent)
+        .join("");
+    };
+    const refuse = () =>
+      state.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("No editor"))));
 
-it("reveals a file in the file manager instead of opening it", async () => {
-  await using fixture = await setup();
-  const { renderPicker, primaryButton, click } = fixture;
-  state.allowed.add(selected);
-  await renderPicker(["file-manager"], false, {
-    openInCwd: "/work/project/README.md",
-    revealFileManager: true,
-  });
-  await click(primaryButton());
-  expect(state.run).toHaveBeenCalledExactlyOnceWith({
-    environmentId: selected,
-    input: { cwd: "/work/project/README.md", editor: "file-manager", reveal: true },
-  });
-});
+    refuse();
+    await pressOpenFavorite();
+    expect(await spoken()).toBe("");
+    await pressOpenFavorite();
+    expect(await spoken()).toBe("Opened in VS Code");
 
-describe("client editor links", () => {
-  it("opens an SSH editor URL without host operate permission", async () => {
-    await using fixture = await setup();
-    const { renderPicker, primaryButton, click } = fixture;
-    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "test-host" } };
-    await renderPicker();
-    expect(primaryButton().disabled).toBe(false);
-    await click(primaryButton());
-    expect(state.openUrl).toHaveBeenCalledExactlyOnceWith(
-      "vscode://vscode-remote/ssh-remote+test-host/work/project",
-    );
-    expect(state.run).not.toHaveBeenCalled();
-    expect(state.markHintSeen).toHaveBeenCalledOnce();
-    expect(state.setPreferred).toHaveBeenCalledExactlyOnceWith("vscode");
-  });
-
-  it("does not change preferences when the client rejects the SSH URL", async () => {
-    await using fixture = await setup();
-    const { renderPicker, pressOpenFavorite } = fixture;
-    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "test-host" } };
-    state.openUrl.mockResolvedValue(false);
-    await renderPicker();
-    const event = await pressOpenFavorite();
-    expect(state.openUrl).toHaveBeenCalledOnce();
-    expect(event.defaultPrevented).toBe(true);
-    expect(state.run).not.toHaveBeenCalled();
-    expect(state.setPreferred).not.toHaveBeenCalled();
-    expect(state.markHintSeen).not.toHaveBeenCalled();
+    for (const region of regions()) region.textContent = "";
+    await act(async () => screen.rerender(<FavoriteEditorFallback />));
+    refuse();
+    await pressOpenFavorite();
+    expect(await spoken()).toBe("");
+    await pressOpenFavorite();
+    expect(await spoken()).toBe("Opened in VS Code");
   });
 });

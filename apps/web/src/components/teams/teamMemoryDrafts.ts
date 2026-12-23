@@ -98,11 +98,9 @@ function leftoverOf(text: string): (block: string) => boolean {
 }
 
 /**
- * Removes inserted team memory and skill blocks and keeps the rest of the text. A block goes when it is
- * unchanged, or from its attribution line through the first closing tag before any other block
- * starts. A block whose end can't be found, or whose attribution line was edited away while its
- * text remains, stays and is reported as unresolved: removing more could delete the user's own
- * text, and removing less would leave team text looking like the user's.
+ * Removes inserted team blocks, each through its first closing tag before another block starts.
+ * One whose end or attribution line was edited away stays and is reported as unresolved: removing
+ * more could delete the user's own text, and less would leave team text looking like the user's.
  */
 export function removeTeamMemoryBlocks(
   prompt: string,

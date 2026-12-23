@@ -53,7 +53,9 @@ export function usePendingTeamInvitationCount(
   const count = useSyncExternalStore(controller?.subscribe ?? noSubscription, () =>
     controller ? pendingTeamInvitationCount(controller.getSnapshot()) : 0,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Activate the invitation indicator only while its environment is mounted.
   useEffect(() => controller?.activate("indicator"), [controller]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh pending invitations after each successful account check.
   useEffect(() => {
     if (checkedAt !== null) void controller?.refreshList(INVITATION_REFRESH_MS);
   }, [checkedAt, controller]);

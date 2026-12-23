@@ -40,6 +40,7 @@ export function HeldTeams({
         if (generation.current === request) setBusy(false);
       });
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the administrators' team list for the mounted environment and drop a late answer on unmount.
   useEffect(() => {
     void load();
     return () => {

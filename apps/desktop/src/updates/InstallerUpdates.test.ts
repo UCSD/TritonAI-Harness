@@ -1,9 +1,12 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   compareInstallerVersions,
-  createInstallerUpdateController,
   expectedInstallerAssetName,
+  fetchLatestInstallerRelease,
   parseStableInstallerRelease,
   parseInstallerVersionMarker,
   selectInstallerReleaseAsset,
@@ -123,14 +126,92 @@ describe("installer version comparison and release selection", () => {
   });
 });
 
-describe("installer version marker", () => {
-  it("treats a missing marker as a legacy install", () => {
-    expect(parseInstallerVersionMarker(null)).toEqual({
-      status: "missing",
-      version: null,
-    });
+describe("installer repository transfer to UCSD", () => {
+  it("accepts assets published under either repository owner and no other", () => {
+    const dmg = "TritonAI-Installer-1.5.0-arm64.dmg";
+    for (const owner of ["dbalders", "UCSD"]) {
+      const moved = parseStableInstallerRelease(
+        release("1.5.0", [
+          {
+            name: dmg,
+            browser_download_url: `https://github.com/${owner}/TritonAI-Installer/releases/download/v1.5.0/${dmg}`,
+          },
+        ]),
+      );
+      expect(selectInstallerReleaseAsset(moved, "darwin", "arm64").url).toBe(
+        `https://github.com/${owner}/TritonAI-Installer/releases/download/v1.5.0/${dmg}`,
+      );
+    }
+    for (const owner of ["UCSD-evil", "ucsd-forks", "someone"]) {
+      const foreign = parseStableInstallerRelease(
+        release("1.5.0", [
+          {
+            name: dmg,
+            browser_download_url: `https://github.com/${owner}/TritonAI-Installer/releases/download/v1.5.0/${dmg}`,
+          },
+        ]),
+      );
+      expect(() => selectInstallerReleaseAsset(foreign, "darwin", "arm64")).toThrow("missing");
+    }
   });
 
+  function redirectingClient(redirectLocation: string) {
+    const requested: string[] = [];
+    const client = HttpClient.make((request) =>
+      Effect.sync(() => {
+        requested.push(request.url);
+        if (request.url.includes("/repos/UCSD/")) {
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(null, { status: 301, headers: { location: redirectLocation } }),
+          );
+        }
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(JSON.stringify({ tag_name: "v1.5.0", draft: false, prerelease: false }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
+    );
+    return { client, requested };
+  }
+
+  effectIt.effect("follows GitHub's redirect from the old owner's release API", () =>
+    Effect.gen(function* () {
+      const { client, requested } = redirectingClient(
+        "https://api.github.com/repositories/1061800000/releases/latest",
+      );
+      const release = yield* fetchLatestInstallerRelease(client);
+      expect(release).toMatchObject({ tag_name: "v1.5.0" });
+      expect(requested).toEqual([
+        "https://api.github.com/repos/UCSD/TritonAI-Installer/releases/latest",
+        "https://api.github.com/repositories/1061800000/releases/latest",
+      ]);
+    }),
+  );
+
+  effectIt.effect(
+    "does not trust a release document redirected away from the HTTPS GitHub API",
+    () =>
+      Effect.gen(function* () {
+        for (const location of [
+          "https://releases.example.com/latest.json",
+          "http://api.github.com/repositories/1061800000/releases/latest",
+        ]) {
+          const { client } = redirectingClient(location);
+          const error = yield* fetchLatestInstallerRelease(client).pipe(
+            Effect.as("trusted" as const),
+            Effect.flip,
+          );
+          expect(error._tag).toBe("InstallerReleaseFetchError");
+        }
+      }),
+  );
+});
+
+describe("installer version marker", () => {
   it("rejects corrupt and invalid marker content", () => {
     expect(parseInstallerVersionMarker("not-json")).toEqual({
       status: "corrupt",
@@ -145,182 +226,5 @@ describe("installer version marker", () => {
       status: "corrupt",
       version: null,
     });
-  });
-
-  it("reads a valid marker", () => {
-    expect(
-      parseInstallerVersionMarker(
-        JSON.stringify({
-          schemaVersion: 1,
-          version: "1.2.3",
-          installedAt: "2026-07-09T12:00:00.000Z",
-        }),
-      ),
-    ).toEqual({
-      status: "valid",
-      version: "1.2.3",
-    });
-  });
-});
-
-describe("installer update controller", () => {
-  it.each([true, false])(
-    "loads the recorded version without checking releases (updates enabled: %s)",
-    async (enabled) => {
-      const fetchRelease = vi.fn();
-      const openExternal = vi.fn();
-      const onState = vi.fn();
-      const controller = createInstallerUpdateController({
-        enabled,
-        platform: "darwin",
-        arch: "arm64",
-        readMarker: async () => ({ status: "valid", version: "0.3.3" }),
-        fetchRelease,
-        openExternal,
-        onState,
-      });
-
-      await controller.loadInstalledVersion();
-
-      expect(controller.getState()).toMatchObject({
-        installedVersion: "0.3.3",
-        markerStatus: "valid",
-        availableVersion: null,
-        checkedAt: null,
-      });
-      expect(onState).toHaveBeenCalledWith(controller.getState());
-      expect(fetchRelease).not.toHaveBeenCalled();
-      expect(openExternal).not.toHaveBeenCalled();
-    },
-  );
-
-  it("keeps diagnostics available when the installer record cannot be read", async () => {
-    const controller = createInstallerUpdateController({
-      enabled: true,
-      platform: "darwin",
-      arch: "arm64",
-      readMarker: async () => {
-        throw new Error("Installer record is unreadable");
-      },
-      fetchRelease: vi.fn(),
-      openExternal: vi.fn(),
-    });
-
-    await controller.loadInstalledVersion();
-
-    expect(controller.getState()).toMatchObject({
-      installedVersion: null,
-      markerStatus: "corrupt",
-      availableVersion: null,
-    });
-  });
-
-  it("offers the latest installer to a legacy installation and opens the exact asset", async () => {
-    const openExternal = vi.fn(async () => true);
-    const controller = createInstallerUpdateController({
-      enabled: true,
-      platform: "darwin",
-      arch: "arm64",
-      readMarker: async () => ({ status: "missing", version: null }),
-      fetchRelease: async () => release("1.5.0"),
-      openExternal,
-      nowIso: () => "2026-07-09T12:00:00.000Z",
-    });
-
-    const check = await controller.check();
-    expect(check.state.status).toBe("available");
-    expect(check.state.markerStatus).toBe("missing");
-    expect(check.state.availableVersion).toBe("1.5.0");
-
-    const action = await controller.open();
-    expect(action).toMatchObject({ accepted: true, completed: true });
-    expect(openExternal).toHaveBeenCalledWith(
-      "https://github.com/dbalders/TritonAI-Installer/releases/download/v1.5.0/TritonAI-Installer-1.5.0-arm64.dmg",
-    );
-    expect(action.state.message).toContain("Harness, Codex, and managed skills");
-  });
-
-  it("reports current when the marker matches the latest installer", async () => {
-    const controller = createInstallerUpdateController({
-      enabled: true,
-      platform: "darwin",
-      arch: "arm64",
-      readMarker: async () => ({ status: "valid", version: "1.5.0" }),
-      fetchRelease: async () => release("1.5.0"),
-      openExternal: async () => true,
-    });
-    expect((await controller.check()).state).toMatchObject({
-      status: "up-to-date",
-      installedVersion: "1.5.0",
-      availableVersion: null,
-    });
-  });
-
-  it("keeps check and open failures recoverable without throwing", async () => {
-    const failingCheck = createInstallerUpdateController({
-      enabled: true,
-      platform: "darwin",
-      arch: "arm64",
-      readMarker: async () => ({ status: "missing", version: null }),
-      fetchRelease: async () => {
-        throw new Error("secret upstream detail");
-      },
-      openExternal: async () => true,
-    });
-    expect((await failingCheck.check()).state).toMatchObject({
-      status: "error",
-      errorContext: "check",
-      canRetry: true,
-    });
-    expect((await failingCheck.check()).state.message).not.toContain("secret upstream detail");
-
-    const currentButOffline = createInstallerUpdateController({
-      enabled: true,
-      platform: "darwin",
-      arch: "arm64",
-      readMarker: async () => ({ status: "valid", version: "1.5.0" }),
-      fetchRelease: async () => {
-        throw new Error("offline");
-      },
-      openExternal: async () => true,
-    });
-    expect((await currentButOffline.check()).state).toMatchObject({
-      status: "error",
-      installedVersion: "1.5.0",
-      markerStatus: "valid",
-    });
-
-    const failingOpen = createInstallerUpdateController({
-      enabled: true,
-      platform: "darwin",
-      arch: "arm64",
-      readMarker: async () => ({ status: "missing", version: null }),
-      fetchRelease: async () => release("1.5.0"),
-      openExternal: async () => false,
-    });
-    await failingOpen.check();
-    expect(await failingOpen.open()).toMatchObject({
-      accepted: true,
-      completed: false,
-      state: { status: "error", errorContext: "open", canRetry: true },
-    });
-  });
-
-  it("does not query the network for an unsupported target", async () => {
-    const fetchRelease = vi.fn(async () => release("1.5.0"));
-    const controller = createInstallerUpdateController({
-      enabled: true,
-      platform: "darwin",
-      arch: "x64",
-      readMarker: async () => ({ status: "missing", version: null }),
-      fetchRelease,
-      openExternal: async () => true,
-    });
-    expect(controller.getState()).toMatchObject({
-      enabled: false,
-      status: "disabled",
-    });
-    expect((await controller.check()).checked).toBe(false);
-    expect(fetchRelease).not.toHaveBeenCalled();
   });
 });

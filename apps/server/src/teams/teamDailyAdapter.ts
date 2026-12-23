@@ -1,13 +1,7 @@
 /**
- * The Teams side of daily team memory (see `memory/teamDailySource.ts`): who the author is, which
- * teams they can write to, which projects here are linked to each, and every write.
- *
- * The author is the environment's Teams account: the campus session that last used Teams here.
- * A team is lost only on a definite answer (not a member, archived, or the folder refused); an
- * answer that can't be had holds the team. Every write checks the account, the membership, the
- * links its new text came from, and that every thread in it is still shared, and the last of
- * those checks runs inside the storage request path right before each request that changes the
- * file.
+ * The Teams side of daily team memory. The author is the campus session that last used Teams here.
+ * Only a definite answer loses a team; no answer holds it. Every write rechecks the account,
+ * membership, links, and sharing, the last of them right before each request that changes the file.
  */
 import { type TeamStorage, TeamsError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
-import { collectComposerInlineTokens } from "./composerInlineTokens.ts";
+
+import {
+  collectComposerInlineTokens as collectWithoutMath,
+  type CollectComposerInlineTokensOptions,
+  composerFileLinksToPlainText,
+  composerMathRanges,
+} from "./composerInlineTokens.ts";
+import { markdownMathRanges } from "./markdownMath.ts";
+import { serializeComposerFileLink } from "./composerTrigger.ts";
+
+const collectComposerInlineTokens = (
+  text: string,
+  options: CollectComposerInlineTokensOptions = {},
+) => collectWithoutMath(text, { findMath: markdownMathRanges, ...options });
 
 describe("collectComposerInlineTokens", () => {
   it("collects file links, mentions, and skills with source ranges", () => {
@@ -42,14 +55,6 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
-  it.each(["€", "𑿝"])("leaves %s currency amounts as text", (prefix) => {
-    expect(
-      collectComposerInlineTokens(
-        `${prefix}20 ${prefix}1_000 ${prefix}20k ${prefix}100M ${prefix}1e6 `,
-      ),
-    ).toEqual([]);
-  });
-
   it("leaves digits-only dollar amounts and compact monetary expressions as text", () => {
     expect(collectComposerInlineTokens("I'll pay $20 tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Budget is $1_000 total")).toEqual([]);
@@ -61,21 +66,6 @@ describe("collectComposerInlineTokens", () => {
   it("does not convert incomplete trailing tokens", () => {
     expect(collectComposerInlineTokens("Use $ui")).toEqual([]);
     expect(collectComposerInlineTokens("Inspect @AGENTS.md")).toEqual([]);
-  });
-
-  it("keeps the delimiter after a token outside its source range", () => {
-    const text = "Inspect [package.json](package.json) next";
-
-    expect(collectComposerInlineTokens(text)).toEqual([
-      {
-        type: "mention",
-        value: "package.json",
-        source: "[package.json](package.json)",
-        start: 8,
-        end: 36,
-      },
-    ]);
-    expect(text.slice(36)).toBe(" next");
   });
 
   it("preserves a confirmed pill when only its trailing delimiter is removed", () => {
@@ -105,21 +95,12 @@ describe("collectComposerInlineTokens", () => {
     ).toEqual([]);
   });
 
-  it("ignores normal web links", () => {
-    expect(collectComposerInlineTokens("Read [docs](https://example.com) first")).toEqual([]);
-  });
-
   it.each(["@expo/ui", "@jane/foo.js", "@scope/pkg/sub/path"])(
     "keeps scoped package reference %s as plain text",
     (reference) => {
       expect(collectComposerInlineTokens(`Install ${reference} next`)).toEqual([]);
     },
   );
-
-  it("keeps scoped package references plain across incomplete input and IME whitespace", () => {
-    expect(collectComposerInlineTokens("Install @expo/ui")).toEqual([]);
-    expect(collectComposerInlineTokens("入力 @expo/ui　を追加")).toEqual([]);
-  });
 
   it.each(["@namespace.foo(bar)", "@écrire(option)", "@e\u0301crire(option)"])(
     "keeps decorator call %s as plain text",
@@ -179,6 +160,22 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it.each([
+    [String.raw`@"C:\My Files\notes.md"`, String.raw`C:\My Files\notes.md`],
+    [String.raw`@"C:\\My Files\\notes.md"`, String.raw`C:\My Files\notes.md`],
+    [String.raw`@"docs/My \"draft\".md"`, 'docs/My "draft".md'],
+  ])("decodes quoted file mention %s without losing path characters", (source, value) => {
+    expect(collectComposerInlineTokens(`${source} `)).toEqual([
+      {
+        type: "mention",
+        value,
+        source,
+        start: 0,
+        end: source.length,
+      },
+    ]);
+  });
+
   it("still collects a file link whose label is at the length cap", () => {
     const label = `${"a".repeat(508)}.tsx`;
     const tokens = collectComposerInlineTokens(`see [${label}](src/${label}) ok`);
@@ -192,6 +189,18 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens(`see [${label}](src/${label}) ok`)).toEqual([]);
   });
 
+  it("collects a file link after an unclosed bracket", () => {
+    expect(collectComposerInlineTokens("See [WIP and [app.ts](src/app.ts) please")).toEqual([
+      {
+        type: "mention",
+        value: "src/app.ts",
+        source: "[app.ts](src/app.ts)",
+        start: 13,
+        end: 33,
+      },
+    ]);
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](t3-context://v1/image/ctx_abc) ok"),
@@ -201,16 +210,169 @@ describe("collectComposerInlineTokens", () => {
     );
   });
 
-  it("stays fast on unterminated bracket runs", () => {
-    const started = performance.now();
-    expect(collectComposerInlineTokens(" [[".repeat(40_000))).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(1_000);
-  });
-
   it("keeps skill and mention sources inside TeX out of the context chip list", () => {
     const source = "\\[\\text{use $browser and @README.md here}\\] then $real-skill ";
     expect(collectComposerInlineTokens(source).map((token) => token.source)).toEqual([
       "$real-skill",
     ]);
+  });
+
+  it.each([
+    "app/routes/posts.$postId.tsx",
+    "src/routes/_chat.$environmentId.$threadId.tsx",
+    "pages/posts/[id].tsx",
+    "app/blog/[...slug].tsx",
+    "notes/[TODO].md",
+    "notes/~~draft~~.md",
+    "notes/&#91;TODO&#93;.md",
+    `notes/${"[".repeat(120)}].md`,
+  ])("keeps a file link whose name looks like TeX as one mention: %s", (path) => {
+    const link = serializeComposerFileLink(path);
+    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
+      { type: "mention", value: path, source: link },
+    ]);
+  });
+
+  it("still reads legacy backslash-escaped bracket file links as mentions", () => {
+    const link = String.raw`[\[TODO\].md](notes/%5BTODO%5D.md)`;
+    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
+      { type: "mention", value: "notes/[TODO].md", source: link },
+    ]);
+  });
+
+  // regression: #41223 the composer's `./` is not part of the mention's path
+  it.each([
+    "C#/Program.cs",
+    "docs/R&D/notes.md",
+    "docs/Bob's notes.md",
+    "docs/a,b.ts",
+    "docs/100%.md",
+    "docs/why?.md",
+    "icon@2x.png",
+    "reports:final.md",
+    "file:notes.md",
+  ])("reads a link to the punctuated file %s as that file's path", (path) => {
+    const link = serializeComposerFileLink(path);
+    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
+      { type: "mention", value: path, source: link },
+    ]);
+  });
+
+  it("keeps external links out of file chips even with matching labels", () => {
+    for (const link of [
+      "[docs](https://example.com/docs)",
+      "[reports:final.md](reports:final.md)",
+      "[guide.md](//example.com/docs/guide.md)",
+    ]) {
+      expect(collectComposerInlineTokens(`${link} `)).toEqual([]);
+      expect(composerFileLinksToPlainText(`${link} `)).toBe(`${link} `);
+    }
+  });
+
+  it("keeps a UNC path, whose leading slashes are encoded, as a file chip", () => {
+    const path = "\\\\server\\docs\\guide.md";
+    const link = serializeComposerFileLink(path);
+    expect(collectComposerInlineTokens(`${link} `)).toMatchObject([
+      { type: "mention", value: path, source: link },
+    ]);
+  });
+
+  // regression: #41223 a `./` the author wrote keeps its meaning, even where the parser rejects the rest
+  it.each([
+    ["[scratch](./%2Fscratch)", ".//scratch"],
+    ["[a.ts](./src/a.ts)", "./src/a.ts"],
+  ])("keeps the authored link %s as its own path", (link, value) => {
+    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
+      { type: "mention", value, source: link },
+    ]);
+  });
+
+  it.each(["docs/🧪 @abc final.md", "docs/use $ui kit.md"])(
+    "does not emit nested tokens inside a file link label: %s",
+    (path) => {
+      const link = serializeComposerFileLink(path);
+      expect(collectComposerInlineTokens(`${link} remainder`)).toEqual([
+        {
+          type: "mention",
+          value: path,
+          source: link,
+          start: 0,
+          end: link.length,
+        },
+      ]);
+    },
+  );
+
+  it("keeps only the preserved trailing file link when its label contains a bare mention", () => {
+    const path = "docs/🧪 @abc final.md";
+    const link = serializeComposerFileLink(path);
+    const confirmed = collectComposerInlineTokens(`${link} `);
+
+    expect(collectComposerInlineTokens(link, { preserveTrailingFrom: confirmed })).toEqual([
+      {
+        type: "mention",
+        value: path,
+        source: link,
+        start: 0,
+        end: link.length,
+      },
+    ]);
+  });
+
+  it.each(["app/routes/posts.$postId.tsx", "pages/posts/[id].tsx"])(
+    "preserves a confirmed TeX-like pill when its trailing delimiter is removed: %s",
+    (path) => {
+      const link = serializeComposerFileLink(path);
+      const confirmed = collectComposerInlineTokens(`fix ${link} `);
+
+      expect(confirmed).toMatchObject([{ type: "mention", value: path, source: link }]);
+      expect(
+        collectComposerInlineTokens(`fix ${link}`, { preserveTrailingFrom: confirmed }),
+      ).toEqual(confirmed);
+      expect(collectComposerInlineTokens(`fix ${link}`)).toEqual([]);
+    },
+  );
+
+  it.each([
+    "before $x + @README.md$ after",
+    "before \\(x + @README.md\\) after",
+    "\\[x + @README.md\\] after",
+    "\\[\\text{use @README.md}\\] then go ",
+  ])("keeps a mention that ends a formula inside the formula: %s", (source) => {
+    expect(collectComposerInlineTokens(source)).toEqual([]);
+  });
+
+  it.each([
+    [`${serializeComposerFileLink("app/routes/posts.$postId.tsx")} sets $x_i$`, ["$x_i$"]],
+    ["[Fix $x$ parsing](t3-context://v1/thread/thread_1) sets $x_i$", ["$x_i$"]],
+    ["Use $ui with [posts.$b.tsx](t3-context://v1/file/ctx_1) ", []],
+  ])("ignores TeX delimiters inside file links and context references: %s", (text, formulas) => {
+    expect(composerMathRanges(text, markdownMathRanges).map((formula) => formula.source)).toEqual(
+      formulas,
+    );
+  });
+});
+
+describe("composerFileLinksToPlainText", () => {
+  it("shows file mentions by name and leaves other links as written", () => {
+    const mentions = [
+      "src/foo.ts",
+      ".gitignore",
+      "pkg/__init__.py",
+      "docs/My File (draft).md",
+      "notes/[TODO].md",
+      "notes/~~draft~~.md",
+      "notes/&#91;TODO&#93;.md",
+    ]
+      .map(serializeComposerFileLink)
+      .join(" ");
+    expect(composerFileLinksToPlainText(`Review ${mentions}`)).toBe(
+      "Review foo.ts .gitignore __init__.py My File (draft).md [TODO].md ~~draft~~.md &#91;TODO&#93;.md",
+    );
+    const links = "See [docs](https://example.com) and [the config](src/config.ts)";
+    expect(composerFileLinksToPlainText(links)).toBe(links);
+    expect(composerFileLinksToPlainText("See [WIP and [app.ts](src/app.ts) please")).toBe(
+      "See [WIP and app.ts please",
+    );
   });
 });

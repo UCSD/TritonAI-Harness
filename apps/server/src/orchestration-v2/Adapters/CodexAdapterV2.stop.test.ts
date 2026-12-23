@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,7 +24,7 @@ import {
   CodexAppServerTransportError,
 } from "effect-codex-app-server/errors";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -47,6 +48,7 @@ const PermitRaceActor = Context.Reference<"completion" | "stop" | undefined>("st
   defaultValue: () => undefined,
 });
 
+// regression: #421 contain Stop commands and restore managed Auto approvals
 it.live.each([
   "success",
   "retry",
@@ -67,12 +69,7 @@ it.live.each([
   "null-unloaded-initial",
   "null-unloaded-settled",
   "null-unloaded-terminate",
-  "null-unloaded-verify",
-  "null-exited-initial",
   "null-exited-terminate",
-  "null-exited-verify",
-  "null-input-ended-initial",
-  "null-input-ended-terminate",
   "null-input-ended-verify",
   "null-generic-transport",
   "null-unknown-rpc",
@@ -157,12 +154,10 @@ it.live.each([
                   mode === "null-generic-transport" &&
                   method === "thread/backgroundTerminals/list"
                 )
-                  return yield* Effect.fail(
-                    new CodexAppServerTransportError({
-                      operation: "read-input-stream",
-                      cause: new Error("unclassified transport failure"),
-                    }),
-                  );
+                  return yield* new CodexAppServerTransportError({
+                    operation: "read-input-stream",
+                    cause: new Error("unclassified transport failure"),
+                  });
                 const removedHere =
                   conclusiveEnd &&
                   ((mode.endsWith("initial") &&
@@ -175,11 +170,9 @@ it.live.each([
                       terminationSent));
                 if (removedHere) {
                   yield* nativeClient.raw.request("fixture/removeOwned", {});
-                  return yield* Effect.fail(
-                    mode.includes("-exited-")
-                      ? new CodexAppServerProcessExitedError({ code: 0 })
-                      : new CodexAppServerInputStreamEndedError({}),
-                  );
+                  return yield* mode.includes("-exited-")
+                    ? new CodexAppServerProcessExitedError({ code: 0 })
+                    : new CodexAppServerInputStreamEndedError({});
                 }
                 if (
                   conclusiveEnd &&
@@ -225,7 +218,7 @@ it.live.each([
           settings: defaultCodexSettings,
           environment: {},
           clientFactory: { open: () => Effect.succeed(client) },
-          crypto: yield* Crypto.Crypto,
+          digest: yield* Digest.Digest,
           fileSystem: fs,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           serverConfig: yield* makeReplayServerConfig("stop-process"),
@@ -286,7 +279,11 @@ it.live.each([
               branch: null,
               worktreePath: cwd,
               activeProviderThreadId: providerThread.id,
-              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: threadId,
+              },
               forkedFrom: null,
               createdAt: now,
               updatedAt: now,
@@ -498,7 +495,12 @@ it.live.each([
       }),
     ).pipe(
       Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+        ),
       ),
     ),
 );

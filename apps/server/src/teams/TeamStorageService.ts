@@ -81,6 +81,13 @@ export interface TeamStorageScope {
    */
   readonly summaries?: number;
 }
+const ConnectionIndex = Schema.fromJsonString(
+  Schema.Array(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))).check(
+    Schema.isMaxLength(64),
+  ),
+);
+const decodeConnectionIndex = Schema.decodeEffect(ConnectionIndex);
+const encodeConnectionIndex = Schema.encodeEffect(ConnectionIndex);
 interface Connection {
   readonly sessionId: string;
   readonly signIn: Microsoft.MicrosoftSignIn["Service"];
@@ -126,16 +133,11 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
   const lanes = new Map<string, Semaphore.Semaphore>();
   const credentialIndex = (sessionId: string) =>
     `team-microsoft-index-${NodeCrypto.createHash("sha256").update(sessionId).digest("hex")}`;
-  const Index = Schema.Array(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))).check(
-    Schema.isMaxLength(64),
-  );
   const readIndex = (sessionId: string) =>
     secrets.get(credentialIndex(sessionId)).pipe(
       Effect.flatMap((value) =>
         Option.isSome(value)
-          ? Schema.decodeUnknownEffect(Schema.fromJsonString(Index))(
-              new TextDecoder().decode(value.value),
-            )
+          ? decodeConnectionIndex(new TextDecoder().decode(value.value))
           : Effect.succeed([] as readonly string[]),
       ),
       Effect.mapError(() => failure("Microsoft connection records could not be read securely.")),
@@ -385,10 +387,7 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
               return yield* failure(
                 "Sign out to clear old Microsoft connections before reconnecting.",
               );
-            const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(Index))([
-              ...keys,
-              key,
-            ]).pipe(
+            const encoded = yield* encodeConnectionIndex([...keys, key]).pipe(
               Effect.mapError(() =>
                 failure("The Microsoft connection could not be saved securely."),
               ),

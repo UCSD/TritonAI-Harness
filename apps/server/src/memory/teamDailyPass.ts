@@ -1,24 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - Synchronous SHA-256 document fingerprints and campus identity keys use Node crypto.
 /**
- * The team pass of daily memory: writes this device's daily file in each team its campus account
- * belongs to, from work in this environment's projects linked to that team. DailyMemory runs it
- * after each personal catch-up and when a thread's sharing changes (see `DailyMemory.ts`).
- *
- * Only team work reaches the model: `loadDayActivity` is given the team's scope, so the query
- * itself is limited to linked projects, to work after each link began sharing, and to threads not
- * chosen as Don't share. It follows personal memory's rhythm: finished days up to a week back are
- * summarized once, and today at most every four hours while it changes. Then:
- *
- * - summaries for threads or projects that stopped qualifying while the model ran are dropped;
- * - every day file whose content changed is rendered (see `teamDaily.ts`) and written through the
- *   Teams side, which checks the account, membership, and links again first.
- *
- * The record keeps what each published file says, for as long as the file exists, so choosing
- * Don't share later still rewrites old files. It holds summaries only, never transcripts. Access
- * that ended clears the team's record and writes nothing more; published files stay with the
- * team. Access that couldn't be checked holds everything for a later pass. Signing out keeps the
- * record unused until the same account signs in again; another account's sign-in sets it aside
- * for its own account and never reads or writes with it.
+ * The team pass of daily memory: this device's daily file in each team its campus account belongs
+ * to. Only team work reaches the model: `loadDayActivity` limits the query itself to linked projects,
+ * work since each link began, and threads still shared. Threads that stop qualifying while the model
+ * runs are dropped. See docs/internals/team-memory.md.
  */
 import { TextGenerationError } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
@@ -986,9 +971,11 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
   );
 
   return {
-    attach: (next: TeamDailySource) => Ref.set(source, next),
+    attach: Effect.fn("TeamDailyHost.attach")((next: TeamDailySource) => Ref.set(source, next)),
     /** One pass, after any pass in progress. */
     run: lock.withPermits(1)(pass),
-    status: (teamId: string) => Effect.sync(() => statuses.get(teamId) ?? null),
+    status: Effect.fn("TeamDailyHost.status")((teamId: string) =>
+      Effect.sync(() => statuses.get(teamId) ?? null),
+    ),
   };
 });

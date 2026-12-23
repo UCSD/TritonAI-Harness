@@ -1,6 +1,7 @@
 import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceColumns";
 import Constants from "expo-constants";
-import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
+import { TRITONAI_APP_BASE_NAME } from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";
 
@@ -9,6 +10,8 @@ import { HarnessLogo } from "./HarnessLogo";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
+
+const BRAND_MAX_FONT_SCALE = 1.4;
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;
@@ -19,13 +22,11 @@ export function CompactBrandTitle(
   props: {
     readonly allowFontScaling?: boolean;
     readonly accessibilityLabel?: string;
-    /**
-     * Fills the parent row and drops the stage badge when the full title does not fit.
-     * Narrow Android sidebar headers otherwise draw their actions over the badge.
-     */
+    /** Fills the row and hides the stage badge when the full title does not fit. */
     readonly fit?: boolean;
   } = {},
 ) {
+  const gt = useGT();
   const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
   const { scale } = useAndroidControlSizing();
@@ -41,7 +42,10 @@ export function CompactBrandTitle(
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? "TritonAI Harness, Threads"}
+      accessibilityLabel={
+        props.accessibilityLabel ??
+        gt("{product}, {title}", { product: TRITONAI_APP_BASE_NAME, title: gt("Threads") })
+      }
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
@@ -54,11 +58,12 @@ export function CompactBrandTitle(
       <HarnessLogo size={Math.round(26 * scale)} />
       <Text
         allowFontScaling={props.allowFontScaling}
+        maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
         className="shrink font-t3-bold text-foreground"
         numberOfLines={1}
         style={{ fontSize: 17 * scale, letterSpacing: -0.3 * scale }}
       >
-        TritonAI Harness
+        {TRITONAI_APP_BASE_NAME}
       </Text>
       {showStage ? (
         <View
@@ -71,6 +76,7 @@ export function CompactBrandTitle(
         >
           <Text
             allowFontScaling={props.allowFontScaling}
+            maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
             className="font-t3-bold text-foreground-muted uppercase"
             style={{ fontSize: 9 * scale, letterSpacing: 0.9 * scale }}
           >
@@ -91,19 +97,4 @@ export function CompactBrandTitle(
   ) : (
     title
   );
-}
-
-export function renderCompactBrandTitle() {
-  return <CompactBrandTitle allowFontScaling={Platform.OS === "ios"} />;
-}
-
-export function getCompactBrandHeaderOptions(
-  fallbackTitleStyle?: NativeStackNavigationOptions["headerTitleStyle"],
-): NativeStackNavigationOptions {
-  return {
-    headerTitle: renderCompactBrandTitle,
-    headerTitleStyle: fallbackTitleStyle,
-    title: "Threads",
-    unstable_headerLeftItems: undefined,
-  };
 }

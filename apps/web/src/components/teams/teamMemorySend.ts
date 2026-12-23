@@ -1,50 +1,37 @@
-import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { composerDraftContentChanged } from "../chat/composerSend.logic";
+import { draftTeamMemoryAccountRevision, draftTeamReferenceIds } from "./teamMemoryDrafts";
 
-interface TeamMemorySendSnapshot {
-  readonly editorIdentity: object | null;
-  readonly routeKey: string | null;
-  readonly accountRevision: number;
-  readonly prompt: string;
-  readonly references: readonly string[];
-  readonly draft: ComposerThreadDraftState | null;
-}
-
-const contentKeys = [
-  "images",
-  "files",
-  "terminalContexts",
-  "previewAnnotations",
-  "reviewComments",
-  "threadContexts",
-] as const;
-const sameItems = (left: readonly unknown[], right: readonly unknown[]) =>
-  left.length === right.length && left.every((value, index) => value === right[index]);
-
-function sameSnapshot(before: TeamMemorySendSnapshot, after: TeamMemorySendSnapshot): boolean {
-  return (
-    before.editorIdentity !== null &&
-    before.editorIdentity === after.editorIdentity &&
-    before.routeKey !== null &&
-    before.routeKey === after.routeKey &&
-    before.accountRevision === after.accountRevision &&
-    before.prompt === after.prompt &&
-    sameItems(before.references.toSorted(), after.references.toSorted()) &&
-    contentKeys.every((key) => sameItems(before.draft?.[key] ?? [], after.draft?.[key] ?? []))
-  );
-}
-
-/** Checks the payload the user is still composing; render/default-state churn is immaterial. */
+/**
+ * Checks the team references in the text being sent. The answer is stale once the draft or the
+ * campus account changed. Switching threads does not matter: a send finishes for the thread it
+ * started in.
+ */
 export async function verifyTeamMemorySend(input: {
-  readonly readCurrent: () => TeamMemorySendSnapshot;
+  readonly environmentId: EnvironmentId;
+  readonly draftTarget: ComposerThreadTarget;
+  /** Can differ from the draft, which never holds a dictation finished after leaving the thread. */
+  readonly prompt: string;
   readonly verify: (references: readonly string[]) => Promise<string | null>;
 }): Promise<
   | { readonly status: "ready" }
   | { readonly status: "stale" }
   | { readonly status: "denied"; readonly problem: string }
 > {
-  const before = input.readCurrent();
-  if (before.editorIdentity === null || before.routeKey === null) return { status: "stale" };
+  const read = () => ({
+    accountRevision: draftTeamMemoryAccountRevision(input.environmentId),
+    references: draftTeamReferenceIds(input.draftTarget, input.prompt).toSorted(),
+    draft: useComposerDraftStore.getState().getComposerDraft(input.draftTarget),
+  });
+  const before = read();
   const problem = await input.verify(before.references);
-  if (!sameSnapshot(before, input.readCurrent())) return { status: "stale" };
+  const after = read();
+  if (
+    before.accountRevision !== after.accountRevision ||
+    before.references.join("\n") !== after.references.join("\n") ||
+    composerDraftContentChanged(before.draft, after.draft)
+  )
+    return { status: "stale" };
   return problem === null ? { status: "ready" } : { status: "denied", problem };
 }

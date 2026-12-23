@@ -1,17 +1,8 @@
 /**
- * MemorySync - keeps this computer's memory vault in step with a folder in
- * the user's OneDrive, so each of their computers sees every computer's notes.
- *
- * The vault stays a normal local folder that agents read directly; Harness is
- * the sync client. A pass runs shortly after startup, every five minutes, when
- * sync is turned on, and on request. It holds the summarizer's lock so a note
- * is never uploaded half written or replaced while Memory writes it. What a
- * pass does to each file is decided by `planMemorySync`.
- *
- * The same passes keep read-only copies of team memory in `teams/<folder>/`
- * (see `teamMirror.ts`), planned by `planTeamMirror`. Those copies never go to
- * OneDrive, and they hold their own lock, so a slow team folder never holds up
- * the summarizer.
+ * Sync the local vault at startup, every five minutes, on enable, and on request.
+ * Hold the summarizer lock to prevent half-written uploads or replacing active writes.
+ * planMemorySync owns individual file actions. Team copies (teamMirror.ts) never go to OneDrive and
+ * hold their own lock, so a slow team folder never holds up the summarizer.
  */
 import {
   ServerMemorySyncError,
@@ -207,7 +198,9 @@ export class MemorySync extends Context.Service<
   }
 >()("t3/memory/sync/MemorySync") {}
 
-/** @public Service construction is part of the canonical Effect module API. */
+/**
+ * @public
+ */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettingsService;
@@ -263,7 +256,7 @@ export const make = Effect.gen(function* () {
       yield* fs.writeFile(temporary, bytes);
       yield* fs.rename(temporary, filePath);
     },
-    (effect, filePath) =>
+    (effect, filePath, _bytes) =>
       effect.pipe(
         Effect.mapError(() => new MemorySyncFailure({ message: `Could not write ${filePath}.` })),
       ),
@@ -1127,7 +1120,7 @@ export const make = Effect.gen(function* () {
     );
 
   const teamHost = TeamMirrorHost.of({
-    attach: (source) => Ref.set(teamSource, source),
+    attach: Effect.fn("TeamMirrorHost.attach")((source) => Ref.set(teamSource, source)),
     // OFF can prune while a previous download is still waiting on its response. That pass
     // cannot install after the pause because every installation rereads the same setting.
     prune: teamsEnabled.pipe(

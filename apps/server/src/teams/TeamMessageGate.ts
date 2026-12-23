@@ -155,35 +155,24 @@ const make = (store: Store) =>
         );
         return reference;
       }),
-      get: (id) =>
-        store
-          .get("teams_issued_references", id)
-          .pipe(
-            Effect.flatMap((json) =>
-              json === null
-                ? Effect.succeed(null)
-                : decodeReference(json).pipe(Effect.mapError(unavailable)),
-            ),
-          ),
-      matching: (input) =>
-        !/<team-(?:memory|skill)\s/u.test(input.text)
-          ? Effect.succeed([])
-          : references().pipe(
-              Effect.map((entries) => [
-                ...new Map(
-                  entries
-                    .filter(
-                      (entry) =>
-                        entry.sessionId === input.sessionId &&
-                        entry.issuer === input.issuer &&
-                        entry.subject === input.subject &&
-                        entry.projectId === input.projectId &&
-                        input.text.includes(entry.block),
-                    )
-                    .map((entry) => [entry.block, entry]),
-                ).values(),
-              ]),
-            ),
+      get: Effect.fn("TeamMessageGate.get")(function* (id) {
+        const json = yield* store.get("teams_issued_references", id);
+        return json === null
+          ? null
+          : yield* decodeReference(json).pipe(Effect.mapError(unavailable));
+      }),
+      matching: Effect.fn("TeamMessageGate.matching")(function* (input) {
+        if (!/<team-(?:memory|skill)\s/u.test(input.text)) return [];
+        const entries = (yield* references()).filter(
+          (entry) =>
+            entry.sessionId === input.sessionId &&
+            entry.issuer === input.issuer &&
+            entry.subject === input.subject &&
+            entry.projectId === input.projectId &&
+            input.text.includes(entry.block),
+        );
+        return [...new Map(entries.map((entry) => [entry.block, entry])).values()];
+      }),
       bind: Effect.fn("TeamMessageGate.bind")(function* (
         input: Parameters<TeamMessageGate["Service"]["bind"]>[0],
       ) {
@@ -214,10 +203,11 @@ const make = (store: Store) =>
         );
       }),
       previous,
-      registerValidator: (validate) =>
+      registerValidator: Effect.fn("TeamMessageGate.registerValidator")((validate) =>
         Effect.sync(() => {
           validator = validate;
         }),
+      ),
       verifyBeforeSend: Effect.fn("TeamMessageGate.verifyBeforeSend")(function* (
         input: Parameters<TeamMessageGate["Service"]["verifyBeforeSend"]>[0],
       ) {
@@ -272,19 +262,14 @@ export const layer = Layer.effect(
           table === "teams_message_contexts"
             ? {
                 context_key: id,
-                message_id: (yield* decodeBinding(json).pipe(Effect.mapError(unavailable)))
-                  .messageId,
+                message_id: (yield* decodeBinding(json)).messageId,
                 payload_json: json,
               }
             : { id, payload_json: json };
-        yield* sql`INSERT INTO ${sql(table)} ${sql.insert(row)} ON CONFLICT(${sql(column(table))}) DO UPDATE SET payload_json = excluded.payload_json`.pipe(
-          Effect.mapError(unavailable),
-        );
+        yield* sql`INSERT INTO ${sql(table)} ${sql.insert(row)} ON CONFLICT(${sql(column(table))}) DO UPDATE SET payload_json = excluded.payload_json`;
         if (table === "teams_issued_references")
-          yield* sql`DELETE FROM teams_issued_references WHERE rowid NOT IN (SELECT rowid FROM teams_issued_references ORDER BY rowid DESC LIMIT 256)`.pipe(
-            Effect.mapError(unavailable),
-          );
-      }),
+          yield* sql`DELETE FROM teams_issued_references WHERE rowid NOT IN (SELECT rowid FROM teams_issued_references ORDER BY rowid DESC LIMIT 256)`;
+      }, Effect.mapError(unavailable)),
       list: (table, messageId) =>
         (messageId === undefined
           ? sql<{ payload_json: string }>`SELECT payload_json FROM ${sql(table)} ORDER BY rowid`

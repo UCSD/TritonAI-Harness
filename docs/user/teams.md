@@ -1,6 +1,6 @@
 # Teams (experimental)
 
-Open **Settings → General → Experimental** and turn on **Teams** for the
+Open **Settings → Labs → Experimental** and turn on **Teams** for the
 Harness environment you want to use. Each environment starts with Teams off;
 changing this requires permission to edit its settings. Then choose **Open Teams**
 or **Teams** in the sidebar and sign in with UC San Diego. The team storage

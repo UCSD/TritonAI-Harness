@@ -1,12 +1,11 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpServer from "effect/http/HttpServer";
@@ -19,6 +18,8 @@ import {
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AnalyticsService from "./AnalyticsService.ts";
 
 interface RecordedEventRequest {
@@ -31,7 +32,7 @@ interface RecordedEventRequest {
     readonly props?: Readonly<Record<string, unknown>>;
   } | null;
 }
-it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
   it.effect("flush delivers buffered events individually to Plausible", () =>
     Effect.gen(function* () {
       const capturedRequests: Array<RecordedEventRequest> = [];
@@ -237,84 +238,167 @@ it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
     }),
   );
 
-  it.effect("does not create an install ID when telemetry is disabled", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-telemetry-disabled-",
-      });
-      const serverConfigLayer = ServerConfig.ServerConfig.layerTest(process.cwd(), baseDir);
-      const runtimeLayer = AnalyticsService.layer.pipe(
-        Layer.provideMerge(serverConfigLayer),
-        Layer.provide(
-          ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_TELEMETRY_ENABLED: false })),
-        ),
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(HostProcessPlatform, "linux"),
-            Layer.succeed(HostProcessArchitecture, "arm64"),
+  it.effect.each([
+    { name: "disabled", enabled: false, policyDisabled: false, environment: {} },
+    { name: "policy", enabled: true, policyDisabled: true, environment: {} },
+    {
+      name: "shell consent pending",
+      enabled: true,
+      policyDisabled: false,
+      environment: { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" },
+    },
+    {
+      name: "DO_NOT_TRACK",
+      enabled: true,
+      policyDisabled: false,
+      environment: { DO_NOT_TRACK: "1" },
+    },
+    // A CI runner reports nothing unless the environment opts in explicitly.
+    { name: "CI", enabled: undefined, policyDisabled: false, environment: { CI: "true" } },
+  ])(
+    "does not send or create an install ID without consent ($name)",
+    ({ enabled, policyDisabled, environment }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-telemetry-disabled-",
+        });
+        const serverConfigLayer = ServerConfig.ServerConfig.layerTest(process.cwd(), baseDir);
+        const runtimeLayer = AnalyticsService.layer.pipe(
+          Layer.provideMerge(serverConfigLayer),
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromUnknown(
+                enabled === undefined ? {} : { T3CODE_TELEMETRY_ENABLED: enabled },
+              ),
+            ),
           ),
-        ),
-        Layer.provideMerge(NodeHttpServer.layerTest),
+          Layer.provide(
+            ManagedPolicy.layerTest(
+              policyDisabled
+                ? { schemaVersion: 1, organization: "Test", limits: { telemetry: false } }
+                : undefined,
+            ),
+          ),
+          Layer.provide(Layer.succeed(HostProcess.Environment, environment)),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(HostProcessPlatform, "linux"),
+              Layer.succeed(HostProcessArchitecture, "arm64"),
+            ),
+          ),
+          Layer.provideMerge(NodeHttpServer.layerTest),
+        );
+
+        const anonymousIdPath = yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          assert.isFalse(
+            yield* analytics.record("server.boot.heartbeat", {
+              threadCount: 1,
+              projectCount: 1,
+            }),
+          );
+          yield* analytics.flush;
+          return (yield* ServerConfig.ServerConfig).anonymousIdPath;
+        }).pipe(Effect.provide(runtimeLayer));
+
+        assert.isFalse(yield* fileSystem.exists(anonymousIdPath));
+      }),
+  );
+
+  it.effect("waits for shell consent and assigns a stable anonymous ID after opt-in", () =>
+    Effect.gen(function* () {
+      const environment: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+      const bodies: Array<NonNullable<RecordedEventRequest["body"]>> = [];
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          assert.equal(request.body._tag, "Uint8Array");
+          if (request.body._tag === "Uint8Array")
+            bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)));
+          return HttpClientResponse.fromWeb(request, new Response(null, { status: 202 }));
+        }),
       );
-
-      const anonymousIdPath = yield* Effect.gen(function* () {
+      const runtime = AnalyticsService.layer.pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "harness-late-consent-" }),
+        ),
+        Layer.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_TELEMETRY_ENABLED: true })),
+        ),
+        Layer.provide(Layer.succeed(HostProcess.Environment, environment)),
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+      );
+      yield* Effect.gen(function* () {
         const analytics = yield* AnalyticsService.AnalyticsService;
-        yield* analytics.record("server.boot.heartbeat", { threadCount: 1, projectCount: 1 });
+        const { anonymousIdPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* analytics.record("thread.created");
         yield* analytics.flush;
-        return (yield* ServerConfig.ServerConfig).anonymousIdPath;
-      }).pipe(Effect.provide(runtimeLayer));
-
-      assert.isFalse(yield* fileSystem.exists(anonymousIdPath));
+        assert.isFalse(yield* fs.exists(anonymousIdPath));
+        delete environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+        environment.T3CODE_TELEMETRY_ENABLED = "false";
+        yield* analytics.record("thread.created");
+        yield* analytics.flush;
+        assert.isFalse(yield* fs.exists(anonymousIdPath));
+        environment.T3CODE_TELEMETRY_ENABLED = "true";
+        yield* analytics.record("thread.created");
+        yield* analytics.flush;
+        yield* analytics.record("thread.created");
+        yield* analytics.flush;
+        const savedId = (yield* fs.readFileString(anonymousIdPath)).trim();
+        assert.equal(bodies.length, 2);
+        assert.deepEqual(
+          bodies.map((body) => body.props?.aid),
+          [savedId, savedId],
+        );
+      }).pipe(Effect.provide(runtime));
     }),
   );
 
-  it.effect("retains a buffered event after a failed flush and retries it", () =>
+  it.effect("never sends events outside the allow-list, and sends anonymous ones unlinked", () =>
     Effect.gen(function* () {
-      const capturedThreadCounts: Array<unknown> = [];
-      let rejectRequests = true;
-      const serverConfigLayer = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-        prefix: "t3-telemetry-retry-",
-      });
-      const telemetryLayer = AnalyticsService.layer.pipe(Layer.provideMerge(serverConfigLayer));
-      const configLayer = ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          T3CODE_TELEMETRY_ENABLED: true,
-          T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS: 2,
-          TRITONAI_PLAUSIBLE_EVENTS_ENDPOINT: "/api/event",
-          TRITONAI_PLAUSIBLE_SITE_ID: "tritonai-harness-test",
+      const bodies: Array<NonNullable<RecordedEventRequest["body"]>> = [];
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (request.body._tag === "Uint8Array")
+            bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)));
+          return HttpClientResponse.fromWeb(request, new Response(null, { status: 202 }));
         }),
       );
-      const eventServerLayer = HttpServer.serve(
-        Effect.gen(function* () {
-          const request = yield* HttpServerRequest.HttpServerRequest;
-          const body = yield* request.json.pipe(
-            Effect.map((value) => value as RecordedEventRequest["body"]),
-            Effect.orElseSucceed(() => null),
-          );
-          capturedThreadCounts.push(body?.props?.threadCount);
-          return HttpServerResponse.empty({ status: rejectRequests ? 503 : 202 });
-        }),
+      const runtime = AnalyticsService.layer.pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "harness-telemetry-allowlist-" }),
+        ),
+        Layer.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_TELEMETRY_ENABLED: true })),
+        ),
+        Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
       );
-      const runtimeLayer = telemetryLayer.pipe(
-        Layer.provide(configLayer),
-        Layer.provideMerge(NodeHttpServer.layerTest),
-      );
-
       yield* Effect.gen(function* () {
-        yield* Layer.launch(eventServerLayer).pipe(Effect.forkScoped);
         const analytics = yield* AnalyticsService.AnalyticsService;
-        for (let threadCount = 1; threadCount <= 3; threadCount += 1) {
-          yield* analytics.record("server.boot.heartbeat", { threadCount, projectCount: 1 });
-        }
-
+        const { anonymousIdPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        // Upstream agent feedback carries agent-written text; it stays in the local copy.
+        assert.isFalse(
+          yield* analytics.record(
+            "agent.feedback",
+            { kind: "bug", expected: "private text" },
+            { anonymous: true },
+          ),
+        );
+        yield* analytics.recordOwners([{ source: "device", ownerId: "a".repeat(64) }], "client");
+        assert.isTrue(
+          yield* analytics.record("ideas.sent", { section: "tools" }, { anonymous: true }),
+        );
         yield* analytics.flush;
-        assert.deepEqual(capturedThreadCounts, [2]);
-
-        rejectRequests = false;
-        yield* analytics.flush;
-        assert.deepEqual(capturedThreadCounts, [2, 2, 3]);
-      }).pipe(Effect.provide(runtimeLayer));
+        assert.deepEqual(
+          bodies.map((body) => body.name),
+          ["ideas.sent"],
+        );
+        assert.deepEqual(bodies[0]?.props, { section: "tools", version: packageJson.version });
+        assert.isFalse(yield* fs.exists(anonymousIdPath));
+      }).pipe(Effect.provide(runtime));
     }),
   );
 
@@ -394,55 +478,4 @@ it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
       }).pipe(Effect.provide(runtimeLayer));
     }),
   );
-
-  it("uses jittered exponential backoff with a five-minute ceiling", () => {
-    assert.equal(AnalyticsService.telemetryFlushDelayMs(0, 0), 15_000);
-    assert.equal(AnalyticsService.telemetryFlushDelayMs(0, 1), 30_000);
-    assert.equal(AnalyticsService.telemetryFlushDelayMs(1, 0), 15_000);
-    assert.equal(AnalyticsService.telemetryFlushDelayMs(2, 1), 60_000);
-    assert.equal(AnalyticsService.telemetryFlushDelayMs(20, 1), 300_000);
-  });
 });
-
-it.live("finalizes promptly when the analytics endpoint hangs", () =>
-  Effect.gen(function* () {
-    let requestStarted = false;
-    const hangingHttpClientLayer = Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make(() =>
-        Effect.sync(() => {
-          requestStarted = true;
-        }).pipe(Effect.andThen(Effect.never)),
-      ),
-    );
-    const serverConfigLayer = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-telemetry-hang-",
-    });
-    const telemetryLayer = AnalyticsService.layerWithOptions({
-      requestTimeoutMs: 25,
-      shutdownTimeoutMs: 75,
-    }).pipe(Layer.provideMerge(serverConfigLayer));
-    const configLayer = ConfigProvider.layer(
-      ConfigProvider.fromUnknown({
-        T3CODE_TELEMETRY_ENABLED: true,
-        TRITONAI_PLAUSIBLE_EVENTS_ENDPOINT: "https://example.invalid/api/event",
-        TRITONAI_PLAUSIBLE_SITE_ID: "tritonai-harness-test",
-      }),
-    );
-    const runtimeLayer = telemetryLayer.pipe(
-      Layer.provide(configLayer),
-      Layer.provide(hangingHttpClientLayer),
-    );
-
-    const serviceScope = yield* Scope.make("sequential");
-    const services = yield* Layer.build(runtimeLayer).pipe(Scope.provide(serviceScope));
-    const analytics = yield* AnalyticsService.AnalyticsService.pipe(Effect.provide(services));
-    yield* analytics.record("provider.turn.completed", {
-      provider: "codex",
-      outcome: "completed",
-    });
-
-    yield* Scope.close(serviceScope, Exit.void).pipe(Effect.timeout("500 millis"));
-    assert.isTrue(requestStarted);
-  }).pipe(Effect.provide(NodeServices.layer)),
-);

@@ -155,7 +155,7 @@ function TeamAccount({
           variant="outline"
           render={
             <Link
-              to="/settings/general"
+              to="/settings/labs"
               search={{ machine: environmentId }}
               hash="experimental-teams"
             />
@@ -376,6 +376,7 @@ export function TeamWorkspace({
     error,
     creation: creatingTeam,
   } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Activate the teams controller only while the page is mounted.
   useEffect(() => controller.activate(), [controller]);
   const busy = requesting || creatingTeam !== null;
   const copies = useTeamMemoryCopies(environmentId);

@@ -2,8 +2,11 @@ import type { EnvironmentId, ServerConfig, ServerSelfUpdateCapability } from "@t
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
+
 import { APP_VERSION } from "./branding";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
+import { m, type MessageResolver } from "./i18n/messages";
 
 export interface VersionMismatch {
   readonly clientVersion: string;
@@ -42,19 +45,14 @@ function versionCore(version: string): string {
 }
 
 /**
- * The skew a user can act on: the connected server runs an older T3 Code than
- * this client (or than `clientVersion`, the version this client is about to
- * update to), so the server is the side that needs updating.
- *
- * Two nightly builds compare their full versions, including the date and run.
- * Other combinations compare their core `major.minor.patch` only, so a stable
- * build and a nightly build with the same core do not cause an update warning.
- * A server ahead of the client does not need an update. Versions that do not
- * parse as semver fall back to plain string inequality.
+ * Warn only when the server is older. Compare full versions for two nightlies,
+ * core versions for other valid semver pairs, and string inequality for invalid versions.
+ * clientVersion may identify the client’s pending update.
  */
 export function resolveVersionMismatch(
   serverVersion: string | null | undefined,
   clientVersion: string = APP_VERSION,
+  resolve: MessageResolver = m,
 ): VersionMismatch | null {
   const normalizedClientVersion = normalizeVersion(clientVersion);
   const normalizedServerVersion = normalizeVersion(serverVersion);
@@ -81,23 +79,25 @@ export function resolveVersionMismatch(
   return {
     clientVersion: normalizedClientVersion,
     serverVersion: normalizedServerVersion,
-    hint: "Version mismatch. Try syncing the client and server to the same TritonAI Harness version.",
+    hint: resolve(
+      msg(
+        "Version mismatch. Try syncing the client and server to the same TritonAI Harness version.",
+      ),
+    ),
   };
 }
 
 export function resolveServerConfigVersionMismatch(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
+  resolve: MessageResolver = m,
 ): VersionMismatch | null {
-  return resolveVersionMismatch(serverConfig?.environment.serverVersion);
+  return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
 }
 
 /**
- * TritonAI Harness only accepts the desktop-owned informational capability.
- *
- * An upstream server may advertise `boot-service` or `respawn`, but those
- * paths install the public `t3` npm package at the TritonAI client version.
- * TritonAI versions are not published through that distribution, so treating
- * those capabilities as actionable would install the wrong product or fail.
+ * Only the desktop-owned informational update capability applies to Harness.
+ * Upstream boot-service/respawn installs public t3 npm versions and would select
+ * the wrong product for Harness version numbers.
  */
 export function resolveServerSelfUpdateCapability(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
@@ -107,23 +107,8 @@ export function resolveServerSelfUpdateCapability(
 }
 
 /** One sentence explaining the safe downstream response to version skew. */
-export function serverUpdateGuidance(
-  capability: ServerSelfUpdateCapability | null,
-  serverLabel: string = "server",
-): string {
-  if (capability === "desktop-managed") {
-    return `The ${serverLabel} is run by the TritonAI Harness desktop app on its machine — update the desktop app there to sync them.`;
-  }
-  return `Automatic updates are unavailable for the ${serverLabel}; update it through its approved TritonAI Harness distribution.`;
-}
 
 export function supportsDesktopAppUpdate(
-  _serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
-): boolean {
-  return false;
-}
-
-export function supportsServerUpdateThreadContinuation(
   _serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
 ): boolean {
   return false;
@@ -180,18 +165,4 @@ export function dismissVersionMismatch(dismissalKey: string | null | undefined):
   writeVersionMismatchDismissals({
     keys: [...document.keys, dismissalKey],
   });
-}
-
-export function appendVersionMismatchHint(
-  message: string | null | undefined,
-  mismatch: VersionMismatch | null | undefined,
-): string | null {
-  const normalizedMessage = normalizeVersion(message);
-  if (!normalizedMessage) {
-    return mismatch?.hint ?? null;
-  }
-  if (!mismatch) {
-    return normalizedMessage;
-  }
-  return `${normalizedMessage} Hint: ${mismatch.hint}`;
 }

@@ -15,6 +15,7 @@ function results(changed = "true") {
     workflow.jobs.check.needs.map((id) => [id, { result: "success" }]),
   );
   needs.mobile_native_changes.outputs = { changed };
+  needs.desktop_packaging_scope.outputs = { changed: "true" };
   return needs;
 }
 function check(needs) {
@@ -24,15 +25,6 @@ function check(needs) {
     env: { PATH: process.env.PATH, RESULTS: JSON.stringify(needs) },
   });
 }
-
-test("accepts successful required jobs", posix, () => {
-  assert.equal(check(results()).status, 0);
-});
-test("accepts static analysis skipped by a successful clean native gate", posix, () => {
-  const needs = results("false");
-  needs.mobile_native_static_analysis.result = "skipped";
-  assert.equal(check(needs).status, 0);
-});
 for (const changed of ["true", "", undefined, false]) {
   test(`rejects static analysis skipped with changed=${String(changed)}`, posix, () => {
     const needs = results(changed);
@@ -54,3 +46,38 @@ for (const result of ["failure", "cancelled", "skipped"]) {
     assert.notEqual(check(needs).status, 0);
   });
 }
+
+test("check requires every other CI job", () => {
+  const allOtherJobs = Object.keys(workflow.jobs)
+    .filter((id) => id !== "check")
+    .sort();
+  assert.deepEqual([...workflow.jobs.check.needs].sort(), allOtherJobs);
+});
+
+test(
+  "requires native packaging unless a successful scope job explicitly excludes it",
+  posix,
+  () => {
+    for (const id of ["packaging_wsl", "desktop_packaging", "desktop_packaging_win"]) {
+      for (const result of ["failure", "cancelled", "skipped"]) {
+        const needs = results();
+        needs[id].result = result;
+        assert.notEqual(check(needs).status, 0, `${id}: ${result}`);
+      }
+    }
+    const needs = results();
+    needs.packaging_wsl.result = "skipped";
+    needs.desktop_packaging.result = "skipped";
+    needs.desktop_packaging_win.result = "skipped";
+    for (const changed of ["true", "", undefined]) {
+      needs.desktop_packaging_scope.outputs.changed = changed;
+      assert.notEqual(check(needs).status, 0);
+    }
+    needs.desktop_packaging_scope.outputs.changed = "false";
+    assert.equal(check(needs).status, 0);
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      needs.desktop_packaging_scope.result = result;
+      assert.notEqual(check(needs).status, 0);
+    }
+  },
+);

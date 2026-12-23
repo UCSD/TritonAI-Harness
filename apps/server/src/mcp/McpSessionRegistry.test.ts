@@ -1,36 +1,47 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
+
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
+
 import { HttpServer } from "effect/http";
+
 import * as NetAddress from "effect/net/NetAddress";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
+
 const makeFakeHttpServer = (hostname: string, port = 43123) =>
   HttpServer.HttpServer.of({
     address: NetAddress.inetAddressFromIpStringUnsafe(hostname, port),
     serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
   });
+
 const fakeHttpServer = makeFakeHttpServer("127.0.0.1");
+
 const fakeEnvironment = ServerEnvironment.ServerEnvironment.of({
   getEnvironmentId: Effect.succeed(environmentId),
   getDescriptor: Effect.die("unused"),
 });
 
-const makeRegistry = (now: () => number, httpServer = fakeHttpServer) =>
+// Without `now`, the registry reads the Effect Clock (TestClock in these tests).
+const makeRegistry = (now: (() => number) | undefined, httpServer = fakeHttpServer) =>
   McpSessionRegistry.__testing
     .make({
-      now,
+      ...(now ? { now } : {}),
       livenessWindowMs: 100,
-      maximumLifetimeMs: 1_000,
     })
     .pipe(
       Effect.provideService(HttpServer.HttpServer, httpServer),
       Effect.provideService(ServerEnvironment.ServerEnvironment, fakeEnvironment),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
 
 it.effect("stores only a token hash, resolves the bearer token, and revokes by thread", () =>
@@ -50,10 +61,15 @@ it.effect("stores only a token hash, resolves the bearer token, and revokes by t
     const resolved = yield* registry.resolve(token);
     expect(resolved?.thread.threadId).toBe(threadId);
     expect(resolved?.capabilities).toEqual(
-      new Set(["preview", "integrations.invoke", "orchestration", "worktree", "pull-requests"]),
+      new Set([
+        "preview",
+        "integrations.invoke",
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+      ]),
     );
-    expect(issued.expiresAt).toBe(2_000);
-    expect(resolved?.expiresAt).toBe(issued.expiresAt);
 
     yield* registry.revokeThread(threadId);
     expect(yield* registry.resolve(token)).toBeUndefined();
@@ -86,18 +102,21 @@ it.effect("always grants pull-requests and gates browser and device access indep
         .pipe(Effect.map((scope) => [...(scope?.capabilities ?? [])].sort()));
 
     expect(yield* capabilitiesOf(withPreview)).toEqual([
+      "issues",
       "orchestration",
       "preview",
       "pull-requests",
       "worktree",
     ]);
     expect(yield* capabilitiesOf(withoutPreview)).toEqual([
+      "issues",
       "orchestration",
       "pull-requests",
       "worktree",
     ]);
     expect(yield* capabilitiesOf(withDevice)).toEqual([
       "device",
+      "issues",
       "orchestration",
       "pull-requests",
       "worktree",
@@ -105,6 +124,7 @@ it.effect("always grants pull-requests and gates browser and device access indep
   }),
 );
 
+// regression: #3114 use bound host for MCP endpoint
 it.effect("builds MCP endpoints from the bound server host", () =>
   Effect.gen(function* () {
     const cases = [
@@ -125,7 +145,14 @@ it.effect("builds MCP endpoints from the bound server host", () =>
       expect(issued.config.endpoint).toBe(expectedEndpoint);
       const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
       expect((yield* registry.resolve(token))?.capabilities).toEqual(
-        new Set(["preview", "integrations.invoke", "orchestration", "worktree", "pull-requests"]),
+        new Set([
+          "preview",
+          "integrations.invoke",
+          "orchestration",
+          "worktree",
+          "pull-requests",
+          "issues",
+        ]),
       );
     }
   }),
@@ -143,29 +170,40 @@ it.effect("expires credentials once their session stops showing signs of life", 
     const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
     timestamp += 101;
     expect(yield* registry.resolve(token)).toBeUndefined();
+    // Once a request found it expired, clocks moving back don't bring it back; a provider turn does.
+    timestamp = 1_000;
+    expect(yield* registry.resolve(token)).toBeUndefined();
+    yield* registry.touch(ThreadId.make("thread-2"));
+    expect((yield* registry.resolve(token))?.thread.threadId).toBe("thread-2");
   }),
 );
 
-it.effect("keeps a credential alive across turns that never touch an MCP tool", () =>
+it.effect("a backward wall clock step neither extends nor revives credentials", () =>
   Effect.gen(function* () {
-    let timestamp = 1_000;
-    const registry = yield* makeRegistry(() => timestamp);
-    const threadId = ThreadId.make("thread-3");
-    const issued = yield* registry.issue({
-      threadId,
-      providerInstanceId: ProviderInstanceId.make("claude"),
-      capabilities: McpSessionRegistry.providerSessionCapabilities(),
-    });
-    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+    const registry = yield* makeRegistry(undefined);
+    const issueToken = (threadId: string) =>
+      registry
+        .issue({
+          threadId: ThreadId.make(threadId),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview"]),
+        })
+        .pipe(Effect.map((issued) => issued.config.authorizationHeader.replace(/^Bearer\s+/, "")));
 
-    // Well past the liveness window in total, but each turn reports in before
-    // it lapses — this is the long-session case that used to lose the toolkit.
-    for (let turn = 0; turn < 10; turn += 1) {
-      timestamp += 99;
-      yield* registry.touch(threadId);
-    }
+    yield* TestClock.setTime(10_000);
+    const extended = yield* issueToken("thread-extended");
+    // setTime backwards moves wall time only; adjust moves both clocks.
+    yield* TestClock.setTime(1_000);
+    yield* TestClock.adjust(101);
+    expect(yield* registry.resolve(extended)).toBeUndefined();
 
-    expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+    const revived = yield* issueToken("thread-revived");
+    yield* TestClock.adjust(101);
+    expect(yield* registry.resolve(revived)).toBeUndefined();
+    const active = yield* issueToken("thread-active");
+    yield* TestClock.setTime(0);
+    expect(yield* registry.resolve(revived)).toBeUndefined();
+    expect((yield* registry.resolve(active))?.thread.threadId).toBe("thread-active");
   }),
 );
 
@@ -188,79 +226,69 @@ it.effect("does not keep credentials of other threads alive", () =>
   }),
 );
 
-it.effect("touch cannot extend the absolute expiry and an expired bearer is revoked", () =>
+it.effect("bearer traffic alone does not keep a credential alive", () =>
   Effect.gen(function* () {
     let timestamp = 1_000;
     const registry = yield* makeRegistry(() => timestamp);
-    const threadId = ThreadId.make("thread-hard-expiry");
+    const issued = yield* registry.issue({
+      threadId: ThreadId.make("thread-bearer-only"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: McpSessionRegistry.providerSessionCapabilities(),
+    });
+    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+
+    timestamp += 99;
+    expect(yield* registry.resolve(token)).toBeDefined();
+    timestamp += 2;
+    expect(yield* registry.resolve(token)).toBeUndefined();
+  }),
+);
+
+it.effect("only a trusted touch restores an expired token with its original scope", () =>
+  Effect.gen(function* () {
+    let timestamp = 1_000;
+    const registry = yield* makeRegistry(() => timestamp);
+    const threadId = ThreadId.make("thread-idle");
     const issued = yield* registry.issue({
       threadId,
       providerInstanceId: ProviderInstanceId.make("codex"),
       capabilities: McpSessionRegistry.providerSessionCapabilities(),
     });
     const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+    const scope = yield* registry.resolve(token);
+    expect(scope).toBeDefined();
 
-    expect(issued.expiresAt).toBe(2_000);
-    for (let turn = 0; turn < 10; turn += 1) {
-      timestamp += 99;
-      yield* registry.touch(threadId);
-    }
-    const beforeExpiry = yield* registry.resolve(token);
-    expect(beforeExpiry?.thread.threadId).toBe(threadId);
-    expect(beforeExpiry?.expiresAt).toBe(2_000);
+    timestamp += 101;
+    expect(yield* registry.resolve(token)).toBeUndefined();
+    yield* registry.touch(ThreadId.make("thread-unrelated"));
+    expect(yield* registry.resolve(token)).toBeUndefined();
 
-    timestamp = 2_000;
     yield* registry.touch(threadId);
-    expect(yield* registry.resolve(token)).toBeUndefined();
-
-    // Rewind the test clock only to prove the expired lookup removed the
-    // record, rather than merely hiding a still-stored credential by time.
-    timestamp = 1_999;
-    expect(yield* registry.resolve(token)).toBeUndefined();
+    expect(yield* registry.resolve(token)).toEqual(scope);
   }),
 );
 
-it.effect("defaults to a 30-minute liveness window and eight-hour absolute lifetime", () =>
-  Effect.gen(function* () {
-    let timestamp = 0;
-    const makeDefaultRegistry = () =>
-      McpSessionRegistry.__testing
-        .make({ now: () => timestamp })
-        .pipe(
-          Effect.provideService(HttpServer.HttpServer, fakeHttpServer),
-          Effect.provideService(ServerEnvironment.ServerEnvironment, fakeEnvironment),
-          Effect.provide(NodeServices.layer),
-        );
+it.effect.each(["provider-session", "thread", "all"] as const)(
+  "never restores an expired token after %s revocation",
+  (revocation) =>
+    Effect.gen(function* () {
+      let timestamp = 1_000;
+      const registry = yield* makeRegistry(() => timestamp);
+      const threadId = ThreadId.make("thread-revoked");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
 
-    const idleRegistry = yield* makeDefaultRegistry();
-    const idleCredential = yield* idleRegistry.issue({
-      threadId: ThreadId.make("thread-default-idle"),
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: McpSessionRegistry.providerSessionCapabilities(),
-    });
-    const idleToken = idleCredential.config.authorizationHeader.replace(/^Bearer\s+/, "");
-    timestamp = 30 * 60 * 1_000 + 1;
-    expect(yield* idleRegistry.resolve(idleToken)).toBeUndefined();
-
-    timestamp = 0;
-    const activeRegistry = yield* makeDefaultRegistry();
-    const activeThreadId = ThreadId.make("thread-default-hard-expiry");
-    const activeCredential = yield* activeRegistry.issue({
-      threadId: activeThreadId,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: McpSessionRegistry.providerSessionCapabilities(),
-    });
-    const activeToken = activeCredential.config.authorizationHeader.replace(/^Bearer\s+/, "");
-    expect(activeCredential.expiresAt).toBe(8 * 60 * 60 * 1_000);
-
-    for (let halfHour = 1; halfHour < 16; halfHour += 1) {
-      timestamp = halfHour * 30 * 60 * 1_000;
-      yield* activeRegistry.touch(activeThreadId);
-    }
-    expect((yield* activeRegistry.resolve(activeToken))?.thread.threadId).toBe(activeThreadId);
-
-    timestamp = 8 * 60 * 60 * 1_000;
-    yield* activeRegistry.touch(activeThreadId);
-    expect(yield* activeRegistry.resolve(activeToken)).toBeUndefined();
-  }),
+      timestamp += 101;
+      yield* {
+        "provider-session": registry.revokeProviderSession(issued.config.providerSessionId),
+        thread: registry.revokeThread(threadId),
+        all: registry.revokeAll,
+      }[revocation];
+      yield* registry.touch(threadId);
+      expect(yield* registry.resolve(token)).toBeUndefined();
+    }),
 );

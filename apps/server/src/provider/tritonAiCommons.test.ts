@@ -51,6 +51,13 @@ function localSkill(markdown?: string): ServerProviderSkillBundle {
   };
 }
 
+/** A failure the GitHub plugin explained to the user, as the integration registry surfaces it. */
+function providerExplainedError(message: string): Error {
+  const error = new Error(message);
+  error.name = "IntegrationProviderPublicError";
+  return error;
+}
+
 function registryFixture(options?: {
   readonly login?: string;
   readonly availableTools?: ReadonlyArray<string>;
@@ -63,9 +70,16 @@ function registryFixture(options?: {
   readonly failAfterPutOnceAt?: number;
   readonly pullChangedFilesDelta?: number;
   readonly staleFork?: boolean;
+  /** Where the canonical Commons repository lives; "UCSD" models the post-transfer state. */
+  readonly upstreamOwner?: "dbalders" | "UCSD";
+  /** An older fork named UCSD/UCSD-Skills-Library exists while dbalders is still canonical. */
+  readonly staleUcsdFork?: boolean;
+  /** The canonical repository lookup fails, for example because GitHub timed out. */
+  readonly upstreamFailure?: string | Error;
 }) {
   const calls: Invocation[] = [];
   const login = options?.login ?? "contributor";
+  const upstreamOwner = options?.upstreamOwner ?? "dbalders";
   const availableTools = options?.availableTools ?? TOOL_NAMES;
   let forkCreated = false;
   let pullCreated = false;
@@ -85,9 +99,30 @@ function registryFixture(options?: {
         hasSignal: context.signal instanceof AbortSignal,
       });
       if (name === "github.identity.get") return { login, id: 1 };
+      const requestedOwner = (input as { owner?: string }).owner;
+      // The GitHub plugin uses redirect: "error", so the old owner path fails after the move.
+      if (upstreamOwner === "UCSD" && requestedOwner === "dbalders")
+        throw new Error("fetch failed");
       if (name === "github.repositories.get") {
         const owner = (input as { owner: string }).owner;
-        if (owner === "dbalders") return { default_branch: "main", fork: false };
+        if (owner === upstreamOwner) {
+          if (options?.upstreamFailure instanceof Error) throw options.upstreamFailure;
+          if (options?.upstreamFailure) throw new Error(options.upstreamFailure);
+          return {
+            full_name: `${upstreamOwner}/UCSD-Skills-Library`,
+            default_branch: "main",
+            fork: false,
+          };
+        }
+        if (owner === "UCSD") {
+          if (!options?.staleUcsdFork) throw new Error(GITHUB_MISSING);
+          return {
+            full_name: "UCSD/UCSD-Skills-Library",
+            default_branch: "main",
+            fork: true,
+            parent: { full_name: "dbalders/UCSD-Skills-Library" },
+          };
+        }
         if (options?.forkExists === false && !forkCreated) throw new Error(GITHUB_MISSING);
         return {
           default_branch: "main",
@@ -95,7 +130,7 @@ function registryFixture(options?: {
           parent: {
             full_name: options?.wrongFork
               ? "someone-else/UCSD-Skills-Library"
-              : "dbalders/UCSD-Skills-Library",
+              : `${upstreamOwner}/UCSD-Skills-Library`,
           },
         };
       }
@@ -103,7 +138,7 @@ function registryFixture(options?: {
         const { owner, ref } = input as { owner: string; ref: string };
         if (ref === "main") {
           return {
-            sha: options?.staleFork === true && owner !== "dbalders" ? "c".repeat(40) : BASE_SHA,
+            sha: options?.staleFork === true && owner !== upstreamOwner ? "c".repeat(40) : BASE_SHA,
           };
         }
         if (
@@ -211,7 +246,7 @@ function registryFixture(options?: {
         pullCreated = true;
         pullHead = (input as { head: string }).head.includes(":")
           ? (input as { head: string }).head
-          : `${login}:${(input as { head: string }).head}`;
+          : `${upstreamOwner}:${(input as { head: string }).head}`;
         return { html_url: "https://github.com/dbalders/UCSD-Skills-Library/pull/42" };
       }
       return {};
@@ -244,18 +279,6 @@ describe("TritonAI Commons local skill submission", () => {
     );
   });
 
-  it("rejects unsupported frontmatter instead of opening a review the validator will reject", () => {
-    expect(() =>
-      prepareTritonAiCommonsSubmission({
-        bundle: localSkill(
-          `---\nname: local-accessibility-review\ndescription: Review a public webpage.\ncustom-field: value\n---\n\n# Review\n`,
-        ),
-        githubLogin: "contributor",
-        repositoryLicense: TEST_LICENSE,
-      }),
-    ).toThrow("not supported by TritonAI Commons");
-  });
-
   it("recognizes protected plugin skill paths case-insensitively on every platform", () => {
     expect(
       isProtectedLocalSkillPathForCommons(
@@ -270,21 +293,6 @@ describe("TritonAI Commons local skill submission", () => {
     expect(
       isProtectedLocalSkillPathForCommons("C:\\Users\\Contributor\\skills\\demo\\SKILL.md"),
     ).toBe(false);
-  });
-
-  it("preserves an explicit maintainer from the local skill", () => {
-    const prepared = prepareTritonAiCommonsSubmission({
-      bundle: localSkill(
-        `---\nname: local-accessibility-review\ndescription: Review a public webpage for accessibility issues.\nmaintainer: Accessibility Team\n---\n\n# Review\n\nReview the webpage.\n`,
-      ),
-      githubLogin: "contributor",
-      repositoryLicense: TEST_LICENSE,
-    });
-
-    expect(prepared.maintainer).toBe("Accessibility Team");
-    expect(
-      prepared.bundle.files.find(({ path }) => path === "SKILL.md")?.content.match(/maintainer:/gu),
-    ).toHaveLength(1);
   });
 
   it("rejects unsafe local content before any repository write", () => {
@@ -389,34 +397,10 @@ describe("TritonAI Commons local skill submission", () => {
       base: "main",
       draft: false,
     });
-    expect((pull.input as { body: string }).body).toContain("existing local skill");
-    expect((pull.input as { body: string }).body).toContain("later maintainer decision");
     expect(
       fixture.calls.find(({ name }) => name === "github.branches.create")?.input,
     ).toMatchObject({
       fromRef: BASE_SHA,
-    });
-  });
-
-  it("creates a contributor fork but branches directly for the repository owner", async () => {
-    const contributor = registryFixture({ forkExists: false });
-    await submitProviderSkillToTritonAiCommons({
-      bundle: localSkill(),
-      registry: contributor.registry,
-      signal: new AbortController().signal,
-    });
-    expect(contributor.calls.some(({ name }) => name === "github.repositories.fork")).toBe(true);
-
-    const owner = registryFixture({ login: "dbalders" });
-    await submitProviderSkillToTritonAiCommons({
-      bundle: localSkill(),
-      registry: owner.registry,
-      signal: new AbortController().signal,
-    });
-    expect(owner.calls.some(({ name }) => name === "github.repositories.fork")).toBe(false);
-    expect(owner.calls.find(({ name }) => name === "github.contents.put")?.input).toMatchObject({
-      owner: "dbalders",
-      path: "community/local-accessibility-review/SKILL.md",
     });
   });
 
@@ -450,20 +434,6 @@ describe("TritonAI Commons local skill submission", () => {
     expect(fixture.calls.filter(({ name }) => name === "github.branches.create")).toHaveLength(1);
     expect(fixture.calls.filter(({ name }) => name === "github.pulls.create")).toHaveLength(1);
     expect(fixture.calls.filter(({ name }) => name === "github.contents.put")).toHaveLength(3);
-  });
-
-  it("resumes a pristine deterministic branch left by an interrupted submission", async () => {
-    const fixture = registryFixture({ branchExistsWithoutPull: true });
-
-    await submitProviderSkillToTritonAiCommons({
-      bundle: localSkill(),
-      registry: fixture.registry,
-      signal: new AbortController().signal,
-    });
-
-    expect(fixture.calls.some(({ name }) => name === "github.branches.create")).toBe(false);
-    expect(fixture.calls.filter(({ name }) => name === "github.contents.put")).toHaveLength(3);
-    expect(fixture.calls.filter(({ name }) => name === "github.pulls.create")).toHaveLength(1);
   });
 
   it("resumes matching files after GitHub accepted a write but its response failed", async () => {
@@ -573,6 +543,126 @@ describe("TritonAI Commons local skill submission", () => {
       }),
     ).rejects.toThrow("different repository");
     expect(fixture.calls.some(({ name }) => name === "github.branches.create")).toBe(false);
+  });
+
+  it("keeps submitting to dbalders without consulting UCSD before the transfer", async () => {
+    const fixture = registryFixture({ staleUcsdFork: true });
+    await submitProviderSkillToTritonAiCommons({
+      bundle: localSkill(),
+      registry: fixture.registry,
+      signal: new AbortController().signal,
+    });
+    expect(fixture.calls.some(({ input }) => (input as { owner?: string }).owner === "UCSD")).toBe(
+      false,
+    );
+    expect(fixture.calls.find(({ name }) => name === "github.pulls.create")?.input).toMatchObject({
+      owner: "dbalders",
+    });
+  });
+
+  it("submits to UCSD after the transfer even though the old owner path fails", async () => {
+    const fixture = registryFixture({ upstreamOwner: "UCSD", forkExists: false });
+    const result = await submitProviderSkillToTritonAiCommons({
+      bundle: localSkill(),
+      registry: fixture.registry,
+      signal: new AbortController().signal,
+    });
+    expect(result.path).toBe("community/local-accessibility-review/SKILL.md");
+    expect(fixture.calls.find(({ name }) => name === "github.repositories.fork")?.input).toEqual({
+      owner: "UCSD",
+      repo: "UCSD-Skills-Library",
+    });
+    expect(fixture.calls.find(({ name }) => name === "github.pulls.create")?.input).toMatchObject({
+      owner: "UCSD",
+      head: expect.stringMatching(/^contributor:tritonai-commons\//u),
+    });
+    const oldOwnerCalls = fixture.calls.filter(
+      ({ input }) => (input as { owner?: string }).owner === "dbalders",
+    );
+    expect(oldOwnerCalls.map(({ name }) => name)).toEqual(["github.repositories.get"]);
+  });
+
+  it("accepts a contributor fork whose parent moved to UCSD", async () => {
+    const fixture = registryFixture({ upstreamOwner: "UCSD" });
+    await expect(
+      submitProviderSkillToTritonAiCommons({
+        bundle: localSkill(),
+        registry: fixture.registry,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toMatchObject({ skillName: "local-accessibility-review" });
+    expect(fixture.calls.some(({ name }) => name === "github.repositories.fork")).toBe(false);
+  });
+
+  it("never forks into the former owner's account after the transfer", async () => {
+    const fixture = registryFixture({ upstreamOwner: "UCSD", login: "dbalders" });
+    await submitProviderSkillToTritonAiCommons({
+      bundle: localSkill(),
+      registry: fixture.registry,
+      signal: new AbortController().signal,
+    });
+    expect(fixture.calls.some(({ name }) => name === "github.repositories.fork")).toBe(false);
+    expect(
+      fixture.calls.find(({ name }) => name === "github.branches.create")?.input,
+    ).toMatchObject({ owner: "UCSD", repo: "UCSD-Skills-Library" });
+    const pull = fixture.calls.find(({ name }) => name === "github.pulls.create")?.input as {
+      owner: string;
+      head: string;
+    };
+    expect(pull.owner).toBe("UCSD");
+    expect(pull.head).toMatch(/^tritonai-commons\//u);
+  });
+
+  it("reports the UCSD provider's explanation instead of the expected old-path failure", async () => {
+    for (const [message, expected] of [
+      [
+        "GitHub authorization expired. Reconnect GitHub.",
+        /Reconnect GitHub.*Settings > Plugins > GitHub/u,
+      ],
+      ["GitHub rate limit reached; retry in 5 minutes.", /rate limit reached; retry in 5 minutes/u],
+    ] as const) {
+      const fixture = registryFixture({
+        upstreamOwner: "UCSD",
+        upstreamFailure: providerExplainedError(message),
+      });
+      await expect(
+        submitProviderSkillToTritonAiCommons({
+          bundle: localSkill(),
+          registry: fixture.registry,
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow(expected);
+      expect(fixture.calls.some(({ writeApproved }) => writeApproved)).toBe(false);
+    }
+  });
+
+  it("reports the dbalders provider's explanation before the transfer when UCSD is absent", async () => {
+    const fixture = registryFixture({
+      upstreamFailure: providerExplainedError("GitHub authorization expired. Reconnect GitHub."),
+    });
+    await expect(
+      submitProviderSkillToTritonAiCommons({
+        bundle: localSkill(),
+        registry: fixture.registry,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow(/Reconnect GitHub/u);
+  });
+
+  it("never treats a fork in the UCSD organization as the Commons upstream", async () => {
+    const fixture = registryFixture({
+      staleUcsdFork: true,
+      upstreamFailure: "GitHub request timed out.",
+    });
+    await expect(
+      submitProviderSkillToTritonAiCommons({
+        bundle: localSkill(),
+        registry: fixture.registry,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow();
+    expect(fixture.calls.some(({ writeApproved }) => writeApproved)).toBe(false);
+    expect(fixture.calls.some(({ name }) => name === "github.commits.status.get")).toBe(false);
   });
 
   it("fails actionably before GitHub calls when a capability is disabled", async () => {

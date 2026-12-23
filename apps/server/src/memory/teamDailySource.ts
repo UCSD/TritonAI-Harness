@@ -1,11 +1,7 @@
 /**
- * Daily team memory: what the memory engine asks of the Teams side.
- *
- * The Teams side decides who the author is, which teams they can write to, and which projects in
- * this environment are linked to each team, and it performs every write after checking all of
- * that again. The memory side owns the summaries, the record of what was published, and the
- * schedule (see `teamDailyPass.ts`). Nothing is written to a team unless the Teams side said
- * the author can write to it at that moment.
+ * What daily team memory asks of the Teams side, which owns the author, their teams, the linked
+ * projects, and every write. The memory side owns summaries, the published record, and the schedule,
+ * and never writes to a team itself. See docs/internals/team-memory.md.
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -72,15 +68,10 @@ export interface TeamDailySource {
   /** The author and their teams, given the teams this device still has records for. */
   readonly account: (knownTeamIds: ReadonlyArray<string>) => Effect.Effect<TeamDailyAccount>;
   /**
-   * Writes this device's file for a day (`text`), or removes it (`null`), after checking the
-   * account and membership again and that every project in `freshProjects` is still linked to
-   * the team by the same link (`sharingSince`). `etag` is the version this device last wrote.
-   * `storageKey` is the folder the file was written to, or null for the team's current folder; a
-   * file is never written anywhere else. `stillShared` is run again immediately before each
-   * request that changes the file, including retries; when it answers false the write is
-   * abandoned and `held` returned.
-   * New files are reserved empty before any memory-bearing PUT, which must use If-Match.
-   * An unanswered memory write therefore cannot recreate a file after it is removed.
+   * Writes this device's file for a day, or removes it when `text` is null, after rechecking access,
+   * links (`sharingSince`), and `stillShared` before each request; a withdrawn thread returns `held`.
+   * New files are reserved empty first, and every PUT with memory uses If-Match, so an unanswered
+   * write can't recreate a removed file. `storageKey` is its original folder, or null for the current.
    */
   readonly write: (input: {
     readonly teamId: string;
@@ -122,7 +113,7 @@ export class TeamDailyHost extends Context.Service<
 
 /** A host that shares nothing, for Teams services running without memory. */
 export const noTeamDailyHost = TeamDailyHost.of({
-  attach: () => Effect.void,
+  attach: Effect.fn("TeamDailyHost.attach")(() => Effect.void),
   run: Effect.void,
-  status: () => Effect.succeed(null),
+  status: Effect.fn("TeamDailyHost.status")(() => Effect.succeed(null)),
 });

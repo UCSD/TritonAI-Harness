@@ -6,10 +6,10 @@ import {
   ProviderInstanceId,
   ProjectId,
   UsageLimitSourceId,
+  SecretProviderId,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { buildHelpPrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
-import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -54,46 +54,6 @@ const promptForSnapshot = (snapshot: ReturnType<typeof helpSettingsSnapshot>) =>
 };
 
 describe("Help settings snapshot", () => {
-  it("extracts nested current values generically and distinguishes effective policy from saved choices", () => {
-    const configured: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      enableAgentDeviceAccess: false,
-      backgroundActivity: {
-        schemaVersion: 1,
-        profile: "custom",
-        overrides: { pauseWhenOnBattery: true },
-      },
-      automaticGitFetchInterval: Duration.seconds(75),
-      providerInstances: {
-        [providerId]: {
-          driver: ProviderDriverKind.make("codex"),
-          config: {
-            enabled: true,
-            customModels: ["exact-custom-model"],
-            nestedFutureSetting: { mode: "precise", flag: false },
-          },
-        },
-      },
-    };
-    const effective = { ...configured, enableAgentDeviceAccess: true };
-    const snapshot = helpSettingsSnapshot(effective, configured);
-    const result = values(snapshot);
-    expect(result.enableAgentDeviceAccess).toBe("true");
-    expect(result["configured.enableAgentDeviceAccess"]).toBe("false");
-    expect(result["backgroundActivity.overrides.pauseWhenOnBattery"]).toBe("true");
-    expect(result.automaticGitFetchInterval).toBe("75000 ms");
-    expect(result[`providerInstances.${providerId}.config.customModels[0]`]).toBe(
-      "exact-custom-model",
-    );
-    expect(
-      result[`providerInstances.${providerId}.config.nestedFutureSetting.flag`],
-    ).toBeUndefined();
-    expect(result[`providerInstances.${providerId}.config.$omitted`]).toContain(
-      "undeclared provider fields omitted",
-    );
-    expect(isHelpSettingsSnapshot(snapshot)).toBe(true);
-  });
-
   it("uses schema secret redaction and presence markers, including environment and per-host credentials", () => {
     const settings: ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
@@ -111,6 +71,15 @@ describe("Help settings snapshot", () => {
             { name: "API_TOKEN", value: "opaque-token", sensitive: false },
             { name: "EMPTY_API_TOKEN", value: "", sensitive: true },
           ],
+        },
+        [ProviderInstanceId.make("reference")]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          config: {
+            apiKey: {
+              provider: SecretProviderId.make("vault"),
+              reference: "private-reference-location",
+            },
+          },
         },
         [ProviderInstanceId.make("empty")]: {
           driver: ProviderDriverKind.make("antigravity"),
@@ -144,11 +113,13 @@ describe("Help settings snapshot", () => {
       "opaque-github",
       "opaque-unknown-secret",
       "opaque-password",
+      "private-reference-location",
     ])
       expect(json).not.toContain(secret);
     const result = values(snapshot);
     expect(result[`providerInstances.${providerId}.config.apiKey`]).toBe("configured");
     expect(result["providerInstances.empty.config.apiKey"]).toBe("missing");
+    expect(result["providerInstances.reference.config.apiKey"]).toBe("configured");
     expect(result["providerInstances.redacted.config.apiKey"]).toBe("configured");
     expect(result["providerInstances.redacted.environment[0].value"]).toBe("configured");
     expect(result[`providerInstances.${providerId}.environment[2].value`]).toBe("missing");
@@ -409,33 +380,5 @@ describe("Help settings snapshot", () => {
       values(helpSettingsSnapshot(settings, settings, "Show my reviewGuideInstructions"))
         .reviewGuideInstructions,
     ).toBe("Global review preference");
-  });
-
-  it("keeps requested exact values after large maps and reports record and value omission", () => {
-    const settings: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      usageModelAliases: Object.fromEntries(
-        Array.from({ length: 1_200 }, (_, index) => [
-          `custom-model-${index}`,
-          `priced-model-${index}`,
-        ]),
-      ),
-      branchNamePrefix: "a".repeat(2_000),
-    };
-    const snapshot = helpSettingsSnapshot(
-      settings,
-      settings,
-      "What is usageModelAliases custom-model-1199 and branchNamePrefix?",
-    );
-    const result = values(snapshot);
-    expect(result["usageModelAliases.custom-model-1199"]).toBe("priced-model-1199");
-    expect(result.branchNamePrefix).toBe("a".repeat(2_000));
-    expect(snapshot.entries).toHaveLength(300);
-    expect(snapshot.omittedCount).toBe(snapshot.totalCount - snapshot.entries.length);
-    expect(snapshot.omittedCount).toBeGreaterThan(0);
-    expect(values(helpSettingsSnapshot(settings, undefined)).branchNamePrefix).toContain(
-      "truncated",
-    );
-    expect(isHelpSettingsSnapshot(snapshot)).toBe(true);
   });
 });

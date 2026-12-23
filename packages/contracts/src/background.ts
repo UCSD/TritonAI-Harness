@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+
 import {
   AuthSessionId,
   EnvironmentId,
@@ -72,8 +73,6 @@ export const ClientActivityReportInput = Schema.Struct({
   recentlyInteracted: Schema.Boolean,
   appState: Schema.optionalKey(Schema.Literals(["active", "inactive", "background", "unknown"])),
   lowPowerMode: Schema.optionalKey(BackgroundBooleanState),
-  batteryState: Schema.optionalKey(Schema.Literals(["unknown", "unplugged", "charging", "full"])),
-  networkType: Schema.optionalKey(Schema.String),
   scopes: Schema.Array(BackgroundScope),
   ttlMs: Schema.optionalKey(Schema.Number),
   observedAt: Schema.DateTimeUtc,
@@ -90,8 +89,6 @@ export const ClientActivityLease = Schema.Struct({
   recentlyInteracted: Schema.Boolean,
   appState: Schema.optionalKey(Schema.Literals(["active", "inactive", "background", "unknown"])),
   lowPowerMode: Schema.optionalKey(BackgroundBooleanState),
-  batteryState: Schema.optionalKey(Schema.Literals(["unknown", "unplugged", "charging", "full"])),
-  networkType: Schema.optionalKey(Schema.String),
   scopes: Schema.Array(BackgroundScope),
   updatedAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,

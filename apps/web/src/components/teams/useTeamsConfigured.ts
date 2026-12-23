@@ -19,6 +19,7 @@ export function useTeamsConfigured(environmentId: EnvironmentId | null): boolean
     environmentId: EnvironmentId;
     configured: boolean;
   } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Ask the environment once per session whether its account service is configured.
   useEffect(() => {
     if (!allowed || environmentId === null || configuredByEnvironment.has(environmentId)) return;
     let current = true;

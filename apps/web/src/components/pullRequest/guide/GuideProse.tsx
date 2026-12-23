@@ -1,6 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { createContext, useContext } from "react";
+
 import { cn } from "~/lib/utils";
+
 import { PullRequestMarkdown } from "../PullRequestMarkdown";
 
 export const GuideProseContext = createContext<{
@@ -24,6 +26,7 @@ export function GuideProse({
       text={text}
       cwd={context.cwd}
       environmentId={context.environmentId}
+      lineBreaks={false}
       className={cn("space-y-0 [&_.chat-markdown]:text-inherit", className)}
     />
   );

@@ -1,8 +1,9 @@
 import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
+import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
-import { expandHomePath } from "./pathExpansion.ts";
+import { expandHomeVariable } from "./pathExpansion.ts";
 
 const CODEX_NETWORK_SANDBOX_MARKER_NAME = "CODEX_SANDBOX_NETWORK_DISABLED";
 
@@ -11,25 +12,25 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   baseEnv: NodeJS.ProcessEnv = process.env,
   platform?: NodeJS.Platform,
 ) {
-  if (!environment || environment.length === 0) return baseEnv;
+  // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
+  const hostEnv = stripAppImageRuntimeEnv(baseEnv);
+  if (!environment || environment.length === 0) return hostEnv;
   const home = yield* HostProcess.HomeDirectory;
-  const effectivePlatform = platform ?? (yield* HostProcess.Platform);
-  const next: NodeJS.ProcessEnv = { ...baseEnv };
+  const windows = (platform ?? (yield* HostProcess.Platform)) === "win32";
+  const next: NodeJS.ProcessEnv = { ...hostEnv };
   for (const variable of environment) {
-    if (effectivePlatform === "win32") {
-      const normalizedName = variable.name.toLowerCase();
-      for (const existingName of Object.keys(next)) {
-        if (existingName !== variable.name && existingName.toLowerCase() === normalizedName) {
-          delete next[existingName];
-        }
+    // An unresolved secret reference carries no value; the registry resolves it for the provider.
+    if (typeof variable.value !== "string") continue;
+    // Windows reads names without regard to case, and a child gets the first spelling in sort
+    // order. Upper case sorts first, so the configured value wins even where a spawn merges the
+    // parent environment back in.
+    const name = windows ? variable.name.toUpperCase() : variable.name;
+    if (windows) {
+      for (const inherited of Object.keys(next)) {
+        if (inherited.toUpperCase() === name) delete next[inherited];
       }
     }
-    const normalizedName =
-      effectivePlatform === "win32" ? variable.name.toUpperCase() : variable.name;
-    next[variable.name] =
-      normalizedName === "CODEX_HOME" || normalizedName === "CLAUDE_CONFIG_DIR"
-        ? expandHomePath(variable.value, home)
-        : variable.value;
+    next[name] = expandHomeVariable(name, variable.value, home);
   }
   return next;
 });

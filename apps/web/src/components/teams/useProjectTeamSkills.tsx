@@ -32,6 +32,7 @@ export function useProjectTeamSkills(
   const key = environmentId && projectId ? `${environmentId}:${projectId}:${accountChanges}` : null;
   // Read again whenever the project, the thread's sent messages, or the account changes.
   const refresh = key === null ? null : `${key}\n${sentMessages}\n${teamsEnabled}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to campus account changes, which invalidate the skills answer.
   useEffect(
     () =>
       onUcsdAccountChanged(environmentId, () => {
@@ -40,6 +41,7 @@ export function useProjectTeamSkills(
       }),
     [environmentId],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the project's active skills from the server again after each sent message or account change.
   useEffect(() => {
     if (!environmentId || !projectId || key === null || refresh === null) return;
     let current = true;

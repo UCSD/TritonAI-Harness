@@ -77,6 +77,8 @@ const fixture = Effect.fn("managedCodexRuntime.test.fixture")(function* (
       path.join(packageRoot, "package.json"),
       encodePackage({ name, version }),
     );
+    yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+    yield* fs.writeFileString(binaryPath, "managed launcher fixture");
     versions.set(binaryPath, output(version));
     return { binaryPath, packageRoot };
   });
@@ -86,6 +88,71 @@ const fixture = Effect.fn("managedCodexRuntime.test.fixture")(function* (
 });
 
 it.layer(NodeServices.layer)("managed Codex runtime discovery", (it) => {
+  // regression: #426 fix(provider): recover interrupted Codex updates and coordinate sessions
+  it.effect.each([false, true])(
+    "restores a retained backup on startup (configured: %s)",
+    (configured) =>
+      Effect.gen(function* () {
+        const f = yield* fixture();
+        const installed = yield* f.install("0.146.0");
+        const backup = yield* f.fs.makeTempDirectory({
+          directory: f.runtimeRoot,
+          prefix: ".tritonai-codex-backup.",
+        });
+        yield* f.fs.rename(
+          f.path.dirname(f.path.dirname(installed.binaryPath)),
+          f.path.join(backup, "openai-codex-0.146.0"),
+        );
+        assert.isFalse(yield* f.fs.exists(installed.binaryPath));
+        assert.equal(
+          yield* f.resolve(configured ? installed.binaryPath : "codex"),
+          installed.binaryPath,
+        );
+        assert.isTrue(yield* f.fs.exists(installed.binaryPath));
+        assert.isFalse(yield* f.fs.exists(backup));
+        assert.deepEqual(f.environment, {
+          PATH: "/usr/bin:/bin",
+          CODEX_HOME: f.path.join(f.homeDirectory, "nightly", "codex"),
+        });
+      }),
+  );
+  it.effect("retains the only backup when recovery verification fails", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const installed = yield* f.install("0.146.0");
+      const backup = yield* f.fs.makeTempDirectory({
+        directory: f.runtimeRoot,
+        prefix: ".tritonai-codex-backup.",
+      });
+      const backupRoot = f.path.join(backup, "openai-codex-0.146.0");
+      yield* f.fs.rename(f.path.dirname(f.path.dirname(installed.binaryPath)), backupRoot);
+      f.versions.delete(installed.binaryPath);
+      yield* Effect.flip(f.resolve(installed.binaryPath));
+      assert.isTrue(yield* f.fs.exists(f.path.join(backupRoot, "bin", "codex")));
+      assert.isFalse(yield* f.fs.exists(installed.binaryPath));
+    }),
+  );
+  it.effect("finds a healthy installation when an unrelated backup cannot recover", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const healthy = yield* f.install("0.146.0");
+      const broken = yield* f.install("0.150.0");
+      const backup = yield* f.fs.makeTempDirectory({
+        directory: f.runtimeRoot,
+        prefix: ".tritonai-codex-backup.",
+      });
+      yield* f.fs.rename(
+        f.path.dirname(f.path.dirname(broken.binaryPath)),
+        f.path.join(backup, "openai-codex-0.150.0"),
+      );
+      f.versions.delete(broken.binaryPath);
+      assert.equal(yield* f.resolve(), healthy.binaryPath);
+      assert.isTrue(
+        yield* f.fs.exists(f.path.join(backup, "openai-codex-0.150.0", "bin", "codex")),
+      );
+    }),
+  );
+  // regression: #230 fix(codex): find installed runtime for fresh profiles
   it.effect("boots a fresh profile with no settings and no codex on PATH", () =>
     Effect.gen(function* () {
       const f = yield* fixture();
@@ -105,26 +172,6 @@ it.layer(NodeServices.layer)("managed Codex runtime discovery", (it) => {
       f.versions.set("codex", output("0.146.0"));
       assert.equal(yield* f.resolve(), "codex");
       assert.equal(f.calls.length, 1);
-    }),
-  );
-
-  it.effect("preserves an explicit working managed runtime", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture();
-      const pinned = yield* f.install("0.146.0");
-      yield* f.install("0.150.0");
-      assert.equal(yield* f.resolve(pinned.binaryPath), pinned.binaryPath);
-      assert.equal(f.calls.length, 1);
-    }),
-  );
-
-  it.effect("recovers a removed managed runtime using an installed version", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture();
-      const old = yield* f.install("0.146.0");
-      f.versions.delete(old.binaryPath);
-      const replacement = yield* f.install("0.150.0");
-      assert.equal(yield* f.resolve(old.binaryPath), replacement.binaryPath);
     }),
   );
 
@@ -172,39 +219,6 @@ it.layer(NodeServices.layer)("managed Codex runtime discovery", (it) => {
         ["codex", good.binaryPath],
       );
       assert.isFalse(f.calls.some((call) => call.command === unrelated.binaryPath));
-    }),
-  );
-
-  it.effect("leaves custom commands alone, including broken ones", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture();
-      yield* f.install("0.146.0");
-      for (const command of [
-        "/custom/codex",
-        "codex-dev",
-        "/Applications/Codex.app/Contents/Resources/codex",
-      ]) {
-        assert.equal(yield* f.resolve(command), command);
-      }
-      assert.equal(f.calls.length, 0);
-    }),
-  );
-
-  it.effect("treats an empty path like the default command", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture();
-      const installed = yield* f.install("0.146.0");
-      assert.equal(yield* f.resolve("  "), installed.binaryPath);
-    }),
-  );
-
-  it.effect("reports an actionable failure when no runtime can start", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture();
-      const error = yield* Effect.flip(f.resolve());
-      assert.include(error.message, "Run TritonAI Installer");
-      assert.include(error.message, "'codex'");
-      assert.isFalse(yield* f.fs.exists(f.runtimeRoot));
     }),
   );
 

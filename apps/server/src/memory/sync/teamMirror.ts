@@ -1,11 +1,7 @@
 /**
- * Read-only copies of team memory in the memory vault, at `teams/<folder>/`.
- *
- * The Teams side is the source: it decides which teams are copied, checks the
- * user's access, and reads documents through the team's own storage binding.
- * MemorySync owns the disk, the plan, and the schedule, so team copies change
- * only during its passes. A copy whose access ended is removed on the next
- * pass; a team that can't be checked keeps its copy as it was.
+ * Read-only copies of team memory in the vault, at `teams/<folder>/`. The Teams side decides what is
+ * copied and checks access; MemorySync owns the disk, the plan, and the schedule, so copies change
+ * only during its passes.
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -77,7 +73,7 @@ export const TEAM_MIRROR_FOLDER = /^[a-z0-9][a-z0-9-]{0,62}$/u;
 
 /** A host that keeps no copies, for Teams services running without a memory vault. */
 export const noTeamMirrorHost = TeamMirrorHost.of({
-  attach: () => Effect.void,
+  attach: Effect.fn("TeamMirrorHost.attach")(() => Effect.void),
   sync: Effect.void,
   prune: Effect.void,
 });

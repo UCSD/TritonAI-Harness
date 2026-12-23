@@ -197,6 +197,7 @@ function ShareForm({
         : ((writable.find((team) => team.id === linkedId) ?? writable[0])?.id ?? ""),
     );
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the account's teams when the share dialog opens.
   useEffect(() => {
     // The dialog remounts for another account or thread; drafts stay while it is open.
     void loadTeams();
@@ -478,6 +479,7 @@ function ContextPicker({
             : file,
         ) ?? current,
     );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the project's team skills when the skill dialog opens.
   useEffect(() => {
     // The dialog remounts for another account or project; drafts stay while it is open.
     void load();

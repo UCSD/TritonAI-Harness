@@ -1,26 +1,36 @@
 /**
- * Anonymous install identity for product analytics.
- *
- * A random UUID persisted under userdata. It is not derived from the machine,
- * the person, or provider accounts, and it is separate from the environment ID
- * so it can be reset without affecting pairing or auth. Deleting the file while
- * the server is stopped resets it.
- *
+ * Persist a random install UUID independent of auth, provider accounts, and environment ID.
+ * Delete its file while stopped to reset analytics identity without affecting pairing.
  * @module Identify
  */
-import * as Crypto from "effect/Crypto";
+import * as Crypto from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+
+/**
+ * Who an install belongs to in upstream telemetry: `connect` is the T3 Connect account and
+ * `device` a client device that connected. TritonAI Harness never sends owners; the type keeps
+ * the analytics service interface compatible with upstream callers.
+ */
+export const TelemetryOwnerSource = Schema.Literals(["connect", "device"]);
+export type TelemetryOwnerSource = typeof TelemetryOwnerSource.Type;
+
+export interface TelemetryOwner {
+  readonly source: TelemetryOwnerSource;
+  /** `hashTelemetryId` of the source's raw id. */
+  readonly ownerId: string;
+}
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Reads or creates the install ID. Resolves to none, never a fresh ID per boot, when it cannot persist. */
 export const getAnonymousInstallId = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
-  const crypto = yield* Crypto.Crypto;
+  const crypto = yield* Crypto.SecureRandom;
   const { anonymousIdPath, stateDir } = yield* ServerConfig.ServerConfig;
 
   const readValid = fileSystem.readFileString(anonymousIdPath).pipe(
@@ -39,7 +49,7 @@ export const getAnonymousInstallId = Effect.gen(function* () {
   const existing = yield* readValid;
   if (Option.isSome(existing)) return existing;
 
-  const generated = yield* crypto.randomUUIDv4();
+  const generated = yield* crypto.uuidV4();
   yield* Effect.scoped(
     Effect.gen(function* () {
       const tempPath = yield* fileSystem.makeTempFileScoped({
@@ -51,8 +61,9 @@ export const getAnonymousInstallId = Effect.gen(function* () {
       const linkNoClobber = (destination: string) =>
         fileSystem.link(tempPath, destination).pipe(
           Effect.as(true),
-          Effect.catch((cause) =>
-            cause.reason._tag === "AlreadyExists" ? Effect.succeed(false) : Effect.fail(cause),
+          Effect.catchIf(
+            (cause) => cause.reason._tag === "AlreadyExists",
+            () => Effect.succeed(false),
           ),
         );
       const linked = yield* linkNoClobber(anonymousIdPath);

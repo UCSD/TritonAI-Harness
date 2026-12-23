@@ -15,7 +15,7 @@ import { UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useOptionalSettingsScope } from "../settings/SettingsScopeContext";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
-import { searchableSetting } from "../settings/settingsSearch";
+import { useSearchableSetting } from "../settings/settingsSearch";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -52,6 +52,7 @@ const badges: Record<
  * project chosen in the settings scope above; without one, the linked projects are offered.
  */
 export function TeamSkillsSettingsSection() {
+  const searchableSetting = useSearchableSetting();
   const scope = useOptionalSettingsScope();
   const enabled = useTeamsEnabledEnvironments(scope?.targets ?? []);
   const targets = scope?.targets.filter((target) => enabled.has(target.environmentId)) ?? [];
@@ -123,6 +124,7 @@ function LinkedProjects({
 }) {
   const { run, error } = useTeamProjectRequest(environmentId);
   const [links, setLinks] = useState<readonly TeamProjectLink[] | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the account's linked projects when the setting mounts.
   useEffect(() => {
     void run({ action: "project-links" }).then((result) => {
       if (result && !("error" in result)) setLinks(result.projects);
@@ -232,6 +234,7 @@ function ProjectTeamSkills({
     setAuthors(listed.authors);
     setFiles((listed.storage?.files ?? []).map(({ path, summary }) => ({ path, summary })));
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the project's shared and approved skills when its row mounts.
   useEffect(() => {
     void load();
   }, [load]);
@@ -297,7 +300,7 @@ function ProjectTeamSkills({
     <>
       <SettingsRow
         title={`Skills from ${teamName} for ${projectTitle}${environmentLabel ? ` on ${environmentLabel}` : ""}`}
-        description={`Turn a skill on to have Harness add it to each message you send in ${projectTitle}. It applies to you and this project only, after you review it, and nothing is installed. If someone edits it, Harness stops adding it until you review the update.`}
+        description={`After you review and turn on a skill, Harness adds it to each message you send in ${projectTitle}. It applies only to you and is never installed. An edited skill is held until you review it again.`}
       />
       {problem ? (
         <SettingsRow

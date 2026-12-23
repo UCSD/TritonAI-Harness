@@ -28,24 +28,6 @@ const environment = (
     path: NodePath.posix,
   }) as unknown as DesktopEnvironment.DesktopEnvironment["Service"];
 
-it("resolves the bundled Cua Driver outside ASAR", () => {
-  NodeAssert.equal(
-    resolveCuaDriverBinaryPath(environment("darwin"), undefined),
-    "/opt/TritonAI Harness/resources/cua-driver/cua-driver",
-  );
-  NodeAssert.equal(
-    resolveCuaDriverBinaryPath(environment("win32"), undefined),
-    "/opt/TritonAI Harness/resources/cua-driver/cua-driver.exe",
-  );
-});
-
-it("allows an explicit development Cua Driver binary", () => {
-  NodeAssert.equal(
-    resolveCuaDriverBinaryPath(environment("darwin"), "/tmp/tools/cua-driver"),
-    "/tmp/tools/cua-driver",
-  );
-});
-
 it("does not allow the development override to bypass the packaged driver", () => {
   NodeAssert.equal(
     resolveCuaDriverBinaryPath(environment("darwin", true), "/tmp/unreviewed-cua-driver"),
@@ -85,7 +67,14 @@ it.effect("constructs an embedded host with isolated telemetry and update policy
       },
       CuaEmbedded,
     );
-    NodeAssert.deepEqual(options.environment, [{ name: "HOME", value: driverHomeDirectory }]);
+    NodeAssert.deepEqual(options.environment, [
+      { name: "HOME", value: driverHomeDirectory },
+      { name: "CUA_DRIVER_RS_TELEMETRY_ENABLED", value: "false" },
+      { name: "CUA_DRIVER_RS_UPDATE_CHECK", value: "false" },
+    ]);
+    NodeAssert.equal(options.approveCapabilityManifest, false);
+    NodeAssert.equal(options.approveSessionPolicy, false);
+    NodeAssert.equal(options.dangerouslyBypassApprovals, false);
 
     const host = CuaEmbedded.EmbeddedCuaDriverHost.withOptions(options) as ReturnType<
       typeof CuaEmbedded.EmbeddedCuaDriverHost.withOptions

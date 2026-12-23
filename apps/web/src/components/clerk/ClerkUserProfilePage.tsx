@@ -1,5 +1,8 @@
+import { T } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+
 import type { ReactNode } from "react";
+
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 
@@ -55,7 +58,7 @@ export function ClerkUserProfileRefreshButton({
       onClick={onClick}
     >
       <RefreshIcon aria-hidden="true" size="sm" refreshing={isPending} />
-      Refresh
+      <T>Refresh</T>
     </Button>
   );
 }

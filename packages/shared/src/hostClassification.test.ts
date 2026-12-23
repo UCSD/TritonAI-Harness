@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+
 import { isPublicFaviconHost } from "./hostClassification.ts";
 
 describe("isPublicFaviconHost", () => {
@@ -47,6 +48,7 @@ describe("isPublicFaviconHost", () => {
       "localhost",
       "air",
       "printer.local",
+      "localhost.localdomain",
       "api.internal",
       "router.home.arpa",
       "home.arpa",

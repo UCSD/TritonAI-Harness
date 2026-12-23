@@ -1,9 +1,10 @@
 import {
+  movedSettingsPath,
   SETTINGS_SEARCH_ITEMS,
   SETTINGS_SECTION_LABELS,
   type SettingsPath,
   type SettingsSearchItem,
-} from "../settings/settingsSearchCatalog";
+} from "../settings/settingsSearch";
 
 export const HELP_SETTINGS_LINKS = [
   { label: "Providers", to: "/settings/providers" },
@@ -15,13 +16,15 @@ export const HELP_SETTINGS_LINKS = [
 const SEARCH_ITEMS: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;
 const SETTINGS_DESTINATIONS = new Set(Object.keys(SETTINGS_SECTION_LABELS) as SettingsPath[]);
 
-export const HELP_ISSUE_TRACKER_URL = "https://github.com/dbalders/TritonAI-Harness/issues/new";
+export const HELP_ISSUE_TRACKER_URL = "https://github.com/UCSD/TritonAI-Harness/issues/new";
 
 /** Model text cannot turn arbitrary destinations, query payloads, or host files into links. */
 export function resolveHelpLink(href: string | undefined) {
   if (!href) return null;
   const [pathname, hash, extra] = href.split("#");
-  const internal = [...SETTINGS_DESTINATIONS].find((destination) => destination === pathname);
+  const internal =
+    movedSettingsPath(pathname ?? "", hash ?? "") ??
+    [...SETTINGS_DESTINATIONS].find((destination) => destination === pathname);
   if (internal && extra === undefined) {
     if (hash === undefined) return { kind: "internal", to: internal, hash: "" } as const;
     const target = SEARCH_ITEMS.find(

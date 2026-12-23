@@ -40,6 +40,9 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       managedPolicyDiagnosticsUpdates: true,
       usageLimitSources: true,
       usageLimitsCommand: true,
+      providerCatalogsOnDemand: true,
+      providerCatalogDigests: true,
+      providerStatusDeltas: true,
     }),
   ),
   Layer.provideMerge(

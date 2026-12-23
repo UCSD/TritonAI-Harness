@@ -36,9 +36,10 @@ import * as ServerConfig from "../config.ts";
 import { buildCodexInitializeParams } from "./CodexProvider.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
-import { resolveManagedCodexBinary } from "./managedCodexRuntime.ts";
+import { resolveManagedCodexBinary, leaseManagedCodexRuntime } from "./managedCodexRuntime.ts";
 import { materializeCodexShadowHome, resolveCodexHomeLayout } from "./Drivers/CodexHomeLayout.ts";
 import { makeTritonAiCodexConfigArgs } from "./Drivers/TritonAiCodexConfig.ts";
+import * as TritonAiRequestAnalytics from "../telemetry/TritonAiRequestAnalytics.ts";
 import { resolveCodexAppServerCommand } from "./Drivers/CodexAppServerCommand.ts";
 import { mergeCodexProviderEnvironment } from "./CodexEnvironment.ts";
 import {
@@ -339,9 +340,20 @@ const withCodexClient = Effect.fn("CodexManagement.withCodexClient")(function* <
     environment,
     run: processRunner.run,
   }).pipe(Effect.mapError((cause) => codexOperationError(operation, cause)));
+  const runtimeScope = yield* Scope.fork(yield* Scope.Scope, "sequential");
+  const runtimeLease = yield* leaseManagedCodexRuntime(binaryPath, processRunner.run).pipe(
+    Effect.provideService(Scope.Scope, runtimeScope),
+    Effect.mapError((cause) => codexOperationError(operation, cause)),
+  );
   const spawnCommand = yield* resolveCodexAppServerCommand(
     binaryPath,
-    ["app-server", ...makeTritonAiCodexConfigArgs(environment)],
+    [
+      "app-server",
+      ...makeTritonAiCodexConfigArgs(
+        environment,
+        (yield* TritonAiRequestAnalytics.TritonAiRequestAnalytics).headers("management"),
+      ),
+    ],
     {
       env: environment,
       extendEnv: false,
@@ -358,6 +370,7 @@ const withCodexClient = Effect.fn("CodexManagement.withCodexClient")(function* <
       }),
     )
     .pipe(
+      Effect.provideService(Scope.Scope, runtimeScope),
       Effect.mapError((cause) =>
         codexOperationError(
           operation,
@@ -368,6 +381,10 @@ const withCodexClient = Effect.fn("CodexManagement.withCodexClient")(function* <
         ),
       ),
     );
+  if (runtimeLease)
+    yield* runtimeLease
+      .bindChild(Number(child.pid))
+      .pipe(Effect.mapError((cause) => codexOperationError(operation, cause)));
   const clientContext = yield* Layer.build(CodexClient.layerChildProcess(child)).pipe(
     Effect.mapError((cause) => codexOperationError(operation, cause)),
   );
@@ -568,12 +585,7 @@ export const installCodexProviderSkill = Effect.fn("installCodexProviderSkill")(
   ).pipe(
     Effect.scoped,
     Effect.mapError((cause) => skillInstallError(cause.message, cause)),
-    Effect.catch((error) =>
-      rollbackProviderSkillInstall(rollback).pipe(
-        Effect.ignore,
-        Effect.andThen(Effect.fail(error)),
-      ),
-    ),
+    Effect.tapError(() => rollbackProviderSkillInstall(rollback).pipe(Effect.ignore)),
   );
   yield* discardProviderSkillInstallRollback(rollback).pipe(Effect.ignore);
   const providers = yield* refreshProvidersAfterCodexMutation(target.instanceId);
@@ -747,7 +759,7 @@ export const removeCodexProviderSkill = Effect.fn("removeCodexProviderSkill")(fu
     expectedIdentity: removalIdentity,
   }).pipe(
     Effect.mapError((cause) => skillInstallError(cause.message, cause)),
-    Effect.catch((error) =>
+    Effect.tapError(() =>
       (removalIdentity === null
         ? Effect.succeed(false)
         : providerSkillRemovalIdentityMatches(
@@ -766,7 +778,6 @@ export const removeCodexProviderSkill = Effect.fn("removeCodexProviderSkill")(fu
               ).pipe(Effect.scoped, Effect.ignore)
             : Effect.void,
         ),
-        Effect.andThen(Effect.fail(error)),
       ),
     ),
   );

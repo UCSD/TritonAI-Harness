@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useUcsdAccount } from "../../hooks/useUcsdAccount";
 import { Button } from "../ui/button";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 function AccountConnection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const { account, busy, error, checkedAt, controller, canSignIn, canSignOut } =
@@ -110,6 +110,7 @@ export function UcsdAccountSettings({
 }: {
   readonly environmentId: EnvironmentId | null;
 }) {
+  const searchableSetting = useSearchableSetting();
   return (
     <SettingsSection {...searchableSetting("ucsd-account")}>
       {environmentId ? (

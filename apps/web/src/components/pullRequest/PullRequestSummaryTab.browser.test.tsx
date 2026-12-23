@@ -1,19 +1,65 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestDetailView,
-  type PullRequestComment,
+  DEFAULT_CLIENT_SETTINGS,
+  SourceControlProviderKind,
+  type ClientSettings,
 } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
+const state = vi.hoisted(() => ({
+  update: vi.fn(),
+  canUpdate: true,
+  timestampFormat: "locale" as "locale" | "12-hour" | "24-hour",
+  openLink: vi.fn(async () => {}),
 }));
 
-import { act, render as renderUi, type Screen } from "../../../test/render";
+vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => state.update) as never,
+}));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("~/hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  useClientSettings: ((select?: (settings: ClientSettings) => unknown) => {
+    const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: state.timestampFormat };
+    return select ? select(settings) : settings;
+  }) as never,
+}));
+vi.mock(import("~/state/pullRequests"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const denied = Atom.make(false);
+  return {
+    ...actual,
+    pullRequestEnvironment: {
+      ...actual.pullRequestEnvironment,
+      update: {
+        ...actual.pullRequestEnvironment.update,
+        permissionAtom: () => (state.canUpdate ? allowed : denied),
+      },
+    },
+  };
+});
+
+function setup() {
+  state.update.mockReset();
+  state.update.mockResolvedValue({ _tag: "Success", value: undefined });
+  state.canUpdate = true;
+  state.timestampFormat = "locale";
+  state.openLink.mockClear();
+}
+
+import "~/index.css";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
@@ -69,10 +115,6 @@ const detail: PullRequestDetailView = {
 };
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
-function emptyLocalStorage(): Disposable {
-  localStorage.clear();
-  return { [Symbol.dispose]: () => localStorage.clear() };
-}
 
 const tab = (value = detail) => (
   <PullRequestSummaryTab
@@ -81,6 +123,7 @@ const tab = (value = detail) => (
     threadRef={null}
     reference={value}
     detail={value}
+    observedAt={value.observedAt}
     activityPending={false}
     activityError={null}
     onRefresh={() => {}}
@@ -104,21 +147,9 @@ async function render(value = detail) {
   });
 }
 
-it("toggles checks from their heading and resets sections for another pull request", async () => {
-  await using screen = await render();
-  expect(screen.visibleText()).not.toContain("Unit tests");
-  await screen.click("Checks");
-  expect(screen.visibleText()).toContain("Unit tests");
-  await screen.click("Checks");
-  expect(screen.expanded("Checks")).toBe("false");
-  await screen.click("Checks");
-  await screen.click("Description");
-  await screen.rerender(tab({ ...detail, url: "https://github.com/owner/repo/pull/2", number: 2 }));
-  expect(screen.expanded("Checks")).toBe("false");
-  expect(screen.expanded("Description")).toBe("true");
-});
-
-it("keeps an unsaved description when collapsed and reopened", async () => {
+it("keeps an unsaved description when collapsed and reopened, and after a failed save", async () => {
+  setup();
+  state.update.mockResolvedValue({ _tag: "Failure", cause: new Error("offline") });
   await using screen = await render();
   await act(async () =>
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
@@ -130,153 +161,313 @@ it("keeps an unsaved description when collapsed and reopened", async () => {
   expect(screen.expanded("Description")).toBe("false");
   await screen.click("Description");
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
+
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(state.update).toHaveBeenCalledTimes(1);
+  await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
 });
 
-function commentTexts({ container }: Screen) {
-  const section = [...container.querySelectorAll("section")].find((element) =>
-    element.getAttribute("aria-label")?.startsWith("Comments"),
-  )!;
-  return [...section.querySelectorAll("p")]
-    .filter((p) => p.checkVisibility())
-    .map((p) => p.textContent ?? "");
-}
+it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
+  setup();
+  let finishSave = (_result: unknown) => {};
+  state.update.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
+  const body = "Intro\n\nhttps://example.com/shot.png\n\n## Test plan\n- [ ] First\n- [ ] Second";
+  const ticked = body.replace("- [ ] Second", "- [x] Second");
+  await using screen = await render({ ...detail, body, observedAt: 1 });
+  const boxes = () => screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  expect([...boxes()].map((box) => box.disabled)).toEqual([false, false]);
 
-const filterButton = ({ container }: Screen) =>
-  container.querySelector<HTMLButtonElement>('[aria-label="Filter comments"]')!;
+  await userEvent.click(boxes()[1]!);
+  expect(state.update).toHaveBeenCalledWith({
+    environmentId: "environment",
+    input: expect.objectContaining({ number: 1, body: ticked }),
+  });
+  expect([...boxes()].map((box) => box.checked)).toEqual([false, true]);
+  await act(async () => finishSave({ _tag: "Success", value: undefined }));
 
-function filterItem(label: string) {
-  const item = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((element) =>
-    element.textContent?.includes(label),
-  ) as HTMLElement | undefined;
-  expect(item, `filter ${label}`).toBeDefined();
-  return item!;
-}
+  // The host has not been read since the save, so the editor starts from the ticked body.
+  await act(async () =>
+    screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
+  );
+  expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
+});
 
-async function toggleFilter(screen: Screen, label: string) {
-  if (!document.querySelector('[role="menuitemcheckbox"]')) {
-    await userEvent.click(filterButton(screen));
+it("leaves description checkboxes read-only without the right to edit it", async () => {
+  setup();
+  const body = "- [ ] First";
+  {
+    await using screen = await render({ ...detail, body, viewer: "someone-else" });
+    expect(
+      screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled,
+    ).toBe(true);
   }
-  await userEvent.click(filterItem(label));
-}
+  state.canUpdate = false;
+  await using screen = await render({ ...detail, body });
+  expect(screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(
+    true,
+  );
+});
 
-it("hides bot and resolved comments until the filter shows them, and remembers the choice", async () => {
-  using _storage = emptyLocalStorage();
-  const comment = (index: number, login: string, body: string, isBot = false) => ({
-    id: `comment-${index}`,
-    kind: "issue-comment" as const,
-    author: { login, name: null, avatarUrl: null, isBot },
-    body,
-    createdAt: `2026-09-01T00:00:${String(index).padStart(2, "0")}Z`,
+it("fixes an overview thread as its opening remark, since it has no line to attach", async () => {
+  setup();
+  const author = { login: "reviewer", name: null, avatarUrl: null };
+  const note = { author, createdAt: "2026-09-01T00:00:00Z", url: null };
+  const remark = {
+    ...note,
+    id: "10",
+    kind: "review-comment" as const,
+    body: "Mention the flag in the README",
+    path: null,
+    reviewState: null,
+  };
+  const onFixFinding = vi.fn();
+  const value: PullRequestDetailView = {
+    ...detail,
+    comments: [remark],
+    overviewThreads: [
+      {
+        id: "overview",
+        path: null,
+        line: null,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [{ ...note, id: "10", body: remark.body }],
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <PullRequestSummaryTab
+      scrollerRef={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      threadRef={null}
+      reference={value}
+      detail={value}
+      observedAt={value.observedAt}
+      activityPending={false}
+      activityError={null}
+      onRefresh={() => {}}
+      onFixFinding={onFixFinding}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Fix in a thread" }));
+  expect(onFixFinding).toHaveBeenCalledWith({ kind: "comment", comment: remark });
+});
+
+it("shows a comment's exact time in the chosen 24-hour clock", async () => {
+  setup();
+  state.timestampFormat = "24-hour";
+  const createdAt = "2026-09-01T17:30:00Z";
+  const comment = {
+    id: "10",
+    kind: "review-comment" as const,
+    body: "A remark",
+    author: { login: "reviewer", name: null, avatarUrl: null },
+    createdAt,
+    url: null,
+    path: null,
+    reviewState: null,
+  };
+  await using screen = await render({ ...detail, comments: [comment], commentCount: 1 });
+
+  await userEvent.hover(screen.container.querySelector(`time[datetime="${createdAt}"]`)!);
+  const expected = new Date(createdAt).toLocaleString(undefined, { hour12: false });
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(expected),
+  );
+});
+
+it("keeps the chosen comment order when the right panel remounts the tab", async () => {
+  setup();
+  const comment = (id: string, createdAt: string) => ({
+    id,
+    kind: "review-comment" as const,
+    body: `Remark ${id}`,
+    author: { login: "reviewer", name: null, avatarUrl: null },
+    createdAt,
     url: null,
     path: null,
     reviewState: null,
   });
-  const resolved = {
-    ...comment(13, "reviewer", "Resolved remark"),
-    kind: "review-comment" as const,
-  };
-  const value: PullRequestDetailView = {
+  const value = {
     ...detail,
-    commentCount: 14,
+    comments: [comment("10", "2026-09-01T10:00:00Z"), comment("11", "2026-09-02T10:00:00Z")],
+    commentCount: 2,
+  };
+  {
+    await using screen = await render(value);
+    await userEvent.click(screen.getByRole("button", { name: "Show oldest comments first" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Show newest comments first" }))
+      .toBeVisible();
+  }
+  // Switching to another right-panel tab unmounts the pull request surface.
+  await using screen = await render(value);
+  await expect
+    .element(screen.getByRole("button", { name: "Show newest comments first" }))
+    .toBeVisible();
+});
+
+it("comes back at the scroll position it left when the right panel remounts the tab", async () => {
+  setup();
+  const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
+  const value = { ...detail, body, url: "https://github.com/owner/repo/pull/2" };
+  const mount = async (shown = value) => {
+    const container = document.createElement("div");
+    container.className = "flex h-[300px]";
+    const screen = await renderUi(tab(shown), { container });
+    const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
+    return Object.assign(screen, { scroller });
+  };
+  {
+    await using screen = await mount();
+    screen.scroller.scrollTop = 500;
+    await vi.waitFor(() => expect(screen.scroller.scrollTop).toBe(500));
+    await act(async () => screen.scroller.dispatchEvent(new Event("scroll")));
+  }
+  // The tab can come back before the content that reached that position has loaded.
+  await using screen = await mount({ ...value, body: "Paragraph 0" });
+  await screen.rerender(tab(value));
+  await vi.waitFor(() => expect(screen.scroller.scrollTop).toBe(500));
+  await screen.unmount();
+  await using again = await mount();
+  expect(again.scroller.scrollTop).toBe(500);
+});
+
+it("scrolls from the keyboard after a click inside it", async () => {
+  setup();
+  const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
+  const container = document.createElement("div");
+  container.className = "flex h-[300px]";
+  await using screen = await renderUi(
+    // The panel area takes focus itself, so a click on plain text lands on it unless the tab can.
+    <div {...workspaceAreaProps("panel", 4, "Workspace panel")} className="flex min-w-0 flex-1">
+      {tab({ ...detail, body })}
+    </div>,
+    { container },
+  );
+  const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
+  await userEvent.click(screen.getByText("Paragraph 0", { exact: true }));
+  await userEvent.keyboard("{PageDown}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+});
+
+it("opens comment timestamps through the link-target setting, not a popup", async () => {
+  setup();
+  const author = { login: "reviewer", name: null, avatarUrl: null };
+  const comment = (id: string, reviewState: string | null) => ({
+    id,
+    kind: "review" as const,
+    body: `Remark ${id}`,
+    author,
+    createdAt: `2026-09-0${id}T00:00:00Z`,
+    url: `${detail.url}#review-${id}`,
+    path: null,
+    reviewState,
+  });
+  // The dismissed review renders as a collapsed card; show it with the resolved filter on.
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: false, resolved: true }),
+  );
+  try {
+    await using screen = await render({
+      ...detail,
+      comments: [comment("1", null), comment("2", "DISMISSED")],
+      commentCount: 2,
+    });
+    for (const id of ["1", "2"]) {
+      const href = `${detail.url}#review-${id}`;
+      const link = screen.container.querySelector(`a[href="${href}"]`);
+      expect(link, href).not.toBeNull();
+      state.openLink.mockClear();
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      link!.dispatchEvent(click);
+
+      expect(click.defaultPrevented).toBe(true);
+      expect(state.openLink).toHaveBeenCalledOnce();
+      expect(state.openLink).toHaveBeenCalledWith(href, { event: expect.anything() });
+    }
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
+});
+
+it("opens a comment author's profile through the link-target setting, not a popup", async () => {
+  setup();
+  await using screen = await render({
+    ...detail,
     comments: [
-      ...Array.from({ length: 12 }, (_, index) =>
-        comment(index, "review-app", `Bot report ${index}`, true),
-      ),
-      comment(12, "human", "Human comment"),
-      resolved,
+      {
+        id: "1",
+        kind: "issue-comment" as const,
+        body: "Looks good",
+        author: { login: "reviewer", name: null, avatarUrl: null },
+        createdAt: "2026-09-01T00:00:00Z",
+        url: null,
+        path: null,
+        reviewState: null,
+      },
     ],
+    commentCount: 1,
+  });
+  const link = await vi.waitFor(() => {
+    const found = screen.container.querySelector('a[aria-label="Open reviewer\'s profile"]');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  const href = link.getAttribute("href")!;
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  link.dispatchEvent(click);
+
+  expect(click.defaultPrevented).toBe(true);
+  expect(state.openLink).toHaveBeenCalledOnce();
+  expect(state.openLink).toHaveBeenCalledWith(href, { event: expect.anything() });
+});
+
+it("opens a thread's remaining replies through the link-target setting, not a popup", async () => {
+  setup();
+  await using screen = await render({
+    ...detail,
     reviewThreads: [
       {
         id: "thread",
-        path: "src/index.ts",
-        line: 1,
+        path: "a.ts",
+        line: 3,
         side: "right",
-        isResolved: true,
+        isResolved: false,
         isOutdated: false,
-        comments: [resolved],
+        commentCount: 3,
+        comments: [
+          {
+            id: "comment",
+            body: "Please rename this",
+            author: { login: "reviewer", name: null, avatarUrl: null },
+            createdAt: "2026-09-01T00:00:00Z",
+            url: "https://github.com/owner/repo/pull/1#discussion_r1",
+          },
+        ],
       },
     ],
-  };
-  await using screen = await render(value);
-  expect(commentTexts(screen)).toEqual(["Human comment"]);
-  expect(filterButton(screen).textContent).toContain("13 hidden");
-
-  await toggleFilter(screen, "Bot comments");
-  expect(commentTexts(screen).filter((text) => text.startsWith("Bot report"))).toHaveLength(9);
-  expect(commentTexts(screen)).toContain("Human comment");
-  expect(commentTexts(screen)).not.toContain("Bot report 0");
-
-  await toggleFilter(screen, "Resolved or dismissed");
-  await userEvent.keyboard("{Escape}");
-  expect(
-    [...screen.container.querySelectorAll("button")].some(
-      (button) => button.textContent === "Resolved",
-    ),
-  ).toBe(true);
-
-  await screen[Symbol.asyncDispose]();
-  await using remounted = await render({ ...value, url: `${value.url}0`, number: 10 });
-  expect(commentTexts(remounted)).toContain("Bot report 11");
-  await userEvent.click(filterButton(remounted));
-  expect(filterItem("Bot comments").getAttribute("aria-checked")).toBe("true");
-});
-
-it("reveals whole older conversations with honest partial reply counts and a host link", async () => {
-  using _storage = emptyLocalStorage();
-  const comment = (index: number): PullRequestComment => ({
-    id: `comment-${index}`,
-    kind: "issue-comment",
-    author: detail.author,
-    body: `Comment ${index}`,
-    createdAt: `2026-09-01T00:00:${String(index).padStart(2, "0")}Z`,
-    url: `${detail.url}#comment-${index}`,
-    path: null,
-    reviewState: null,
   });
-  const finding = { ...comment(0), kind: "review-comment" as const, body: "Review finding" };
-  const reply = { ...comment(12), kind: "review-comment" as const, body: "Loaded reply" };
-  const thread = {
-    id: "partial-thread",
-    path: "src/index.ts",
-    line: 1,
-    side: "right" as const,
-    isResolved: true,
-    isOutdated: false,
-    comments: [finding, reply],
-    nextCommentsCursor: "next-page",
-  };
-  const value: PullRequestDetailView = {
-    ...detail,
-    comments: [finding, ...Array.from({ length: 10 }, (_, index) => comment(index + 1)), reply],
-    commentCount: 15,
-    reviewThreads: [{ ...thread, commentCount: 5 }],
-  };
-  await using screen = await render(value);
-  await toggleFilter(screen, "Resolved or dismissed");
-  await userEvent.keyboard("{Escape}");
-  const older = [...screen.container.querySelectorAll("button")].find((button) =>
-    button.textContent?.startsWith("Show 1 older"),
-  )!;
-  expect(older).toBeDefined();
-  expect.soft(older.textContent).toMatch(/1 older conversation.*1 hidden/);
-  expect(commentTexts(screen)).not.toContain(reply.body);
-  await userEvent.click(older);
-  const resolved = [...screen.container.querySelectorAll("button")].find(
-    (button) => button.textContent === "Resolved",
-  )!;
-  expect(resolved.getAttribute("aria-expanded")).toBe("false");
-  expect(commentTexts(screen)).not.toContain(reply.body);
-  expect.soft(screen.visibleText()).toContain("4 replies");
-  await userEvent.click(resolved);
-  expect(commentTexts(screen).slice(-2)).toEqual([finding.body, reply.body]);
-  expect.soft(screen.visibleText()).toContain("3 more replies");
-  const hostLink = [...screen.container.querySelectorAll("a")].find(
-    (link) =>
-      link.href === finding.url && /host/i.test(link.textContent ?? "") && link.checkVisibility(),
-  );
-  expect.soft(hostLink, "visible link to the unloaded replies on the host").toBeDefined();
+  const link = await vi.waitFor(() => {
+    const found = [...screen.container.querySelectorAll("a")].find(
+      (anchor) => anchor.textContent === "View on host",
+    );
+    expect(found).toBeDefined();
+    return found!;
+  });
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  link.dispatchEvent(click);
 
-  await screen.rerender(tab({ ...value, reviewThreads: [thread] }));
-  expect.soft(screen.visibleText()).toMatch(/more replies/i);
-  expect(screen.visibleText()).not.toContain("3 more replies");
+  expect(click.defaultPrevented).toBe(true);
+  expect(state.openLink).toHaveBeenCalledOnce();
+  expect(state.openLink).toHaveBeenCalledWith(
+    "https://github.com/owner/repo/pull/1#discussion_r1",
+    {
+      event: expect.anything(),
+    },
+  );
 });

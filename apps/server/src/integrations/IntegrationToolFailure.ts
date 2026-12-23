@@ -11,6 +11,7 @@ export interface IntegrationToolUnavailableDetails {
 }
 
 /** Thrown by a transport when the requested tool is not bound or is no longer available. */
+// @effect-diagnostics-next-line extendsNativeError:off -- This error is part of the Promise-based plugin API.
 export class IntegrationToolUnavailableError extends Error {
   readonly _tag = "IntegrationToolUnavailableError";
   readonly details: IntegrationToolUnavailableDetails | undefined;
@@ -61,7 +62,12 @@ function isProviderPublicError(error: unknown): error is Error {
  */
 export function describeIntegrationToolFailure(error: unknown): IntegrationToolFailure {
   if (error instanceof IntegrationToolUnavailableError) {
-    return { code: "integration_tool_unavailable", text: error.message };
+    return {
+      code: "integration_tool_unavailable",
+      text: bounded(
+        error.details ? describeUnavailableIntegrationTool(error.details) : error.message,
+      ),
+    };
   }
   if (isIntegrationOperationError(error)) {
     return {

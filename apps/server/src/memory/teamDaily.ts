@@ -1,21 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - Synchronous SHA-256 document fingerprints and campus identity keys use Node crypto.
 // @effect-diagnostics globalDate:off - thread times are shown in host-local time.
 /**
- * One person's daily team memory: the file layout, the local record of what each file says and
- * what was already published, and the rules that decide what a file may contain right now.
- *
- * A file is `Daily/<author>/<YYYY-MM>/<YYYY-MM-DD> <device>.md` in the team folder. Only this
- * device writes it. Each thread gets its own section, and the record keeps both the latest
- * summary and the text last published for it. That is what lets a file be rewritten without
- * calling the model again, and without publishing anything new from a project that was unlinked:
- *
- * - a thread chosen as Don't share, or shared again since it was summarized, leaves the file;
- * - a thread that still exists in the same project, linked by the same link it was summarized
- *   under, contributes its latest summary;
- * - any other thread keeps only what was already published, never new text. Text never published
- *   from a thread that no longer qualifies is dropped for good, even if it qualifies again later.
- *
- * Each file has a size budget. New text that doesn't fit waits, and the file says so.
+ * One person's daily team memory: file layout, the local record of what was published, and what a
+ * file may contain now. The record keeps the last published text, so a file can be rewritten after
+ * its project is unlinked without publishing anything new. See docs/internals/team-memory.md.
  */
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";

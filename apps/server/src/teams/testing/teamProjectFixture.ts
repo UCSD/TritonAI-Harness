@@ -206,6 +206,8 @@ export function teamProjectFixture() {
     snapshot: Effect.die("unused"),
     getShell: unused,
     listShells: unused,
+    listPage: unused,
+    workspaceScanDirectory: unused,
   });
   const queuedMessages = new Map<
     string,

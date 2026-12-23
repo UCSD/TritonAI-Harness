@@ -3,13 +3,14 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import {
-  draftTeamMemoryAccountRevision,
+  inheritDraftTeamReferences,
   reconcileDraftTeamMemoryAccount,
+  useDraftTeamMemoryStore,
 } from "./teamMemoryDrafts";
 import { verifyTeamMemorySend } from "./teamMemorySend";
 
 const environmentId = EnvironmentId.make("verification-environment");
-const target = scopeThreadRef(environmentId, ThreadId.make("thread"));
+const draftTarget = scopeThreadRef(environmentId, ThreadId.make("thread"));
 const prompt = "A team note remains in this draft";
 const pendingCheck = () => {
   let resolve: (problem: string | null) => void = () => {
@@ -20,37 +21,29 @@ const pendingCheck = () => {
   });
   return { promise, resolve };
 };
-let mount: object;
-let route: string | null;
-let references: string[];
-let handle: { getDraftIdentity: () => object };
-const readCurrent = () => ({
-  editorIdentity: handle.getDraftIdentity(),
-  routeKey: route,
-  accountRevision: draftTeamMemoryAccountRevision(environmentId),
-  prompt: useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "",
-  references,
-  draft: useComposerDraftStore.getState().getComposerDraft(target),
-});
+const start = (response: Promise<string | null>, sent = prompt) => {
+  const verify = vi.fn(() => response);
+  return {
+    verify,
+    checked: verifyTeamMemorySend({ environmentId, draftTarget, prompt: sent, verify }),
+  };
+};
+
 beforeEach(() => {
-  mount = {};
-  handle = { getDraftIdentity: () => mount };
-  route = "environment:thread";
-  references = ["reference"];
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
-  useComposerDraftStore.getState().setPrompt(target, prompt);
+  useDraftTeamMemoryStore.setState({ entries: [], inheritedReferences: {}, problems: {} });
+  useComposerDraftStore.getState().setPrompt(draftTarget, prompt);
+  inheritDraftTeamReferences(draftTarget, ["reference"]);
   reconcileDraftTeamMemoryAccount(environmentId, "campus:alice");
 });
 
-it("continues after the send-triggered render recreates the handle and clones default draft state", async () => {
+it("continues after the send-triggered render clones default draft state", async () => {
   const response = pendingCheck();
-  const verify = vi.fn(() => response.promise);
-  const checked = verifyTeamMemorySend({ readCurrent, verify });
-  handle = { getDraftIdentity: () => mount };
+  const { checked, verify } = start(response.promise);
   const store = useComposerDraftStore.getState();
-  store.setPrompt(target, prompt);
-  store.setFiles(target, []);
-  store.setModelSelection(target, {
+  store.setPrompt(draftTarget, prompt);
+  store.setFiles(draftTarget, []);
+  store.setModelSelection(draftTarget, {
     instanceId: ProviderInstanceId.make("codex"),
     model: "test-model",
   });
@@ -62,41 +55,28 @@ it("continues after the send-triggered render recreates the handle and clones de
 
 it("returns the access problem after ordinary render churn instead of silently dropping it", async () => {
   const response = pendingCheck();
-  const checked = verifyTeamMemorySend({ readCurrent, verify: () => response.promise });
-  handle = { getDraftIdentity: () => mount };
-  useComposerDraftStore.getState().setPrompt(target, prompt);
+  const { checked } = start(response.promise);
+  useComposerDraftStore.getState().setPrompt(draftTarget, prompt);
   response.resolve("Team unavailable");
   expect(await checked).toEqual({ status: "denied", problem: "Team unavailable" });
+});
+
+it("checks a dictation that finished outside the draft", async () => {
+  const response = pendingCheck();
+  const { checked, verify } = start(response.promise, `${prompt}, then a dictated question`);
+  response.resolve(null);
+  expect(await checked).toEqual({ status: "ready" });
+  expect(verify).toHaveBeenCalledWith(["reference"]);
 });
 
 it.each([
   {
     name: "prompt edit",
-    change: () => useComposerDraftStore.getState().setPrompt(target, "Edited while checking"),
+    change: () => useComposerDraftStore.getState().setPrompt(draftTarget, "Edited while checking"),
   },
   {
-    name: "reference replacement",
-    change: () => {
-      references = ["different-reference"];
-    },
-  },
-  {
-    name: "editor remount or draft target switch",
-    change: () => {
-      mount = {};
-    },
-  },
-  {
-    name: "thread switch",
-    change: () => {
-      route = "different-thread";
-    },
-  },
-  {
-    name: "unmount",
-    change: () => {
-      route = null;
-    },
+    name: "another team reference",
+    change: () => inheritDraftTeamReferences(draftTarget, ["different-reference"]),
   },
   {
     name: "account switch away and back",
@@ -108,7 +88,7 @@ it.each([
   {
     name: "new attachment",
     change: () =>
-      useComposerDraftStore.getState().setFiles(target, [
+      useComposerDraftStore.getState().setFiles(draftTarget, [
         {
           type: "file",
           id: "new-file",
@@ -121,7 +101,7 @@ it.each([
   },
 ])("discards a stale answer after $name", async ({ change }) => {
   const response = pendingCheck();
-  const checked = verifyTeamMemorySend({ readCurrent, verify: () => response.promise });
+  const { checked } = start(response.promise);
   change();
   response.resolve(null);
   expect(await checked).toEqual({ status: "stale" });

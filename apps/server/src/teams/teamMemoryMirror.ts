@@ -1,19 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - Synchronous SHA-256 document fingerprints and campus identity keys use Node crypto.
 /**
- * Local copies of team memory: which teams this environment copies into the memory vault, and
- * the access checks MemorySync's passes make before copying anything (see `teamMirror.ts`).
- *
- * Every team the environment's Teams account belongs to gets a copy, read through that account's
- * own session and the team's current folder. A copy holds the team's daily memory, memory notes,
- * and SOPs; skills reach agents only through the per-project approval in Settings → Skills. The
- * first pass after access ends (sign-out, another account, removal from the team, the team
- * archived, or Graph refusing the folder) removes the copy and keeps a detached record so the
- * Teams page can say why. A check that fails for another reason keeps the copy as it is.
- *
- * Daily memory grows by a file per member each day, too much to list in full every few minutes.
- * Each pass lists every member's recent months, plus any older month a member's change marker
- * says changed since this copy last listed it; everything else is listed at most once a day.
- * Months not listed in a pass are left exactly as they are.
+ * Which teams this environment copies into the memory vault, and the access checks before each copy.
+ * A definite loss of access removes the copy; a check that merely fails keeps it. Daily folders are
+ * too large to list every pass, so months a pass doesn't list are left exactly as they are.
+ * See docs/internals/team-memory.md.
  */
 import {
   type AccountStatus,

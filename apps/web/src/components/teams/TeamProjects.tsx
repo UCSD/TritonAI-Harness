@@ -33,6 +33,7 @@ export function useTeamProjectRequest(environmentId: EnvironmentId) {
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discard an in-flight project request when this view unmounts.
   useEffect(
     () => () => {
       generation.current++;
@@ -91,12 +92,6 @@ export function TeamProjects({
   const [preferredChoice, setChoice] = useState<string>(linkProjectId ?? "");
   const [open, setOpen] = useState<{ projectId: ProjectId; kind: "memory" | "skill" } | null>(null);
   const [confirmUnlink, setConfirmUnlink] = useState<ProjectId | null>(null);
-  // The latest callback, kept out of `apply`: a parent's new callback must not reload the list,
-  // or a parent that refreshes its own state from the notice would make every load trigger another.
-  const onLinksChangeRef = useRef(onLinksChange);
-  useEffect(() => {
-    onLinksChangeRef.current = onLinksChange;
-  }, [onLinksChange]);
   const apply = useStableCallback(async (command: TeamProjectCommand) => {
     const result = await run(command);
     if (!result) return;
@@ -107,11 +102,12 @@ export function TeamProjects({
     setLinks(result.projects);
     setConfirmUnlink(null);
     if (command.action === "bind") setSharingAcknowledged(false);
-    onLinksChangeRef.current?.(result.projects.length > 0);
+    onLinksChange?.(result.projects.length > 0);
     setOpen((current) =>
       result.projects.some((link) => link.projectId === current?.projectId) ? current : null,
     );
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the team's linked projects when its card mounts.
   useEffect(() => {
     void apply({ action: "list", teamId });
   }, [apply, teamId]);
@@ -281,6 +277,7 @@ export function StuckProjectLinks({ environmentId }: { environmentId: Environmen
   const { run, busy, error } = useTeamProjectRequest(environmentId);
   const [links, setLinks] = useState<readonly StuckTeamProjectLink[]>([]);
   const [confirmRemove, setConfirmRemove] = useState<ProjectId | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the stuck project links when the page mounts.
   useEffect(() => {
     void run({ action: "stuck-links" }).then((result) => {
       if (result && !("error" in result)) setLinks(result.stuckLinks ?? []);
@@ -414,6 +411,7 @@ function TeamProjectDocuments({
     }
     return next;
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the team's shared files when this list opens.
   useEffect(() => {
     void runStorage({ action: "list-files", teamId });
   }, [runStorage, teamId]);

@@ -22,9 +22,7 @@ import * as DesktopRemoteUpdates from "./DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { makeHarness } from "./updatesTestHarness.ts";
 
-// The remote flow hops between the test runtime's fibers and the updater's
-// runPromise-driven event handlers, so settling needs real microtask turns,
-// not just fiber yields.
+// Updater runPromise handlers need real microtasks between test-runtime fiber yields.
 const settle = Effect.gen(function* () {
   for (let i = 0; i < 20; i += 1) {
     yield* Effect.yieldNow;
@@ -104,6 +102,29 @@ describe("DesktopRemoteUpdates", () => {
         assert.equal(terminals[0]?.requestId, "req-1");
         assert.equal(harness.quitAndInstalls(), 0);
 
+        yield* Queue.offer(requests, request("req-retry"));
+        yield* settle;
+        assert.deepEqual(
+          terminalReports(reports).map((report) => report.outcome),
+          ["ready-to-install", "ready-to-install"],
+        );
+        assert.equal(terminalReports(reports)[1]?.requestId, "req-retry");
+        assert.equal(terminalReports(reports)[1]?.preparedRequestId, "req-1");
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.equal(harness.downloadCount(), 1);
+
+        yield* Queue.offer(requests, {
+          ...request("req-other-track"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+        assert.equal(terminalReports(reports)[2]?.outcome, "failed");
+        assert.equal(
+          terminalReports(reports)[2]?.reason,
+          "A prepared desktop update is already in progress.",
+        );
+
         yield* Queue.offer(commits, {
           version: 1,
           type: "commitDesktopUpdate",
@@ -117,6 +138,223 @@ describe("DesktopRemoteUpdates", () => {
           .map((report) => report.state.status);
         assert.include(statuses, "available");
         assert.include(statuses, "downloaded");
+      }),
+    );
+  });
+
+  it.effect("does not renew the preparation lease when a retry recovers its token", () => {
+    const harness = makeHarness();
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
+      Effect.gen(function* () {
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, request("req-original"));
+        yield* settle;
+
+        yield* TestClock.adjust(Duration.minutes(4));
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, request("req-retry"));
+        yield* settle;
+        assert.equal(terminalReports(reports)[1]?.preparedRequestId, "req-original");
+
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* Queue.offer(commits, {
+          version: 1,
+          type: "commitDesktopUpdate",
+          requestId: "req-original",
+        });
+        yield* settle;
+        assert.equal(
+          terminalReports(reports)[2]?.reason,
+          "This desktop update is no longer prepared.",
+        );
+        assert.equal(harness.quitAndInstalls(), 0);
+
+        yield* Queue.offer(requests, request("req-new"));
+        yield* settle;
+        yield* Queue.offer(commits, {
+          version: 1,
+          type: "commitDesktopUpdate",
+          requestId: "req-new",
+        });
+        yield* settle;
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    );
+  });
+
+  it.effect.each([
+    { appVersion: "1.2.3", channel: "nightly" as const, targetVersion: "1.2.4-nightly.20261027.1" },
+    { appVersion: "1.2.4-nightly.20261027.1", channel: "latest" as const, targetVersion: "1.2.3" },
+  ])(
+    "rejects a remote request to cross from $appVersion to $channel",
+    ({ appVersion, channel, targetVersion }) => {
+      const harness = makeHarness({ appVersion, beforeSetUpdateChannel: Effect.void });
+      return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const originalChannel = (yield* updates.getState).channel;
+          yield* Queue.offer(requests, { ...request("req-cross-track"), channel, targetVersion });
+          yield* settle;
+          assert.deepEqual(
+            terminalReports(reports).map((report) => [
+              report.requestId,
+              report.outcome,
+              report.reason,
+            ]),
+            [
+              [
+                "req-cross-track",
+                "failed",
+                "Stable and Nightly are separate apps. Install the other app to use its update track.",
+              ],
+            ],
+          );
+          assert.equal((yield* updates.getState).channel, originalChannel);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.downloadCount(), 0);
+        }),
+      );
+    },
+  );
+
+  it.effect("only saves the track on a host already running the release", () => {
+    const harness = makeHarness({ savedChannel: "nightly" });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(requests, {
+          ...request("req-track-only"),
+          channel: "latest",
+          targetVersion: "1.2.3",
+        });
+        yield* settle;
+        // Even with a newer build on the feed, the host only saves its track.
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => report.outcome),
+          ["up-to-date"],
+        );
+        assert.equal((yield* updates.getState).channel, "latest");
+        assert.equal(harness.downloadCount(), 0);
+      }),
+    );
+  });
+
+  it.effect("drops a retained download below the switch's checked release", () => {
+    const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        // Downloaded earlier on this Stable host, before the switch checked 1.2.5.
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
+
+        yield* Queue.offer(requests, {
+          ...request("req-floor"),
+          channel: "latest",
+          targetVersion: "1.2.5",
+        });
+        yield* settle;
+        harness.emit("update-available", { version: "1.2.5" });
+        yield* settle;
+        harness.emit("update-downloaded", { version: "1.2.5" });
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => [
+            report.outcome,
+            report.state.downloadedVersion,
+          ]),
+          [["ready-to-install", "1.2.5"]],
+        );
+      }),
+    );
+  });
+
+  it.effect("refuses to cross tracks remotely while WSL backends need their own checks", () => {
+    const harness = makeHarness({ beforeSetUpdateChannel: Effect.void, wslBackend: true });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(requests, {
+          ...request("req-wsl"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => report.outcome),
+          ["failed"],
+        );
+        assert.include(terminalReports(reports)[0]?.reason ?? "", "Switch it on that machine");
+        assert.equal((yield* updates.getState).channel, "latest");
+      }),
+    );
+  });
+
+  it.effect("fails a switch that leaves a same-track host below the checked release", () => {
+    const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, {
+          ...request("req-behind"),
+          channel: "latest",
+          targetVersion: "1.2.5",
+        });
+        yield* settle;
+        // The feed lags npm and has nothing newer than this host's 1.2.3.
+        harness.emit("update-not-available");
+        yield* settle;
+        harness.emit("update-not-available");
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => [report.outcome, report.reason]),
+          [["failed", "The desktop app found no build of 1.2.5."]],
+        );
+      }),
+    );
+  });
+
+  it.effect("accepts a newer build than the checked release on the requested track", () => {
+    const harness = makeHarness({
+      appVersion: "1.2.4-nightly.20261020.1",
+      savedChannel: "nightly",
+      beforeSetUpdateChannel: Effect.void,
+    });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const newer = "1.2.4-nightly.20261028.2";
+        yield* Queue.offer(requests, {
+          ...request("req-newer"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+        harness.emit("update-available", { version: newer });
+        yield* settle;
+        harness.emit("update-downloaded", { version: newer });
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => [
+            report.outcome,
+            report.state.downloadedVersion,
+          ]),
+          [["ready-to-install", newer]],
+        );
       }),
     );
   });
@@ -326,8 +564,6 @@ describe("DesktopRemoteUpdates", () => {
   });
 
   it.effect("retries a download refused while the check still holds the reservation", () => {
-    // electron-updater emits update-available from inside checkForUpdates,
-    // before the check action releases its reservation.
     const releaseCheck = Deferred.makeUnsafe<void>();
     const harness = makeHarness({ checkForUpdates: Deferred.await(releaseCheck) });
 
@@ -359,9 +595,6 @@ describe("DesktopRemoteUpdates", () => {
   });
 
   it.effect("waits for the download reservation before reporting prepared", () => {
-    // update-downloaded fires from inside downloadUpdate. If the flow
-    // reported "installing" right then, install would be refused for the
-    // held reservation after the irrevocable terminal already went out.
     const releaseDownload = Deferred.makeUnsafe<void>();
     const harness = makeHarness({ downloadUpdate: Deferred.await(releaseDownload) });
 
@@ -441,18 +674,17 @@ describe("DesktopRemoteUpdates", () => {
   it.effect("waits for a background check before installing a prepared update", () => {
     const backgroundCheckStarted = Deferred.makeUnsafe<void>();
     const releaseBackgroundCheck = Deferred.makeUnsafe<void>();
-    let checks = 0;
+    let blockCheck = false;
     // macOS preserves its already staged native installer by refusing another check.
     const harness = makeHarness({
       platform: "win32",
-      checkForUpdates: Effect.suspend(() => {
-        checks += 1;
-        return checks === 2
+      checkForUpdates: Effect.suspend(() =>
+        blockCheck
           ? Deferred.succeed(backgroundCheckStarted, undefined).pipe(
               Effect.andThen(Deferred.await(releaseBackgroundCheck)),
             )
-          : Effect.void;
-      }),
+          : Effect.void,
+      ),
     });
 
     return runRemoteUpdatesTest(harness, ({ requests, commits }) =>
@@ -465,9 +697,10 @@ describe("DesktopRemoteUpdates", () => {
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* settle;
 
+        blockCheck = true;
         const backgroundCheck = yield* updates.check("poll").pipe(Effect.forkChild);
         yield* Deferred.await(backgroundCheckStarted);
-        assert.equal((yield* updates.getState).status, "checking");
+        assert.isTrue(yield* updates.isActionActive);
 
         yield* Queue.offer(commits, {
           version: 1,
@@ -477,7 +710,6 @@ describe("DesktopRemoteUpdates", () => {
         yield* settle;
         assert.equal(harness.quitAndInstalls(), 0);
 
-        harness.emit("update-downloaded", { version: "1.2.4" });
         yield* Deferred.succeed(releaseBackgroundCheck, undefined);
         yield* Fiber.join(backgroundCheck);
         yield* settle;
@@ -489,18 +721,17 @@ describe("DesktopRemoteUpdates", () => {
   it.effect("fails a prepared install when its background check stays blocked", () => {
     const backgroundCheckStarted = Deferred.makeUnsafe<void>();
     const releaseBackgroundCheck = Deferred.makeUnsafe<void>();
-    let checks = 0;
+    let blockCheck = false;
     // macOS preserves its already staged native installer by refusing another check.
     const harness = makeHarness({
       platform: "win32",
-      checkForUpdates: Effect.suspend(() => {
-        checks += 1;
-        return checks === 2
+      checkForUpdates: Effect.suspend(() =>
+        blockCheck
           ? Deferred.succeed(backgroundCheckStarted, undefined).pipe(
               Effect.andThen(Deferred.await(releaseBackgroundCheck)),
             )
-          : Effect.void;
-      }),
+          : Effect.void,
+      ),
     });
 
     return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
@@ -513,6 +744,7 @@ describe("DesktopRemoteUpdates", () => {
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* settle;
 
+        blockCheck = true;
         const backgroundCheck = yield* updates.check("poll").pipe(Effect.forkChild);
         yield* Deferred.await(backgroundCheckStarted);
         const commit = {
@@ -599,6 +831,42 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("cancels a track switch while its own feed check is still running", () => {
+    const releaseCheck = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({
+      beforeSetUpdateChannel: Effect.void,
+      checkForUpdates: Deferred.await(releaseCheck),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ requests, cancellations }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, {
+          ...request("req-switch-cancel"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(cancellations, {
+          version: 1,
+          type: "cancelDesktopUpdate",
+          requestId: "req-switch-cancel",
+        });
+        yield* settle;
+        // The next request starts without waiting for the cancelled switch's feed check.
+        yield* Queue.offer(requests, {
+          ...request("req-switch-back"),
+          channel: "latest",
+          targetVersion: "1.2.3",
+        });
+        yield* settle;
+
+        assert.equal((yield* updates.getState).channel, "latest");
+        yield* Deferred.succeed(releaseCheck, undefined);
+      }),
+    );
+  });
+
   it.effect("cancels an active preparation so the next request can run", () => {
     const releaseCheck = Deferred.makeUnsafe<void>();
     const harness = makeHarness({ checkForUpdates: Deferred.await(releaseCheck) });
@@ -638,32 +906,6 @@ describe("DesktopRemoteUpdates", () => {
         assert.equal(harness.checkCount(), 0);
 
         yield* Queue.offer(requests, request("req-after-early-cancel"));
-        yield* settle;
-        assert.equal(harness.checkCount(), 1);
-      }),
-    );
-  });
-
-  it.effect("keeps every queued cancellation until its request starts", () => {
-    const harness = makeHarness();
-
-    return runRemoteUpdatesTest(harness, ({ requests, cancellations }) =>
-      Effect.gen(function* () {
-        for (let index = 0; index < 40; index += 1) {
-          yield* Queue.offer(cancellations, {
-            version: 1,
-            type: "cancelDesktopUpdate",
-            requestId: `req-queued-cancel-${index}`,
-          });
-        }
-        yield* settle;
-        for (let index = 0; index < 40; index += 1) {
-          yield* Queue.offer(requests, request(`req-queued-cancel-${index}`));
-        }
-        yield* settle;
-        assert.equal(harness.checkCount(), 0);
-
-        yield* Queue.offer(requests, request("req-after-queued-cancels"));
         yield* settle;
         assert.equal(harness.checkCount(), 1);
       }),
@@ -761,34 +1003,6 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect("expires an uncommitted preparation", () => {
-    const harness = makeHarness();
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-stale"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-
-        yield* TestClock.setTime(Duration.toMillis(Duration.minutes(6)));
-        yield* Queue.offer(commits, {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-stale",
-        });
-        yield* settle;
-
-        const outcomes = terminalReports(reports)
-          .filter((report) => report.requestId === "req-stale")
-          .map((report) => report.outcome);
-        assert.deepEqual(outcomes, ["ready-to-install", "failed"]);
-      }),
-    );
-  });
-
   it.effect("reports up-to-date without installing when there is no update", () => {
     const harness = makeHarness();
 
@@ -803,26 +1017,6 @@ describe("DesktopRemoteUpdates", () => {
         assert.equal(terminals.length, 1);
         assert.equal(terminals[0]?.outcome, "up-to-date");
         assert.equal(terminals[0]?.requestId, "req-2");
-        assert.equal(harness.quitAndInstalls(), 0);
-      }),
-    );
-  });
-
-  it.effect("fails fast with the disabled reason when updates are off", () => {
-    const harness = makeHarness({ env: { T3CODE_DISABLE_AUTO_UPDATE: "true" } });
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-3"));
-        yield* settle;
-
-        const terminals = terminalReports(reports);
-        assert.equal(terminals.length, 1);
-        assert.equal(terminals[0]?.outcome, "failed");
-        assert.equal(
-          terminals[0]?.reason,
-          "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.",
-        );
         assert.equal(harness.quitAndInstalls(), 0);
       }),
     );

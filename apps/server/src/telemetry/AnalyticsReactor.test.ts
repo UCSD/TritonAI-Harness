@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as AnalyticsReactor from "./AnalyticsReactor.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
 
+// regression: e4f5214b2d count each turn once and send client usage events to Plausible
 it.effect("records canonical thread creation without identifiers", () =>
   Effect.gen(function* () {
     const recorded: Array<{
@@ -37,10 +38,12 @@ it.effect("records canonical thread creation without identifiers", () =>
             record: (event, properties) =>
               Effect.sync(() => {
                 recorded.push({ event, properties });
+                return true;
               }),
             flush: Effect.sync(() => {
               flushCount += 1;
             }),
+            recordOwners: () => Effect.void,
           }),
         ),
       ),

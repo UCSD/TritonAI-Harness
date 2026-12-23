@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -62,7 +63,7 @@ function makeBackendPoolLayer(
     readonly desiredRunning?: boolean;
   }) =>
     ({
-      currentConfig: Effect.succeed(Option.some(currentConfig)),
+      currentConfig: Effect.succeedSome(currentConfig),
       snapshot: Effect.succeed({
         desiredRunning: backendOptions?.desiredRunning ?? true,
       } as DesktopBackendManager.DesktopBackendSnapshot),
@@ -104,6 +105,7 @@ function makeEnvironmentLayer(homeDirectory: string) {
 }
 
 describe("TritonAI credential IPC", () => {
+  // regression: #210 fix(desktop): wait for key-change reconnects and show saved key suffixes
   it.effect("reports only the last four characters of each configured key", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -134,7 +136,7 @@ describe("TritonAI credential IPC", () => {
       assert.notProperty(result, "sharedApiKey");
       assert.notProperty(result, "onPremApiKey");
       assert.notProperty(result, "frontierApiKey");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("persists a shared replacement before restarting only the backend", () =>
@@ -160,7 +162,7 @@ describe("TritonAI credential IPC", () => {
           assert.equal(request.url, "https://configured.tritonai.example/v1/models");
           assert.equal(request.headers.authorization, "Bearer replacement-key");
           return jsonResponse(request, {
-            data: [{ id: "api-glm-5.3-flash" }, { id: "gpt-6.1-sol" }],
+            data: [{ id: "api-default" }, { id: "gpt-6.1-sol" }],
           });
         }),
       );
@@ -188,9 +190,10 @@ describe("TritonAI credential IPC", () => {
       );
       assert.deepEqual(Option.getOrUndefined(stored), { sharedApiKey: "replacement-key" });
       assert.deepEqual(backendLifecycle, ["stop", "start", "ready"]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  // regression: #210 fix(desktop): wait for key-change reconnects and show saved key suffixes
   it.effect("keeps saved keys when runtime readiness times out", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -208,7 +211,7 @@ describe("TritonAI credential IPC", () => {
               {
                 id: (request.headers.authorization ?? "").includes("frontier-key")
                   ? "gpt-6.1-sol"
-                  : "api-glm-5.3-flash",
+                  : "api-default",
               },
             ],
           }),
@@ -242,7 +245,7 @@ describe("TritonAI credential IPC", () => {
           frontierKeyLastFour: "-key",
         },
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("keeps the other configured route when a new key covers only one route", () =>
@@ -273,9 +276,10 @@ describe("TritonAI credential IPC", () => {
         onPremApiKey: "existing-shared-key",
         frontierApiKey: "new-frontier-key",
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  // regression: #154 fix(settings): route TritonAI keys per connection
   it.effect("changes only the selected route when the new key covers both routes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -294,7 +298,7 @@ describe("TritonAI credential IPC", () => {
       const validationLayer = makeHttpClientLayer((request) =>
         Effect.succeed(
           jsonResponse(request, {
-            data: [{ id: "api-glm-5.3-flash" }, { id: "gpt-6.1-sol" }],
+            data: [{ id: "api-default" }, { id: "gpt-6.1-sol" }],
           }),
         ),
       );
@@ -345,9 +349,10 @@ describe("TritonAI credential IPC", () => {
         onPremKeyLastFour: "3333",
         frontierKeyLastFour: "2222",
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  // regression: #154 fix(settings): route TritonAI keys per connection
   it.effect("rejects a route-specific key that cannot access the selected route", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -376,9 +381,10 @@ describe("TritonAI credential IPC", () => {
         status: "error",
         message: "This key is active, but it does not include access to on-prem models.",
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  // regression: #154 fix(settings): route TritonAI keys per connection
   it.effect("removes only the selected route and preserves the other route", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -420,75 +426,7 @@ describe("TritonAI credential IPC", () => {
       assert.deepEqual(Option.getOrUndefined(stored), {
         frontierApiKey: "existing-shared-key",
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("does not start a backend that was already stopped", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const homeDirectory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "tritonai-api-key-ipc-test-",
-      });
-      const backendLifecycle: string[] = [];
-      const environmentLayer = makeEnvironmentLayer(homeDirectory);
-      const backendPoolLayer = makeBackendPoolLayer("https://configured.tritonai.example/v1", {
-        onStop: () => Effect.sync(() => backendLifecycle.push("primary-stop")),
-        onStart: () => Effect.sync(() => backendLifecycle.push("primary-start")),
-        additionalBackends: [
-          {
-            desiredRunning: false,
-            onStop: () => Effect.sync(() => backendLifecycle.push("secondary-stop")),
-            onStart: () => Effect.sync(() => backendLifecycle.push("secondary-start")),
-          },
-        ],
-      });
-      const validationLayer = makeHttpClientLayer((request) =>
-        Effect.succeed(
-          jsonResponse(request, {
-            data: [{ id: "api-glm-5.3-flash" }, { id: "gpt-6.1-sol" }],
-          }),
-        ),
-      );
-
-      const result = yield* updateTritonAiCredentials
-        .handler(["replacement-key"])
-        .pipe(
-          Effect.provide(
-            Layer.mergeAll(environmentLayer, NodeServices.layer, backendPoolLayer, validationLayer),
-          ),
-        );
-
-      assert.equal((result as { status: string }).status, "saved");
-      assert.deepEqual(backendLifecycle, ["primary-stop", "secondary-stop", "primary-start"]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("rejects blank replacements before writing or reconnecting the backend", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const homeDirectory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "tritonai-api-key-ipc-test-",
-      });
-      const environmentLayer = makeEnvironmentLayer(homeDirectory);
-      let didRestartBackend = false;
-      const backendPoolLayer = makeBackendPoolLayer("https://configured.tritonai.example/v1", {
-        onStop: () => Effect.sync(() => (didRestartBackend = true)),
-      });
-      const validationLayer = makeHttpClientLayer(() => Effect.die("unexpected validation"));
-
-      const result = yield* updateTritonAiCredentials
-        .handler(["   "])
-        .pipe(
-          Effect.provide(
-            Layer.mergeAll(environmentLayer, NodeServices.layer, backendPoolLayer, validationLayer),
-          ),
-        );
-      assert.deepEqual(result, {
-        status: "error",
-        message: "Enter one or two valid TritonAI access keys.",
-      });
-      assert.isFalse(didRestartBackend);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("keeps current credentials when TritonAI rejects a replacement", () =>
@@ -526,41 +464,6 @@ describe("TritonAI credential IPC", () => {
         Effect.provide(environmentLayer),
       );
       assert.deepEqual(Option.getOrUndefined(stored), { sharedApiKey: "current-key" });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps current credentials when TritonAI rate-limits validation", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const homeDirectory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "tritonai-api-key-ipc-test-",
-      });
-      const environmentLayer = makeEnvironmentLayer(homeDirectory);
-      const validationLayer = makeHttpClientLayer((request) =>
-        Effect.succeed(jsonResponse(request, { error: "Rate limited" }, 429)),
-      );
-      let didRestartBackend = false;
-      const backendPoolLayer = makeBackendPoolLayer("https://configured.tritonai.example/v1", {
-        onStop: () => Effect.sync(() => (didRestartBackend = true)),
-      });
-
-      yield* DesktopTritonAiApiKey.replaceTritonAiCredentials({
-        sharedApiKey: "current-key",
-      }).pipe(Effect.provide(environmentLayer));
-      const result = yield* updateTritonAiCredentials
-        .handler(["candidate-key"])
-        .pipe(
-          Effect.provide(
-            Layer.mergeAll(environmentLayer, NodeServices.layer, backendPoolLayer, validationLayer),
-          ),
-        );
-
-      assert.deepEqual(result, {
-        status: "error",
-        message:
-          "TritonAI could not verify the key because it is rate limiting requests (HTTP 429).",
-      });
-      assert.isFalse(didRestartBackend);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

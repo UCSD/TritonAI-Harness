@@ -1,32 +1,44 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
+import { useMessages } from "gt-react";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   resolveSidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
-import { usePrimaryCloudLinkState } from "~/cloud/primaryCloudLinkState";
+
+import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import { useTeamsConfigured } from "../teams/useTeamsConfigured";
-import type { SettingsScopeSearch } from "./settingsScope";
+import { useTeamsEnabledEnvironments } from "../teams/useTeamsEnabled";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
 
-export function useAvailableSettingsSearchItems(scopeSearch: SettingsScopeSearch = {}) {
+/** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
+export function useHasSecretProvidersEnvironment() {
+  const { environments } = useEnvironments();
+  return environments.some(
+    (environment) =>
+      environment.serverConfig?.customCredentials === true ||
+      hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+}
+
+export function useAvailableSettingsSearchItems() {
   const stageLabel = useEnvironmentStageLabel();
   const { environments } = useEnvironments();
-  // The filtered list must be cached on boolean flags so it stays stable for the search and
-  // the command palette while environments update. The compiler cannot tell that `.some()`
-  // and other plain calls return primitives, so `=== true` marks each flag as one; without
-  // it the flags join the filter's cache scope and the list is rebuilt every render.
+  // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
   const hasEnvironment =
     environments.some((environment) => environment.serverConfig !== null) === true;
   const hasProviderSettingsEnvironment =
@@ -36,26 +48,42 @@ export function useAvailableSettingsSearchItems(scopeSearch: SettingsScopeSearch
         hasServerConfig: environment.serverConfig !== null,
       }),
     ) === true;
-  const hasMacProviderSettingsEnvironment =
+  // Any machine that offers it; the row then shows for a settings scope where all selected ones do.
+  const hasFastWorktreeCheckoutEnvironment =
     environments.some(
       (environment) =>
-        (scopeSearch.machine === undefined || environment.environmentId === scopeSearch.machine) &&
-        environment.serverConfig?.environment.platform.os === "darwin" &&
-        isProviderSettingsEnvironmentAvailable({
-          connectionPhase: environment.connection.phase,
-          hasServerConfig: true,
-        }),
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
     ) === true;
+  const hasAgentFeedbackEnvironment =
+    environments.some(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.agentFeedback === true,
+    ) === true;
+  const hasTextGeneratorsEnvironment =
+    environments.some(
+      (environment) =>
+        environment.serverConfig !== null &&
+        environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
+    ) === true;
+  const hasSecretProvidersEnvironment = environments.some((environment) =>
+    hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+  const hasCustomCredentials = environments.some(
+    (environment) => environment.serverConfig?.customCredentials === true,
+  );
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const teamsEnvironmentId =
-    scopeSearch.machine === undefined
+  const teamsEnvironments = useTeamsEnabledEnvironments(environments);
+  const hasTeams = useTeamsConfigured(
+    primaryEnvironmentId !== null && teamsEnvironments.has(primaryEnvironmentId)
       ? primaryEnvironmentId
-      : (environments.find((environment) => environment.environmentId === scopeSearch.machine)
-          ?.environmentId ?? null);
-  const hasTeams = useTeamsConfigured(teamsEnvironmentId);
+      : ([...teamsEnvironments][0] ?? null),
+  );
   const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
+  const hasPeerLinkHost = usePeerLinkHosts().length > 0;
   const cloudLinkState = usePrimaryCloudLinkState().data;
   // Same fallback as the Connections row: older servers imply a tunnel from `linked`.
   const managedTunnelActive =
@@ -65,22 +93,30 @@ export function useAvailableSettingsSearchItems(scopeSearch: SettingsScopeSearch
   const canManageLocalBackend = !localEnvironmentDisabled && canMaintain;
   const desktopWsl = useEnvironmentQuery(
     isElectron && canManageLocalBackend ? desktopWslStateAtom : null,
+    useMessages(),
   );
   const cloudPublicConfig = hasCloudPublicConfig() === true;
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
   return filterAvailableSettingsSearchItems({
+    developerMode: useDeveloperMode(),
     localEnvironmentDisabled,
     hasStageArtwork: resolveSidebarStageBackdropVariant(stageLabel) !== null,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,
     hasProviderSettingsEnvironment,
-    hasMacProviderSettingsEnvironment,
     canManageLocalBackend,
     isWslSettingsRowVisible: wslSettingsRowVisible,
     hasThreadAutoSettlement,
     hasTeams,
     managedTunnelActive,
+    hasPeerLinkHost,
+    hasFastWorktreeCheckoutEnvironment,
+    hasAgentFeedbackEnvironment,
+    hasTextGeneratorsEnvironment,
+    hasPrimaryEnvironment: primaryEnvironmentId !== null,
+    hasSecretProvidersEnvironment,
+    hasCustomCredentials,
   });
 }

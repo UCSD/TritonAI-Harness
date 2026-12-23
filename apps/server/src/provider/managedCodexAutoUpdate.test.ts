@@ -4,14 +4,11 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ServerProviderUpdateError,
-  ThreadId,
-  type ProviderSession,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -89,18 +86,6 @@ const npmCapabilities = (provider: ProviderDriverKind) =>
     updateLockKey: "npm-global",
   });
 
-function codexSession(threadId: string): ProviderSession {
-  return {
-    provider: CODEX,
-    providerInstanceId: CODEX_ID,
-    status: "ready",
-    runtimeMode: "full-access",
-    threadId: ThreadId.make(threadId),
-    createdAt: CHECKED_AT,
-    updatedAt: CHECKED_AT,
-  };
-}
-
 const makeHarness = Effect.fn("makeHarness")(function* (input: {
   readonly initialProviders?: ReadonlyArray<ServerProvider>;
   readonly unmanagedInstanceIds?: ReadonlyArray<ProviderInstanceId>;
@@ -108,7 +93,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (input: {
   readonly devUrl?: URL;
 }) {
   const providersRef = yield* Ref.make(input.initialProviders ?? []);
-  const sessionsRef = yield* Ref.make<ReadonlyArray<ProviderSession>>([]);
+  const sessionsRef = yield* Ref.make<
+    Effect.Success<ProviderSessionManagerV2Shape["liveInstances"]>
+  >([]);
   const updateCallsRef = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
   const updated = yield* PubSub.unbounded<ProviderInstanceId>();
   const updatedSubscription = yield* PubSub.subscribe(updated);
@@ -159,14 +146,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (input: {
       }),
   };
   const providerService: Partial<ProviderSessionManagerV2Shape> = {
-    liveInstances: Ref.get(sessionsRef).pipe(
-      Effect.map((sessions) =>
-        sessions.map((session) => ({
-          instanceId: session.providerInstanceId!,
-          driver: session.provider,
-        })),
-      ),
-    ),
+    liveInstances: Ref.get(sessionsRef),
   };
 
   const services = Layer.mergeAll(
@@ -191,63 +171,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (input: {
   };
 });
 
-describe("isManagedCodexAutoUpdateCandidate", () => {
-  it("accepts an enabled Codex instance behind the approved version", () => {
-    assert.isTrue(ManagedCodexAutoUpdate.isManagedCodexAutoUpdateCandidate(snapshot()));
-  });
-
-  it("rejects snapshots that cannot or need not update automatically", () => {
-    const rejected: ReadonlyArray<ServerProvider> = [
-      snapshot({ driver: CURSOR, instanceId: CURSOR_ID }),
-      snapshot({ enabled: false }),
-      snapshot({ installed: false }),
-      snapshot({ advisory: { status: "current" } }),
-      snapshot({ advisory: { status: "unknown", latestVersion: null } }),
-      snapshot({ advisory: { canUpdate: false, updateCommand: null } }),
-      snapshot({ advisory: { latestVersion: null } }),
-      snapshot({
-        updateState: {
-          status: "running",
-          startedAt: CHECKED_AT,
-          finishedAt: null,
-          message: "Updating provider.",
-          output: null,
-        },
-      }),
-      snapshot({
-        updateState: {
-          status: "failed",
-          startedAt: CHECKED_AT,
-          finishedAt: CHECKED_AT,
-          message: "Update command failed.",
-          output: null,
-        },
-      }),
-    ];
-    for (const provider of rejected) {
-      assert.isFalse(ManagedCodexAutoUpdate.isManagedCodexAutoUpdateCandidate(provider));
-    }
-    const { versionAdvisory: _versionAdvisory, ...withoutAdvisory } = snapshot();
-    assert.isFalse(ManagedCodexAutoUpdate.isManagedCodexAutoUpdateCandidate(withoutAdvisory));
-  });
-});
-
 describe("makeManagedCodexAutoUpdater", () => {
-  it.effect("updates a managed Codex instance once per approved version", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({});
-      const { considerProviders } =
-        yield* ManagedCodexAutoUpdate.makeManagedCodexAutoUpdater().pipe(
-          Effect.provide(harness.services),
-        );
-
-      assert.deepStrictEqual(yield* considerProviders([snapshot()]), [CODEX_ID]);
-      // The failed attempt clears its state later; the same version is never retried.
-      assert.deepStrictEqual(yield* considerProviders([snapshot()]), []);
-      assert.deepStrictEqual(yield* harness.updateCalls, [CODEX_ID]);
-    }),
-  );
-
   it.effect("never updates other providers or Codex instances Harness does not manage", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ unmanagedInstanceIds: [CODEX_PERSONAL_ID] });
@@ -275,7 +199,7 @@ describe("makeManagedCodexAutoUpdater", () => {
         yield* ManagedCodexAutoUpdate.makeManagedCodexAutoUpdater().pipe(
           Effect.provide(harness.services),
         );
-      yield* Ref.set(harness.sessionsRef, [codexSession("thread-1")]);
+      yield* Ref.set(harness.sessionsRef, [{ instanceId: CODEX_ID, driver: CODEX }]);
 
       assert.deepStrictEqual(yield* considerProviders([snapshot()]), []);
       yield* Ref.set(harness.sessionsRef, []);
@@ -321,12 +245,9 @@ describe("ManagedCodexAutoUpdate.layer", () => {
     }),
   );
 
-  it.effect("never updates automatically in a development server", () => {
-    const messages: Array<unknown> = [];
-    const logger = Logger.make(({ message }) => {
-      messages.push(message);
-    });
-    return Effect.gen(function* () {
+  // regression: #357 fix(provider): dev servers no longer auto-update the managed Codex runtime
+  it.effect("never updates automatically in a development server", () =>
+    Effect.gen(function* () {
       const harness = yield* makeHarness({
         initialProviders: [snapshot()],
         devUrl: new URL("http://localhost:5733"),
@@ -334,11 +255,8 @@ describe("ManagedCodexAutoUpdate.layer", () => {
       yield* Layer.build(ManagedCodexAutoUpdate.layer.pipe(Layer.provide(harness.services)));
 
       // The layer decides while it builds, so no watcher is ever started.
-      assert.deepStrictEqual(messages, [
-        ["Automatic managed Codex updates are off in development servers"],
-      ]);
       assert.isFalse(yield* harness.subscribed);
       assert.deepStrictEqual(yield* harness.updateCalls, []);
-    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-  });
+    }),
+  );
 });

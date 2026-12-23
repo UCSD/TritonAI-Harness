@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - protected key verification requires native constant-time byte comparison.
 import * as NodeCrypto from "node:crypto";
 
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SecretEnvelope from "@t3tools/shared/secretEnvelope";
 import * as Effect from "effect/Effect";
 import * as Encoding from "effect/encoding/Base64";
@@ -216,15 +216,12 @@ const captureLegacySecretFingerprints = Effect.fn(
 )(function* (secretsDir: string, activeKey: Uint8Array) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
-  const entries = yield* fileSystem
-    .readDirectory(secretsDir)
-    .pipe(
-      Effect.catch((cause) =>
-        cause.reason._tag === "NotFound"
-          ? Effect.succeed([] as ReadonlyArray<string>)
-          : Effect.fail(cause),
-      ),
-    );
+  const entries = yield* fileSystem.readDirectory(secretsDir).pipe(
+    Effect.catchIf(
+      (cause) => cause.reason._tag === "NotFound",
+      (_cause) => Effect.succeed([] as ReadonlyArray<string>),
+    ),
+  );
   const values: LegacySecretValue[] = [];
   for (const entry of entries) {
     if (!entry.endsWith(".bin")) continue;
@@ -272,7 +269,7 @@ const persistWrappedKey = Effect.fn("desktop.secretStoreKey.persist")(function* 
   wrappedKeyPath: string,
   material: DesktopSecretStoreKeyMaterial,
 ) {
-  const crypto = yield* Crypto.Crypto;
+  const crypto = yield* SecureRandom.SecureRandom;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
@@ -288,7 +285,7 @@ const persistWrappedKey = Effect.fn("desktop.secretStoreKey.persist")(function* 
         ),
       ),
     );
-  const uuid = yield* crypto.randomUUIDv4();
+  const uuid = yield* crypto.uuidV4();
   const tempPath = `${wrappedKeyPath}.${uuid}.tmp`;
 
   yield* Effect.scoped(
@@ -323,11 +320,7 @@ const persistWrappedKey = Effect.fn("desktop.secretStoreKey.persist")(function* 
       yield* fileSystem.chmod(wrappedKeyPath, 0o600);
       yield* syncDirectory(environment.path.dirname(wrappedKeyPath));
     }),
-  ).pipe(
-    Effect.catch((cause) =>
-      fileSystem.remove(tempPath).pipe(Effect.ignore, Effect.andThen(Effect.fail(cause))),
-    ),
-  );
+  ).pipe(Effect.tapError(() => fileSystem.remove(tempPath).pipe(Effect.ignore)));
 });
 
 const readInitializedMarker = Effect.fn("desktop.secretStoreKey.readInitializedMarker")(function* (
@@ -341,17 +334,16 @@ const readInitializedMarker = Effect.fn("desktop.secretStoreKey.readInitializedM
       }
       return Option.some<"initialized">("initialized");
     }),
-    Effect.catch((cause) =>
-      cause.reason._tag === "NotFound"
-        ? Effect.succeed(Option.none<"initialized" | "invalid">())
-        : Effect.fail(cause),
+    Effect.catchIf(
+      (cause) => cause.reason._tag === "NotFound",
+      (_cause) => Effect.succeed(Option.none<"initialized" | "invalid">()),
     ),
   );
 });
 
 const persistInitializedMarker = Effect.fn("desktop.secretStoreKey.persistInitializedMarker")(
   function* (initializedPath: string) {
-    const crypto = yield* Crypto.Crypto;
+    const crypto = yield* SecureRandom.SecureRandom;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const fileSystem = yield* FileSystem.FileSystem;
     const existing = yield* readInitializedMarker(initializedPath);
@@ -362,7 +354,7 @@ const persistInitializedMarker = Effect.fn("desktop.secretStoreKey.persistInitia
       return;
     }
 
-    const uuid = yield* crypto.randomUUIDv4();
+    const uuid = yield* crypto.uuidV4();
     const tempPath = `${initializedPath}.${uuid}.tmp`;
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -377,11 +369,7 @@ const persistInitializedMarker = Effect.fn("desktop.secretStoreKey.persistInitia
         yield* fileSystem.chmod(initializedPath, 0o600);
         yield* syncDirectory(environment.path.dirname(initializedPath));
       }),
-    ).pipe(
-      Effect.catch((cause) =>
-        fileSystem.remove(tempPath).pipe(Effect.ignore, Effect.andThen(Effect.fail(cause))),
-      ),
-    );
+    ).pipe(Effect.tapError(() => fileSystem.remove(tempPath).pipe(Effect.ignore)));
   },
 );
 
@@ -391,14 +379,15 @@ const migrateLegacyValue = Effect.fn("desktop.secretStoreKey.migrateLegacyValue"
   expectedFingerprint: string,
   material: DesktopSecretStoreKeyMaterial,
 ) {
-  const crypto = yield* Crypto.Crypto;
+  const crypto = yield* SecureRandom.SecureRandom;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const secretPath = environment.path.join(secretsDir, `${name}.bin`);
   const storedOption = yield* fileSystem.readFile(secretPath).pipe(
-    Effect.map(Option.some),
-    Effect.catch((cause) =>
-      cause.reason._tag === "NotFound" ? Effect.succeed(Option.none()) : Effect.fail(cause),
+    Effect.asSome,
+    Effect.catchIf(
+      (cause) => cause.reason._tag === "NotFound",
+      (_cause) => Effect.succeedNone,
     ),
   );
   if (Option.isNone(storedOption)) return;
@@ -436,7 +425,7 @@ const migrateLegacyValue = Effect.fn("desktop.secretStoreKey.migrateLegacyValue"
     try: () => SecretEnvelope.encodeServerSecretEnvelope(name, stored, keys[0]!),
     catch: () => keyError("migration", "A legacy secret could not be encrypted."),
   });
-  const uuid = yield* crypto.randomUUIDv4();
+  const uuid = yield* crypto.uuidV4();
   const tempPath = `${secretPath}.${uuid}.tmp`;
   yield* Effect.scoped(
     Effect.gen(function* () {
@@ -460,11 +449,7 @@ const migrateLegacyValue = Effect.fn("desktop.secretStoreKey.migrateLegacyValue"
       yield* fileSystem.chmod(secretPath, 0o600);
       yield* syncDirectory(secretsDir);
     }),
-  ).pipe(
-    Effect.catch((cause) =>
-      fileSystem.remove(tempPath).pipe(Effect.ignore, Effect.andThen(Effect.fail(cause))),
-    ),
-  );
+  ).pipe(Effect.tapError(() => fileSystem.remove(tempPath).pipe(Effect.ignore)));
 });
 
 const migratePendingLegacySecrets = Effect.fn("desktop.secretStoreKey.migratePending")(function* (
@@ -488,7 +473,7 @@ const migratePendingLegacySecrets = Effect.fn("desktop.secretStoreKey.migratePen
 });
 
 export const resolve = Effect.fn("desktop.secretStoreKey.resolve")(function* () {
-  const crypto = yield* Crypto.Crypto;
+  const crypto = yield* SecureRandom.SecureRandom;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
@@ -500,9 +485,10 @@ export const resolve = Effect.fn("desktop.secretStoreKey.resolve")(function* () 
   yield* fileSystem.chmod(environment.stateDir, 0o700);
 
   const wrapped = yield* fileSystem.readFile(wrappedKeyPath).pipe(
-    Effect.map(Option.some),
-    Effect.catch((cause) =>
-      cause.reason._tag === "NotFound" ? Effect.succeed(Option.none()) : Effect.fail(cause),
+    Effect.asSome,
+    Effect.catchIf(
+      (cause) => cause.reason._tag === "NotFound",
+      (_cause) => Effect.succeedNone,
     ),
   );
   const initialized = yield* readInitializedMarker(initializedPath);
@@ -517,7 +503,7 @@ export const resolve = Effect.fn("desktop.secretStoreKey.resolve")(function* () 
   }
 
   const loadedMaterial = yield* Option.match(wrapped, {
-    onNone: () =>
+    onNone: Effect.fn("onNone")(() =>
       Effect.gen(function* () {
         const activeKey = yield* crypto.randomBytes(DATA_KEY_BYTES);
         const legacySecretFingerprints = yield* captureLegacySecretFingerprints(
@@ -529,6 +515,7 @@ export const resolve = Effect.fn("desktop.secretStoreKey.resolve")(function* () 
           legacySecretFingerprints,
         } satisfies DesktopSecretStoreKeyMaterial;
       }),
+    ),
     onSome: (bytes) =>
       safeStorage.decryptString(Uint8Array.from(bytes)).pipe(
         Effect.mapError((cause) =>

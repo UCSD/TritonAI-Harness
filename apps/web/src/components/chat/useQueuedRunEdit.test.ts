@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   formatTeamMemoryContext,
@@ -56,9 +57,12 @@ it("keeps team provenance when the account changes while a queued edit prepares 
       runId: RunId.make("queued-grant-review"),
       messageId: MessageId.make("grant-message"),
       originalText: block,
+      followsThreadSelection: false,
+      originalAttachments: [],
       existingAttachments: [],
     },
     content: {
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
       prompt: block,
       images: [],
       files: [],
@@ -66,8 +70,10 @@ it("keeps team provenance when the account changes while a queued edit prepares 
       reviewComments: [],
       previewAnnotations: [],
       threadContexts: [],
+      environmentContexts: [],
     },
     editQueuedRun,
+    draftChanged: () => false,
   });
 
   reconcileDraftTeamMemoryAccount(environmentId, null);

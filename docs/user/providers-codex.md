@@ -1,29 +1,6 @@
 # Codex
 
-Use your ChatGPT plan or an existing Codex CLI login to code in T3 Code.
-
-## Connect with ChatGPT
-
-Connect during onboarding or in **Settings → Providers**. For a remote machine,
-select that environment first. T3 Code handles Codex installation; sign in on
-OpenAI and allow sharing of your ChatGPT plan.
-
-Manage shared usage and credits in ChatGPT through **Manage usage** in T3 Code.
-If a request uses a feature that ChatGPT sharing does not support, use another
-provider for that request.
-
-When reconnecting, choose the same account in T3 Code and on OpenAI's sign-in
-page. Disconnecting stops running threads but keeps their history and lets you
-reconnect later.
-
-If remote sign-in cannot return automatically, paste the full URL from the final
-localhost page into the sign-in panel, even if that page could not load.
-
-## Use an existing Codex login
-
-T3 Code can use your installed Codex and its existing login. Run `codex login`
-on the environment's machine to sign in. [Provider setup](./install.md#providers)
-covers installation and custom configuration.
+TritonAI Installer installs and configures the managed Codex engine. See [TritonAI access keys](./tritonai-access-keys.md) for managed credentials.
 
 In TritonAI Harness, **Settings > Runtime** lists the On-prem and Cloud connections
 and any additional Codex accounts. Entries for other engines from older installations
@@ -58,6 +35,9 @@ The Codex engine installation remains shared. Updating it affects the apps that 
 
 TritonAI Harness keeps Codex's planning tool enabled when starting the engine, including after
 engine updates. You do not need to change your Codex configuration to keep planning available.
+
+If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000`
+in the server environment and restart. See [Provider check timeouts](./install.md#provider-check-timeouts).
 
 ## Subagents
 
@@ -100,35 +80,24 @@ attachment. Stop cancels image analysis as well as the pending message.
 
 ## Work Toward A Persistent Goal
 
-In a Codex thread, type `/goal` and choose the Goal command. The composer enters Goal mode, shows a
-removable Goal chip, and prompts you to describe the objective. Enter the objective and send it:
+In a Codex thread, send `/goal` followed by what "done" means:
 
 ```text
-Finish the migration, preserve behavior, and pass the test suite
+/goal Finish the migration, preserve behavior, and pass the test suite
 ```
 
-The goal rail above the composer shows the current objective, status, token use, elapsed time, and
-last update. Codex can keep pursuing the objective across turns until the goal is paused, completed,
-limited, stalled, or cleared.
+Codex keeps working across turns until it judges the goal met. The thread shows the goal and its
+progress. Stopping a Codex goal pauses it.
 
-You can also type raw commands without choosing the command-menu item:
-
-```text
-/goal                 Show the current goal
-/goal pause           Pause it
-/goal resume          Resume it
-/goal clear           Clear it
-/goal set <objective> Replace it, including objectives named pause, resume, or clear
-```
-
-Goal creation is currently available for Codex providers. Goals are text-only because Codex's native
-goal API does not accept attachments or composer context cards.
+Send `/goal` alone to view it, `/goal pause` to pause it, `/goal resume` to continue it, or `/goal clear`
+to remove it. These commands must start the message. See [Goals](composer.md#goals) for Claude's
+behavior.
 
 ## Use multiple accounts
 
-Add another ChatGPT account in **Settings → Providers**, then select the account
-from the thread's model picker. Compatible accounts can continue the same thread.
-Connecting accounts through T3 Code leaves your CLI login unchanged.
+Add another Codex account in **Settings → Runtime**, then select the account
+from the thread's model picker. Compatible CLI accounts can continue the same thread.
+A separate login does not replace your managed TritonAI credentials.
 
 ### Multiple CLI logins
 
@@ -197,6 +166,25 @@ When Codex stops on a usage limit, the thread names the window that ran out and
 when it resets, when Codex reports them. Send the message again after the reset. On a workspace plan the
 message also says whether your workspace owner needs to add credits or raise the
 spend limit to continue sooner.
+
+## More Codex Options
+
+- **Image generation**: Supported when your Codex version, model, and account allow it. If it is
+  disabled in Codex config, add `-c features.image_generation=true` to the instance's
+  **Launch arguments** (applies to new sessions).
+- **MCP OAuth sign-in**: Click **Sign in** on the thread notice, approve in your browser, and paste
+  the final redirect URL into **Finish sign-in** (requires provider management permission).
+- **Cyber Access**: Models with cyber access programs show a **Cyber Access** option (`Standard` or
+  `Daybreak`, initialized from `daybreak = true` in `config.toml`).
+
+## OpenAI Chrome Extension
+
+Codex can use your signed-in Chrome profile through
+[OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension). The extension must be
+enabled in that Chrome profile on the machine running the environment, and agent browser access
+must be on for the thread's project (see [Settings and project overrides](./project-settings.md#scope-and-inheritance)).
+A remote client uses the browser on the environment's machine. TritonAI Harness's built-in preview
+browser keeps its own separate session.
 
 ## Send feedback to OpenAI
 

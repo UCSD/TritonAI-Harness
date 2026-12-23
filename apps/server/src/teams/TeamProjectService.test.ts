@@ -6,7 +6,9 @@ import {
   CommandId,
   formatTeamContext,
   formatTeamNote,
+  GuestMessageId,
   MessageId,
+  RunId,
   TEAM_PROJECT_SKILL_PREAMBLE,
   TEAM_SKILL_PREAMBLE,
   TeamProjectCommand,
@@ -991,6 +993,51 @@ describe("Team skills turned on for a project", () => {
       yield* service.execute("s", { action: "skill-disable", projectId, path: skillPath });
       expect(yield* enabled()).toEqual([]);
       expect(yield* sent("Summarize the Q4 report.")).toBe("Summarize the Q4 report.");
+    }),
+  );
+
+  it.effect("prepares a new thread's first message from the project it launches in", () =>
+    Effect.gen(function* () {
+      const { service, enable, gate } = yield* linked;
+      yield* enable();
+      const reference = (yield* service.execute("s", {
+        action: "skill-attach",
+        projectId,
+        path: skillPath,
+      })).reference!;
+      const launching = {
+        ...turn("Start here."),
+        threadId: ThreadId.make("thread-not-created-yet"),
+        teamReferences: [reference.id],
+      };
+      const prepared = yield* service.prepareOutgoingCommand("s", launching, projectId);
+      if (prepared.type !== "message.dispatch") return expect.fail("expected a message");
+      expect(prepared.text).toBe(`Start here.\n\n${appliedBlock(skillText)}`);
+      expect(prepared.teamReferences).toContain(reference.id);
+      yield* gate.verifyBeforeSend(prepared);
+      // Team context from this project cannot start a thread in another one.
+      expect(yield* code(service.prepareOutgoingCommand("s", launching, otherProject))).toBe(
+        "not_found",
+      );
+      const { teamReferences: _references, ...plain } = launching;
+      expect(yield* service.prepareOutgoingCommand("s", plain, otherProject)).toEqual(plain);
+    }),
+  );
+
+  it.effect("adds no skills to messages whose text the server supplies", () =>
+    Effect.gen(function* () {
+      const { service, enable } = yield* linked;
+      yield* enable();
+      const guest = {
+        ...turn("From a guest."),
+        guestMessageId: GuestMessageId.make("guest-message"),
+      };
+      const resumed = {
+        ...turn(""),
+        manualContinuationOfRunId: RunId.make("run-stopped"),
+      };
+      expect(yield* service.prepareOutgoingCommand("s", guest)).toEqual(guest);
+      expect(yield* service.prepareOutgoingCommand("s", resumed)).toEqual(resumed);
     }),
   );
 

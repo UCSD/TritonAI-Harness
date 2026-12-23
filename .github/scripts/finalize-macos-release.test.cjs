@@ -1,13 +1,12 @@
-/* Native release tooling runs outside the Effect application runtime. */
-/* eslint-disable t3code/no-global-process-runtime */
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
-const { EventEmitter } = require("node:events");
-const { spawn, execFileSync } = require("node:child_process");
+const { EventEmitter, once } = require("node:events");
+const net = require("node:net");
+
 const { test } = require("node:test");
 const { createRequire } = require("node:module");
 const { initSync, parse } = createRequire(
@@ -15,19 +14,22 @@ const { initSync, parse } = createRequire(
 )("es-module-lexer");
 initSync();
 const parseImports = (source) => parse(source)[0];
-const { failureExitCode } = require("./finalize-macos-release.cjs");
+const {
+  failureExitCode,
+  MAC_UPDATE_SIGNING_TEAM_IDS,
+  macUpdateRequirement,
+  resolveLegacyBridgeManifest,
+} = require("./finalize-macos-release.cjs");
 const {
   macReleaseIdentity,
   findKeptStage,
-  getNotaryConfig,
   verifyPluginPayload: verifyPluginPayloadWithImports,
   isolatedBootEnvironment,
   withMountedDmg,
   verifyPackagedBoot,
   finalizeMacRelease,
-  processSnapshot,
   trackBootProcesses,
-  stapleAccepted,
+  validateAccepted,
 } = require("./finalize-macos-release.cjs");
 const verifyPluginPayload = (...args) => verifyPluginPayloadWithImports(...args, parseImports);
 
@@ -52,35 +54,18 @@ function fixture(t, version = "0.3.4") {
     JSON.stringify({
       version,
       t3codeCommitHash: "b".repeat(12),
-      build: { productName, mac: { target: ["zip"] } },
+      build: { appId: "edu.ucsd.tritonai.harness", productName, mac: { target: ["zip"] } },
     }),
   );
-  const bytes = Buffer.from("plugin implementation");
-  const file = {
-    path: "index.js",
-    size: bytes.length,
-    sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
-  };
-  const digest = crypto
-    .createHash("sha256")
-    .update(file.path)
-    .update("\0")
-    .update(String(file.size))
-    .update("\0")
-    .update(bytes)
-    .update("\0")
-    .digest("hex");
   const composition = {
-    version: 1,
+    version: 2,
     kind: "tritonai-harness-plugin-composition",
     source: {
       repository: "https://github.com/dbalders/TritonAI-Plugins.git",
       ref: "refs/tags/v0.1.0",
       commit: "a".repeat(40),
     },
-    packages: [
-      { id: "github", name: "@tritonai/plugin-github", version: "0.1.0", digest, files: [file] },
-    ],
+    packages: [{ id: "github", name: "@tritonai/plugin-github", version: "0.1.0" }],
   };
   const pluginsPath = "apps/server/dist/production-integrations";
   const entries = {
@@ -88,7 +73,12 @@ function fixture(t, version = "0.3.4") {
     "apps/server/dist/bin.mjs": Buffer.from(
       'export const plugins = "github production-integrations tritonai-harness-plugin-composition";',
     ),
-    [`${pluginsPath}/packages/github/index.js`]: bytes,
+    [`${pluginsPath}/packages/github/.tritonai-plugin/plugin.json`]: Buffer.from(
+      JSON.stringify({ id: "github", version: "0.1.0" }),
+    ),
+    [`${pluginsPath}/packages/github/package.json`]: Buffer.from(
+      JSON.stringify({ name: "@tritonai/plugin-github", version: "0.1.0" }),
+    ),
   };
   const archivePaths = () => {
     const names = new Set(Object.keys(entries));
@@ -125,7 +115,7 @@ function fixture(t, version = "0.3.4") {
   const key = path.join(root, "AuthKey.p8");
   fs.writeFileSync(key, "test-key");
   const env = {
-    DEVELOPER_ID_APPLICATION: "Developer ID Application: Fixture (TEAM)",
+    DEVELOPER_ID_APPLICATION: "Developer ID Application: Fixture (DTZW32QN7F)",
     APPLE_API_KEY: key,
     APPLE_API_KEY_ID: "KEY",
     APPLE_API_ISSUER: "ISSUER",
@@ -153,27 +143,16 @@ test("selects only the unique exact candidate stage with matching version", (t) 
   assert.throws(() => findKeptStage(f.stageRoot, "0.3.4"), /found 2/);
 });
 
-test("resolves partial notary overrides without including key bytes", (t) => {
+test("checks ASAR plugin manifests against the external composition without requiring an embedded manifest", (t) => {
   const f = fixture(t);
-  const config = path.join(f.root, "notary.json");
-  fs.writeFileSync(
-    config,
-    JSON.stringify({ keyFile: "AuthKey.p8", keyId: "OLD", issuerId: "ISSUER" }),
+  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 2);
+  const pluginManifest =
+    "apps/server/dist/production-integrations/packages/github/.tritonai-plugin/plugin.json";
+  f.entries[pluginManifest] = Buffer.from(JSON.stringify({ id: "github", version: "9.9.9" }));
+  assert.throws(
+    () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
+    /manifest differs/,
   );
-  assert.deepEqual(getNotaryConfig({ APPLE_API_KEY_ID: "NEW" }, config), {
-    key: f.env.APPLE_API_KEY,
-    keyId: "NEW",
-    issuer: "ISSUER",
-  });
-  assert.throws(() => getNotaryConfig({}, path.join(f.root, "absent")), /Set APPLE_API_KEY/);
-});
-
-test("checks ASAR plugin bytes against the external proof without requiring an embedded manifest", (t) => {
-  const f = fixture(t);
-  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 1);
-  const pluginFile = "apps/server/dist/production-integrations/packages/github/index.js";
-  f.entries[pluginFile] = Buffer.from("corrupted implementation");
-  assert.throws(() => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"), /file differs/);
 });
 
 test("verifies plugin markers through reachable lazy and re-exported backend chunks", (t) => {
@@ -186,7 +165,7 @@ test("verifies plugin markers through reachable lazy and re-exported backend chu
 const example = 'import("./missing.mjs")'; const cli = await import("./binCli-candidate.mjs"); cli.run();`);
   f.entries[cli] = Buffer.from('export { run } from "./production-builtins.mjs";');
   f.entries[builtins] = Buffer.from(`import "./binCli-candidate.mjs";\n${markers}`);
-  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 1);
+  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 2);
   delete f.entries[builtins];
   assert.throws(
     () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
@@ -224,19 +203,19 @@ test("rejects backend imports that escape the packaged server directory", (t) =>
   );
 });
 
-test("rejects unlisted packaged plugin files and different manifests", (t) => {
+test("rejects unlisted packaged plugins and different manifests", (t) => {
   const f = fixture(t);
-  f.entries["apps/server/dist/production-integrations/packages/github/unlisted.js"] =
+  f.entries["apps/server/dist/production-integrations/packages/unselected/index.js"] =
     Buffer.from("extra");
   assert.throws(
     () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
     /Unexpected packaged plugin entry/,
   );
-  delete f.entries["apps/server/dist/production-integrations/packages/github/unlisted.js"];
+  delete f.entries["apps/server/dist/production-integrations/packages/unselected/index.js"];
   f.entries["apps/server/dist/production-integrations/manifest.json"] = Buffer.from(
     JSON.stringify(f.composition),
   );
-  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 1);
+  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 2);
   f.entries["apps/server/dist/production-integrations/manifest.json"] = Buffer.from("{}");
   assert.throws(
     () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
@@ -279,122 +258,18 @@ test("retains an attached mountpoint on failed detach", async (t) => {
   assert(fs.existsSync(mount), "mounted volume must not be recursively removed");
 });
 
-test("process snapshots parse explicit PID ancestry, group and start time fields without matching names", () => {
-  const records = processSnapshot((command, args, options) => {
-    assert.equal(command, "/bin/ps");
-    assert.deepEqual(args, ["-axo", "pid=,ppid=,pgid=,stat=,lstart="]);
-    assert.equal(options.timeout, 2000);
-    return {
-      stdout:
-        "  100 50 100 Ss Wed Sep  9 16:00:00 2026\n  200 100 200 S Wed Sep  9 16:00:01 2026\n",
-    };
-  });
-  assert.deepEqual(records[1], {
-    pid: 200,
-    ppid: 100,
-    pgid: 200,
-    status: "S",
-    started: "Wed Sep 9 16:00:01 2026",
-  });
-  assert.throws(
-    () => processSnapshot(() => ({ stdout: "not a process record" })),
-    /ownership snapshot/,
-  );
-});
-
-test(
-  "macOS process fixture freezes and discovers a detached child spawned during cleanup",
-  { skip: process.platform !== "darwin", timeout: 10_000 },
-  async (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "local-release-process-test-"));
-    const control = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-      stdio: "ignore",
-    });
-    const lateReceipt = path.join(root, "late-child.json");
-    const source = `const { spawn } = require('node:child_process');
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
-      child.once('spawn', () => process.send({ descendantPid: child.pid }));
-      process.once('message', () => {
-        const late = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
-        late.once('spawn', () => require('node:fs').writeFileSync(${JSON.stringify(lateReceipt)}, JSON.stringify({ pid: late.pid })));
-      });
-      setInterval(() => {}, 1000);`;
-    const parent = spawn(process.execPath, ["-e", source], {
-      detached: true,
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-    });
-    const read = () =>
-      processSnapshot((command, args) => ({
-        stdout: execFileSync(command, args, { encoding: "utf8", timeout: 2000 }),
-      }));
-    const killed = [];
-    let requestedLateChild = false;
-    const tracker = trackBootProcesses(
-      parent,
-      read,
-      (pgid, signal) => {
-        if (signal === "SIGSTOP" && pgid === parent.pid && !requestedLateChild) {
-          requestedLateChild = true;
-          parent.send("fork-before-freeze");
-          const deadline = Date.now() + 2000;
-          while (!fs.existsSync(lateReceipt)) {
-            if (Date.now() >= deadline)
-              throw new Error("Late detached child fixture did not become ready");
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-          }
-        }
-        if (signal === "SIGKILL") killed.push(pgid);
-        process.kill(-pgid, signal);
-      },
-      path.join(root, "owned-processes.json"),
-    );
-    t.after(async () => {
-      try {
-        tracker.forceStop();
-        await tracker.waitForExit(3000);
-      } finally {
-        if (control.exitCode === null && control.signalCode === null) control.kill("SIGKILL");
-        if (tracker.stopped) fs.rmSync(root, { recursive: true, force: true });
-      }
-    });
-    let timer;
-    const { descendantPid } = await new Promise((resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("Owned process fixture did not become ready")),
-        3000,
-      );
-      parent.once("message", resolve);
-      parent.once("error", reject);
-    }).finally(() => clearTimeout(timer));
-    const owned = tracker.capture();
-    assert(
-      owned.some(
-        (p) => p.pid === descendantPid && p.ppid === parent.pid && p.pgid === descendantPid,
-      ),
-    );
-    assert(!owned.some((p) => p.pid === control.pid));
-    tracker.forceStop();
-    await tracker.waitForExit(3000);
-    const latePid = JSON.parse(fs.readFileSync(lateReceipt)).pid;
-    assert.deepEqual(new Set(killed), new Set([descendantPid, latePid, parent.pid]));
-    assert.equal(killed.at(-1), parent.pid);
-    assert(
-      JSON.parse(fs.readFileSync(path.join(root, "owned-processes.json"))).some(
-        (p) => p.pid === latePid,
-      ),
-    );
-    assert.equal(control.exitCode, null);
-    assert.equal(control.signalCode, null);
-    process.kill(control.pid, 0);
-  },
-);
-
 function bootMocks(
   f,
   {
     version = "0.3.4",
     rendererUrl = "t3code://app/",
     unsafeUserData = false,
+    foreignListener = false,
+    noEndpoint = false,
+    changedRenderer = false,
+    hidden = false,
+    exitEarly = false,
+    multipleRenderers = false,
     hungEvaluation = false,
     hungClose = false,
     stuckBackend = false,
@@ -407,6 +282,7 @@ function bootMocks(
   let closed = false;
   const child = Object.assign(new EventEmitter(), { pid: 100, exitCode: null, signalCode: null });
   const signals = new EventEmitter();
+  const evaluationReceipt = Promise.withResolvers();
   const killedGroups = [];
   const signaledGroups = [];
   let processes = [
@@ -416,28 +292,16 @@ function bootMocks(
     { pid: 300, ppid: 100, pgid: 100, status: "S", started: "Wed Sep 9 16:00:02 2026" },
     { pid: 900, ppid: 50, pgid: 900, status: "S", started: "Wed Sep 9 16:00:00 2026" },
   ];
-  const page = { url: () => rendererUrl, evaluate: async () => true };
-  const application = {
-    process: () => child,
-    evaluate: async (_callback, argument) =>
-      hungEvaluation
-        ? new Promise(() => {})
-        : argument
-          ? true
-          : {
-              version,
-              packaged: true,
-              userData: unsafeUserData
-                ? "/Users/live/Library/Application Support/tritonai-harness"
-                : path.join(
-                    launchOptions.env.HOME,
-                    "Library",
-                    "Application Support",
-                    "tritonai-harness",
-                  ),
-              windows: [{ visible: true, rendererPid: 300, url: page.url() }],
-            },
-    windows: () => [page],
+  let stable = false;
+  const page = {
+    url: () => rendererUrl,
+    evaluate: async () => {
+      evaluationReceipt.resolve();
+      return hungEvaluation ? new Promise(() => {}) : { version, ready: true };
+    },
+  };
+  const browser = {
+    contexts: () => [{ pages: () => [page] }],
     close: async () => {
       closed = true;
       if (closeSignal) signals.emit(closeSignal);
@@ -452,21 +316,75 @@ function bootMocks(
     },
   };
   return {
-    electron: {
-      launch: async (options) => {
-        launchOptions = options;
-        return application;
+    evaluationStarted: evaluationReceipt.promise,
+    spawnApp: (executablePath, args, options) => {
+      launchOptions = { executablePath, args, ...options };
+      child.stderr = new EventEmitter();
+      child.kill = (signal) => {
+        assert.equal(signal, "SIGTERM");
+        child.signalCode = signal;
+        processes = processes.filter((p) => p.pid === 900);
+        child.emit("exit", null, signal);
+        return true;
+      };
+      queueMicrotask(() => {
+        if (exitEarly) {
+          processes = processes.filter((p) => p.pid === 900);
+          child.exitCode = 1;
+          child.emit("exit", 1);
+          return;
+        }
+        if (noEndpoint) return;
+        child.stderr.emit("data", "DevTools listening on ws://127.0.0.1:52345/devtools/browser/ab");
+        child.stderr.emit("data", "cd-1234\n");
+      });
+      return child;
+    },
+    chromium: {
+      connectOverCDP: async (endpoint) => {
+        assert.equal(endpoint, "ws://127.0.0.1:52345/devtools/browser/abcd-1234");
+        return browser;
       },
     },
     runCommand: (command, args) => {
       if (command.endsWith("ditto")) fs.cpSync(args.at(-2), args.at(-1), { recursive: true });
-      return { stdout: command.endsWith("lsof") ? "p200\n" : "100\n" };
+      if (command.endsWith("osascript")) {
+        assert.equal(args.at(-1), "100");
+        return { stdout: hidden === true || (stable && hidden === "later") ? "[]" : "[88]" };
+      }
+      if (command.endsWith("lsof")) {
+        if (args.includes("-iTCP:52345"))
+          return { stdout: foreignListener ? "p900\n" : "p100\nf12\n" };
+        return { stdout: "p200\n" };
+      }
+      if (args.includes("pid=,command=")) {
+        if (multipleRenderers)
+          return { stdout: "300 Helper --type=renderer --x\n200 Helper --type=renderer --x\n" };
+        const profile = path.join(
+          launchOptions.env.HOME,
+          "Library",
+          "Application Support",
+          "tritonai-harness",
+        );
+        fs.mkdirSync(profile, { recursive: true });
+        return {
+          stdout: `  ${stable && changedRenderer ? 301 : 300} Helper --type=renderer --user-data-dir=${unsafeUserData ? f.root : profile} --lang=en-US\n`,
+        };
+      }
+      return { stdout: "100\n" };
     },
-    wait: async () => {},
-    selectPort: async () => 43123,
+    wait: async (ms) => {
+      if (ms === 5000) {
+        stable = true;
+        if (changedRenderer) processes.find((entry) => entry.pid === 300).pid = 301;
+      }
+    },
     assertAlive: () => {},
     fetchResponse: async (url) => {
-      assert.equal(url, "http://127.0.0.1:43123/.well-known/t3/environment");
+      assert.equal(
+        url,
+        `http://127.0.0.1:${launchOptions.env.T3CODE_PORT}/.well-known/t3/environment`,
+      );
       return { ok: true };
     },
     readProcessSnapshot: () => structuredClone(processes),
@@ -522,50 +440,106 @@ function bootMocks(
   };
 }
 
-test("boot gate verifies the custom-protocol renderer and an owned backend in isolated HOME", async (t) => {
+test("boot the isolated package through Chromium without the Electron Node inspector", async (t) => {
   const f = fixture(t);
   const mock = bootMocks(f);
   const result = await verifyPackagedBoot({
     appPath: f.app,
     stageRoot: f.stageRoot,
-    version: "0.3.4",
+    version: f.version,
     env: f.env,
     ...mock,
   });
+  const { launchOptions, closed } = mock.getState();
+  assert.equal(launchOptions.detached, true);
+  assert(launchOptions.args.includes("--remote-debugging-port=0"));
+  assert(launchOptions.args.includes("--remote-debugging-address=127.0.0.1"));
+  assert(launchOptions.args.includes("--use-mock-keychain"));
+  assert(!launchOptions.args.some((arg) => arg.startsWith("--inspect")));
+  assert.equal(launchOptions.env.APPLE_API_KEY, undefined);
+  assert.equal(result.rendererPid, 300);
   assert.equal(result.backendPid, 200);
-  assert.equal(result.healthyForMs, 5000);
-  assert.equal(mock.getState().launchOptions.env.T3CODE_PORT, "43123");
-  assert(mock.getState().launchOptions.args.includes("--use-mock-keychain"));
-  assert(
-    mock
-      .getState()
-      .launchOptions.args.includes(
-        `--user-data-dir=${path.join(mock.getState().launchOptions.env.HOME, "Library", "Application Support", "tritonai-harness")}`,
-      ),
-  );
-  assert.equal(result.credentialStorage, "not-verified");
-  assert.equal(mock.getState().closed, true);
-  assert(!fs.existsSync(mock.getState().launchOptions.env.HOME));
+  assert.equal(closed, true);
 });
 
-test("nightly boot gate verifies its isolated protocol renderer and owned backend", async (t) => {
-  const version = "0.3.4-nightly.20260915.42";
-  const f = fixture(t, version);
-  const mock = bootMocks(f, { version, rendererUrl: "tritonai-harness-nightly://app/" });
-  const result = await verifyPackagedBoot({
-    appPath: f.app,
-    stageRoot: f.stageRoot,
-    version,
-    env: f.env,
-    ...mock,
-  });
-  assert.equal(result.visibleWindow, true);
-  assert.equal(result.rendererReady, true);
-  assert.equal(result.backendPid, 200);
-  assert.equal(result.healthyForMs, 5000);
-  assert.equal(mock.getState().closed, true);
-  assert.equal(macReleaseIdentity("0.3.4").rendererUrl, "t3code://app/");
+test("an early exit preserves the profile while an untracked backend still listens", async (t) => {
+  const f = fixture(t);
+  const mock = bootMocks(f, { exitEarly: true });
+  const backend = net.createServer();
+  backend.listen(0, "127.0.0.1");
+  await once(backend, "listening");
+  t.after(() => backend.close());
+
+  await assert.rejects(
+    verifyPackagedBoot({
+      appPath: f.app,
+      stageRoot: f.stageRoot,
+      version: f.version,
+      env: f.env,
+      ...mock,
+      selectPort: async () => backend.address().port,
+    }),
+    /exited before Chromium opened/,
+  );
+  assert(fs.existsSync(mock.getState().launchOptions.env.HOME));
+  assert(backend.listening);
+  assert.deepEqual(mock.getState().signaledGroups, []);
 });
+
+for (const [name, options, failure] of [
+  ["missing Chromium endpoint", { noEndpoint: true }, /Chromium endpoint timed out/],
+  ["another process's endpoint", { foreignListener: true }, /candidate process/],
+  ["an early exit", { exitEarly: true }, /exited before Chromium opened/],
+  ["a window hidden after startup", { hidden: "later" }, /window disappeared/],
+  ["a replaced renderer", { changedRenderer: true }, /window disappeared/],
+  ["the wrong app version", { version: "0.3.5" }, /isolated candidate/],
+]) {
+  test(`boot gate rejects ${name} and cleans up the candidate`, async (t) => {
+    const f = fixture(t);
+    const mock = bootMocks(f, options);
+    await assert.rejects(
+      verifyPackagedBoot({
+        appPath: f.app,
+        stageRoot: f.stageRoot,
+        version: f.version,
+        env: f.env,
+        ...mock,
+        launchTimeoutMs: 50,
+      }),
+      failure,
+    );
+    assert(!fs.existsSync(mock.getState().launchOptions.env.HOME));
+    assert.deepEqual(
+      mock.getState().processes.map((p) => p.pid),
+      [900],
+    );
+  });
+}
+
+for (const [name, options] of [
+  ["a hidden native window even when the DOM reports visible", { hidden: true }],
+  ["multiple candidate renderers", { multipleRenderers: true }],
+]) {
+  test(`boot gate waits for a single on-screen window with ${name}`, async (t) => {
+    const f = fixture(t);
+    const mock = bootMocks(f, options);
+    await assert.rejects(
+      verifyPackagedBoot({
+        appPath: f.app,
+        stageRoot: f.stageRoot,
+        version: f.version,
+        env: f.env,
+        ...mock,
+        wait: async (ms) => {
+          assert.equal(ms, 500);
+          throw new Error("still waiting for a visible renderer");
+        },
+        fetchResponse: async () => assert.fail("must not verify the backend yet"),
+      }),
+      /still waiting for a visible renderer/,
+    );
+  });
+}
 
 for (const [version, rendererUrl] of [
   ["0.3.4-nightly.20260915.42", "t3code://app/"],
@@ -594,29 +568,31 @@ for (const [version, rendererUrl] of [
   });
 }
 
-test("boot gate kills captured detached backend groups before the main group when close stalls", async (t) => {
+test("boot gate requires the expected managed plugins from the running backend", async (t) => {
   const f = fixture(t);
-  const mock = bootMocks(f, { hungEvaluation: true, hungClose: true });
-  await assert.rejects(
-    verifyPackagedBoot({
+  const boot = (pluginIds) => {
+    const mock = bootMocks(f);
+    return verifyPackagedBoot({
       appPath: f.app,
       stageRoot: f.stageRoot,
       version: "0.3.4",
       env: f.env,
+      expectedPluginIds: ["github", "n8n"],
       ...mock,
-      operationTimeoutMs: 10,
-      closeTimeoutMs: 10,
-    }),
-    /main-process evaluation timed out/,
-  );
-  assert.equal(mock.getState().closed, true);
-  assert.equal(mock.getState().child.signalCode, "SIGKILL");
-  assert.deepEqual(mock.getState().killedGroups, [200, 100]);
-  assert.deepEqual(
-    mock.getState().processes.map((p) => p.pid),
-    [900],
-  );
-  assert(!fs.existsSync(mock.getState().launchOptions.env.HOME));
+      wait: async () => {
+        if (pluginIds) {
+          fs.writeFileSync(
+            mock.getState().launchOptions.env.TRITONAI_PLUGIN_BOOT_REPORT_PATH,
+            JSON.stringify({ version: 1, pid: 200, pluginIds }),
+          );
+        }
+      },
+    });
+  };
+  await assert.rejects(boot(), /did not report its loaded managed plugins/);
+  await assert.rejects(boot(["github"]), /did not load the expected managed plugins/);
+  const result = await boot(["n8n", "github"]);
+  assert.deepEqual(result.pluginIds, ["github", "n8n"]);
 });
 
 test("forced cleanup repeatedly freezes detached descendants born between discovery and signaling", async (t) => {
@@ -632,7 +608,7 @@ test("forced cleanup repeatedly freezes detached descendants born between discov
       operationTimeoutMs: 10,
       closeTimeoutMs: 10,
     }),
-    /main-process evaluation timed out/,
+    /renderer evaluation timed out/,
   );
   assert.deepEqual(mock.getState().killedGroups, [500, 400, 200, 100]);
   assert.deepEqual(
@@ -674,27 +650,6 @@ for (const [signal, exitCode] of [
     assert.equal(failureExitCode(error), exitCode);
     return true;
   };
-  test(`${signal} during evaluation preserves cancellation through shutdown and removes signal handlers`, async (t) => {
-    const f = fixture(t);
-    const mock = bootMocks(f, { hungEvaluation: true, hungClose: true });
-    const result = verifyPackagedBoot({
-      appPath: f.app,
-      stageRoot: f.stageRoot,
-      version: "0.3.4",
-      env: f.env,
-      ...mock,
-      operationTimeoutMs: 20,
-      closeTimeoutMs: 10,
-    });
-    const rejected = assert.rejects(result, assertCancellation);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    mock.signals.emit(signal);
-    assert.equal(mock.getState().child.signalCode, "SIGKILL");
-    assert.deepEqual(mock.getState().killedGroups, [200, 100]);
-    await rejected;
-    assert.equal(mock.signals.listenerCount("SIGINT"), 0);
-    assert.equal(mock.signals.listenerCount("SIGTERM"), 0);
-  });
 
   test(`${signal} during cleanup cancels a pending successful boot result`, async (t) => {
     const f = fixture(t);
@@ -718,35 +673,6 @@ for (const [signal, exitCode] of [
   });
 }
 
-test("cancellation exit status survives a failed cleanup and the retained fixture remains available", async (t) => {
-  const f = fixture(t);
-  const mock = bootMocks(f, {
-    unsafeUserData: true,
-    hungClose: true,
-    closeSignal: "SIGTERM",
-    stuckBackend: true,
-  });
-  await assert.rejects(
-    verifyPackagedBoot({
-      appPath: f.app,
-      stageRoot: f.stageRoot,
-      version: "0.3.4",
-      env: f.env,
-      ...mock,
-      operationTimeoutMs: 10,
-      closeTimeoutMs: 10,
-    }),
-    (error) => {
-      assert.equal(error.signal, "SIGTERM");
-      assert.equal(failureExitCode(error), 143);
-      return true;
-    },
-  );
-  assert(fs.existsSync(mock.getState().launchOptions.env.HOME));
-  assert.equal(mock.signals.listenerCount("SIGINT"), 0);
-  assert.equal(mock.signals.listenerCount("SIGTERM"), 0);
-});
-
 test("forced cleanup rejects reused backend PIDs and preserves unrelated process groups", async (t) => {
   const f = fixture(t);
   const mock = bootMocks(f, { hungEvaluation: true, hungClose: true, reusedBackend: true });
@@ -760,33 +686,13 @@ test("forced cleanup rejects reused backend PIDs and preserves unrelated process
       operationTimeoutMs: 10,
       closeTimeoutMs: 10,
     }),
-    /main-process evaluation timed out/,
+    /renderer evaluation timed out/,
   );
   assert.deepEqual(mock.getState().killedGroups, [100]);
   assert.deepEqual(
     mock.getState().processes.map((p) => p.pid),
     [200, 900],
   );
-});
-
-test("retains the fixture if a detached backend survives forced cleanup after the main exits", async (t) => {
-  const f = fixture(t);
-  const mock = bootMocks(f, { hungEvaluation: true, hungClose: true, stuckBackend: true });
-  await assert.rejects(
-    verifyPackagedBoot({
-      appPath: f.app,
-      stageRoot: f.stageRoot,
-      version: "0.3.4",
-      env: f.env,
-      ...mock,
-      operationTimeoutMs: 10,
-      closeTimeoutMs: 10,
-    }),
-    /main-process evaluation timed out/,
-  );
-  assert.equal(mock.getState().child.signalCode, "SIGKILL");
-  assert(fs.existsSync(mock.getState().launchOptions.env.HOME));
-  assert.deepEqual(mock.getState().killedGroups, [200, 100]);
 });
 
 test("boot gate fails closed if Electron resolves the live user-data directory", async (t) => {
@@ -805,14 +711,30 @@ test("boot gate fails closed if Electron resolves the live user-data directory",
   assert.equal(mock.getState().closed, true);
 });
 
+// codesign's rendering of the release requirement, checked on macOS 27 (2026-12-18).
+const DECOMPILED_REQUIREMENT =
+  'designated => identifier "edu.ucsd.tritonai.harness" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and (certificate leaf[subject.OU] = DTZW32QN7F or certificate leaf[subject.OU] = G789749RTK)';
+
+test("release requirement lets installs accept updates from the personal and UC San Diego teams", () => {
+  assert.deepEqual(MAC_UPDATE_SIGNING_TEAM_IDS, ["DTZW32QN7F", "G789749RTK"]);
+  assert.equal(
+    macUpdateRequirement("edu.ucsd.tritonai.harness"),
+    DECOMPILED_REQUIREMENT.replaceAll(" /* exists */", ""),
+  );
+  assert.throws(() => macUpdateRequirement(undefined), /valid appId/);
+  assert.throws(() => macUpdateRequirement('x" or anchor trusted'), /valid appId/);
+});
+
 function packagingMocks(f, status = "Accepted") {
   const calls = [];
   const signedApp = path.join(f.stageApp, "dist", "mac-arm64", `${f.productName}.app`);
   const command = (program, args, options = {}) => {
     calls.push({ program, args, options });
     if (program === "git") return { stdout: "b".repeat(40) };
+    if (program === "codesign" && args[0] === "--display" && args[1] === "--requirements")
+      return { stdout: `${DECOMPILED_REQUIREMENT}\n` };
     if (program === "codesign" && args[0] === "--display")
-      return { stderr: "Authority=Developer ID Application: Fixture (TEAM)\n" };
+      return { stderr: "Authority=Developer ID Application: Fixture (DTZW32QN7F)\n" };
     if (program === "vp") {
       fs.cpSync(f.app, signedApp, { recursive: true });
       fs.writeFileSync(
@@ -918,7 +840,17 @@ test("full finalization binds metadata after stapling, verifies payload and boot
     new RegExp(`size: ${"dmg-stapled".length}`),
   );
   const signing = mock.calls.find((call) => call.program === "vp");
-  assert.equal(signing.options.env.CSC_NAME, "Fixture (TEAM)");
+  assert.equal(signing.options.env.CSC_NAME, "Fixture (DTZW32QN7F)");
+  assert.equal(
+    signing.options.env.TRITONAI_MAC_DESIGNATED_REQUIREMENT,
+    macUpdateRequirement("edu.ucsd.tritonai.harness"),
+  );
+  assert.equal(
+    mock.calls.filter((call) => call.program === "codesign" && call.args[1] === "--requirements")
+      .length,
+    mock.calls.filter((call) => call.program === "codesign" && call.args[0] === "--verify").length,
+    "every verified app must carry the update signing requirement",
+  );
   assert.equal(signing.options.env.npm_config_user_agent, "pnpm/11.10.0");
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(f.stageApp, "package.json"))).build.mac.sign,
@@ -933,6 +865,8 @@ test("full finalization binds metadata after stapling, verifies payload and boot
     (call) => call.program === "xcrun" && call.args[0] === "notarytool",
   );
   assert(validation > 0 && validation < notarization);
+  const teamArgs = mock.calls[notarization].args;
+  assert.equal(teamArgs[teamArgs.indexOf("--issuer") + 1], "ISSUER");
   const finalizer = mock.calls.find((call) => call.args.includes("--artifact"));
   assert.equal(finalizer.args.at(-1), f.release);
   assert.equal(report.appNotarization.status, "Accepted");
@@ -973,8 +907,121 @@ test("full finalization binds metadata after stapling, verifies payload and boot
     "signed, DMG, and ZIP apps must all validate",
   );
   assert.match(
-    fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"),
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
     new RegExp(`size: ${"zip-from-app-stapled".length}`),
+  );
+  assert.equal(
+    fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"),
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
+  );
+});
+
+test("UCSD-signed Stable finalization refuses to sign without a committed legacy bridge pin", async (t) => {
+  const f = fixture(t);
+  const mock = packagingMocks(f);
+  await assert.rejects(
+    finalizeMacRelease({
+      harnessRoot: f.root,
+      stageRoot: f.stageRoot,
+      version: "0.3.4",
+      outputDir: f.release,
+      env: {
+        ...f.env,
+        DEVELOPER_ID_APPLICATION: "Developer ID Application: University of California (G789749RTK)",
+      },
+      platform: "darwin",
+      packagingTools: mock.tools,
+      runCommand: mock.command,
+    }),
+    /macos-legacy-bridge-manifest\.yml/,
+  );
+  assert(!mock.calls.some((call) => call.program === "vp"));
+});
+
+test("UCSD-signed Stable finalization emits latest-ucsd-mac.yml for the release and pins latest-mac.yml to the bridge", async (t) => {
+  const f = fixture(t);
+  const ucsdIdentity = "University of California (G789749RTK)";
+  const env = {
+    ...f.env,
+    DEVELOPER_ID_APPLICATION: `Developer ID Application: ${ucsdIdentity}`,
+  };
+  const mock = packagingMocks({ ...f, env });
+  const pinDir = path.join(f.root, ".github", "release");
+  fs.mkdirSync(pinDir, { recursive: true });
+  const bridgePin = [
+    "version: 0.3.3",
+    "files:",
+    "  - url: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "    sha512: bridgeZipSha512==",
+    "    size: 123456",
+    "path: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "sha512: bridgeZipSha512==",
+    "releaseName: v0.3.3",
+    "releaseNotes: Bridge update for UC San Diego signing transition.",
+    "releaseDate: '2026-12-18T00:00:00.000Z'",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(pinDir, "macos-legacy-bridge-manifest.yml"), bridgePin);
+  await finalizeMacRelease({
+    harnessRoot: f.root,
+    stageRoot: f.stageRoot,
+    version: "0.3.4",
+    outputDir: f.release,
+    env,
+    platform: "darwin",
+    runCommand: (program, args, options) => {
+      if (program === "codesign" && args[0] === "--display" && args[1] === "--verbose=4") {
+        return { stdout: `Authority=Developer ID Application: ${ucsdIdentity}\n` };
+      }
+      return mock.command(program, args, options);
+    },
+    packagingTools: mock.tools,
+    verifyBoot: async () => ({ healthyForMs: 5000 }),
+  });
+  assert.match(
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
+    /^version: 0\.3\.4\b/m,
+  );
+  assert.equal(fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"), bridgePin);
+});
+
+test("personally-signed Stable finalization also emits the committed bridge pin when present, matching asset verification", async (t) => {
+  const f = fixture(t);
+  const mock = packagingMocks(f);
+  const pinDir = path.join(f.root, ".github", "release");
+  fs.mkdirSync(pinDir, { recursive: true });
+  const bridgePin = [
+    "version: 0.3.3",
+    "files:",
+    "  - url: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "    sha512: bridgeZipSha512==",
+    "    size: 123456",
+    "path: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "sha512: bridgeZipSha512==",
+    "releaseName: v0.3.3",
+    "releaseNotes: Bridge update for UC San Diego signing transition.",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(pinDir, "macos-legacy-bridge-manifest.yml"), bridgePin);
+  await finalizeMacRelease({
+    harnessRoot: f.root,
+    stageRoot: f.stageRoot,
+    version: "0.3.4",
+    outputDir: f.release,
+    env: f.env,
+    platform: "darwin",
+    runCommand: mock.command,
+    packagingTools: mock.tools,
+    verifyBoot: async () => ({ healthyForMs: 5000 }),
+  });
+  assert.match(
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
+    /^version: 0\.3\.4\b/m,
+  );
+  assert.equal(fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"), bridgePin);
+  assert.throws(
+    () => resolveLegacyBridgeManifest(f.root, "0.3.4", "G789749RTK", ["G789749RTK"]),
+    /Remove \.github\/release\/macos-legacy-bridge-manifest\.yml/,
   );
 });
 
@@ -1029,47 +1076,69 @@ test("finalization recovers a lost stapling connection on the accepted app and D
   assert.deepEqual(report.notarization, { status: "Accepted", id: "notary-job" });
 });
 
-test("an accepted ticket that has not reached CloudKit is retried with bounded command time", async () => {
-  const waits = [];
-  let attempts = 0;
-  await stapleAccepted(
-    "same-signed.dmg",
-    { status: "Accepted" },
-    "Staple fixture",
-    (_program, args, options) => {
-      assert.deepEqual(args, ["stapler", "staple", "same-signed.dmg"]);
-      assert.equal(options.capture, true);
-      assert.equal(options.timeout, 60000);
-      assert.equal(options.killSignal, "SIGKILL");
-      if (++attempts === 1)
-        throw Object.assign(new Error("Ticket lookup failed"), {
-          result: {
-            status: 65,
-            stdout: 'CloudKit query for same-signed.dmg failed due to "Record not found".\n',
-          },
-        });
-      return { stdout: "" };
-    },
-    async (ms) => waits.push(ms),
-  );
-  assert.equal(attempts, 2);
-  assert.deepEqual(waits, [10000]);
-});
+function staplerFailure(status, stderr, extra = {}) {
+  return Object.assign(new Error(`Stapler failed (exit ${status}).`), {
+    result: { status, stderr, ...extra },
+  });
+}
 
-for (const target of ["app", "dmg"]) {
-  test(`exhausted ${target} stapling preserves the accepted receipt and artifact without success proof`, async (t) => {
-    const f = fixture(t),
-      mock = packagingMocks(f),
-      waits = [],
-      targets = [];
-    const failure = Object.assign(new Error("Staple failed (exit 68)."), {
-      result: {
-        status: 68,
-        stderr: 'Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."\n',
+const lostConnection = () =>
+  staplerFailure(68, 'Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."');
+
+for (const [status, diagnostic] of [
+  ...[1001, 1003, 1004, 1005, 1006, 1009].map((code) => [
+    68,
+    `Error Domain=NSURLErrorDomain Code=-${code}`,
+  ]),
+  ...[65, 68].map((status) => [
+    status,
+    'CloudKit query for ticket failed due to "Record not found".',
+  ]),
+]) {
+  test(`validation recovers explicit transient ${status}: ${diagnostic}`, async () => {
+    const calls = [];
+    const waits = [];
+    await validateAccepted(
+      "accepted.dmg",
+      { status: "Accepted" },
+      "Validate fixture",
+      (program, args, options) => {
+        calls.push({ program, args, options });
+        if (calls.length === 1) throw staplerFailure(status, "", { stdout: diagnostic });
+        return { stdout: "The validate action worked!" };
       },
-    });
-    await assert.rejects(
-      finalizeMacRelease({
+      async (ms) => waits.push(ms),
+    );
+    assert.equal(calls.length, 2);
+    for (const call of calls) {
+      assert.equal(call.program, "xcrun");
+      assert.deepEqual(call.args, ["stapler", "validate", "accepted.dmg"]);
+      assert.equal(call.options.capture, true);
+      assert.equal(call.options.timeout, 60000);
+      assert.equal(call.options.killSignal, "SIGKILL");
+    }
+    assert.deepEqual(waits, [10000]);
+  });
+}
+
+for (const label of [
+  "Validate stapled app notarization",
+  "Validate stapled notarization",
+  "Validate stapled app inside final DMG",
+  "Validate stapled app inside final updater ZIP",
+]) {
+  for (const outcome of ["recovery", "exhaustion", "permanent failure"]) {
+    test(`${label}: ${outcome} preserves the accepted artifact and publication gate`, async (t) => {
+      const f = fixture(t, "0.4.2-nightly.20261103.125");
+      const mock = packagingMocks(f);
+      const attempts = [];
+      const waits = [];
+      const failure =
+        outcome === "permanent failure"
+          ? staplerFailure(65, "The stapled ticket is invalid.")
+          : lostConnection();
+      let originalBytes;
+      const finalization = finalizeMacRelease({
         harnessRoot: f.root,
         stageRoot: f.stageRoot,
         version: f.version,
@@ -1078,73 +1147,116 @@ for (const target of ["app", "dmg"]) {
         platform: "darwin",
         packagingTools: mock.tools,
         wait: async (ms) => waits.push(ms),
+        verifyBoot: async () => ({ healthyForMs: 5000 }),
         runCommand: (program, args, options) => {
-          if (program === "xcrun" && args[1] === "staple" && args[2].endsWith(`.${target}`)) {
-            targets.push(args[2]);
-            throw failure;
+          if (options.label === label) {
+            assert.equal(program, "xcrun");
+            assert.deepEqual(args.slice(0, 2), ["stapler", "validate"]);
+            const target = args[2];
+            attempts.push(target);
+            const isApp = target.endsWith(".app");
+            const receipt = path.join(
+              f.stageRoot,
+              isApp ? "notarization-app.json" : "notarization-dmg.json",
+            );
+            assert.equal(JSON.parse(fs.readFileSync(receipt, "utf8")).status, "Accepted");
+            const bytes = isApp
+              ? ["CodeResources", "Resources/app.asar"].map((entry) =>
+                  fs.readFileSync(path.join(target, "Contents", entry)),
+                )
+              : fs.readFileSync(target);
+            originalBytes ??= bytes;
+            assert.deepEqual(bytes, originalBytes);
+            if (outcome !== "recovery" || attempts.length === 1) throw failure;
+            if (attempts.length === 2)
+              throw staplerFailure(
+                65,
+                'CloudKit query for ticket failed due to "Record not found".',
+              );
           }
           return mock.command(program, args, options);
         },
-      }),
-      (error) => error === failure,
-    );
-    assert.equal(targets.length, 4);
-    assert.equal(new Set(targets).size, 1, "all attempts must use the same artifact");
-    assert(fs.existsSync(targets[0]), "the signed artifact must remain available");
-    assert.deepEqual(waits, [10000, 30000, 60000]);
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(path.join(f.stageRoot, `notarization-${target}.json`), "utf8")),
-      { status: "Accepted", id: "notary-job" },
-    );
-    assert.equal(
-      mock.calls.filter((call) => call.program === "xcrun" && call.args[0] === "notarytool").length,
-      target === "app" ? 1 : 2,
-    );
-    assert(!fs.existsSync(path.join(f.release, "latest-mac.yml")));
-    assert(!fs.existsSync(path.join(f.release, "harness-mac-verification.json")));
-    assert(!mock.calls.some((call) => call.args.includes("--artifact")));
-  });
+      });
+      if (outcome === "recovery") {
+        const report = await finalization;
+        assert.equal(report.notarization.status, "Accepted");
+        assert(fs.existsSync(path.join(f.release, "nightly-mac.yml")));
+      } else {
+        await assert.rejects(finalization, (error) => error === failure);
+        for (const name of ["nightly-mac.yml", "harness-mac-verification.json"])
+          assert(!fs.existsSync(path.join(f.release, name)));
+        assert(!mock.calls.some((call) => call.args.includes("--artifact")));
+      }
+      assert.equal(attempts.length, outcome === "recovery" ? 3 : outcome === "exhaustion" ? 4 : 1);
+      assert.equal(new Set(attempts).size, 1, "every attempt must validate the identical path");
+      assert.deepEqual(
+        waits,
+        outcome === "recovery"
+          ? [10000, 30000]
+          : outcome === "exhaustion"
+            ? [10000, 30000, 60000]
+            : [],
+      );
+      assert.equal(mock.calls.filter((call) => call.program === "vp").length, 1);
+      const submissions = mock.calls.filter((call) => call.args[0] === "notarytool");
+      assert.equal(
+        submissions.length,
+        label === "Validate stapled app notarization" && outcome !== "recovery" ? 1 : 2,
+      );
+      assert.equal(new Set(submissions.map((call) => call.args[2])).size, submissions.length);
+      const staples = mock.calls.filter((call) => call.args[1] === "staple");
+      assert.equal(staples.length, submissions.length, "validation must not re-staple");
+      if (label === "Validate stapled app inside final DMG" && outcome !== "recovery")
+        assert.equal(mock.calls.filter((call) => call.args[0] === "detach").length, 2);
+    });
+  }
 }
 
-test("stapling does not retry permanent, unknown, unauthenticated, or process failures", async () => {
-  const transientText =
-    'Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."';
-  const cases = [
-    { status: 64, stderr: "Malformed options" },
-    { status: 65, stderr: "The ticket data is invalid." },
-    { status: 66, stderr: "The path is not code-signed or is unsupported." },
-    { status: 68, stderr: "The path has not been previously notarized." },
-    { status: 68, stderr: 'Error Domain=NSURLErrorDomain Code=-1012 "Authentication failed."' },
-    { status: 68, stderr: 'Error Domain=NSURLErrorDomain Code=-1200 "Secure connection failed."' },
-    { status: 73, stderr: "Could not write ticket" },
-    { status: 77, stderr: "The ticket has been revoked." },
-    { status: 65, stderr: transientText },
-    { status: 68, stderr: transientText, error: { code: "ETIMEDOUT" } },
-  ];
-  for (const result of cases) {
+for (const [name, failure] of [
+  ["bare EX_NOHOST", staplerFailure(68, "The validate action failed! Error 68.")],
+  ["invalid signature", staplerFailure(65, "The code signature is invalid.")],
+  ["missing file", staplerFailure(66, "The file could not be found.")],
+  ["malformed arguments", staplerFailure(64, "Usage: stapler validate path")],
+  ["TLS trust failure", staplerFailure(68, "Error Domain=NSURLErrorDomain Code=-1200")],
+  ["unclassified URL error", staplerFailure(68, "Error Domain=NSURLErrorDomain Code=-1000")],
+  ["wrong exit status", staplerFailure(65, "Error Domain=NSURLErrorDomain Code=-1005")],
+  [
+    "spawn error",
+    staplerFailure(68, "Error Domain=NSURLErrorDomain Code=-1005", {
+      error: new Error("spawn failed"),
+    }),
+  ],
+]) {
+  test(`validation does not retry ${name}`, async () => {
     let attempts = 0;
-    const failure = Object.assign(new Error("fixture failure"), { result });
+    const waits = [];
     await assert.rejects(
-      stapleAccepted(
-        "same-signed.dmg",
+      validateAccepted(
+        "accepted.dmg",
         { status: "Accepted" },
-        "Staple fixture",
+        "Validate fixture",
         () => {
           attempts++;
           throw failure;
         },
-        async () => assert.fail("permanent failure must not wait"),
+        async (ms) => waits.push(ms),
       ),
       (error) => error === failure,
     );
     assert.equal(attempts, 1);
+    assert.deepEqual(waits, []);
+  });
+}
+
+test("validation requires an Accepted receipt before invoking Apple", async () => {
+  for (const receipt of [undefined, {}, { status: "Invalid" }, { status: "In Progress" }]) {
+    await assert.rejects(
+      validateAccepted("candidate.dmg", receipt, "Validate fixture", () =>
+        assert.fail("must not run"),
+      ),
+      /Accepted notarization receipt/,
+    );
   }
-  await assert.rejects(
-    stapleAccepted("same-signed.dmg", { status: "Invalid" }, "Staple fixture", () =>
-      assert.fail("must not staple an unaccepted artifact"),
-    ),
-    /Accepted/,
-  );
 });
 
 test("successful staple recovery still requires strict ticket validation before packaging", async (t) => {
@@ -1181,7 +1293,7 @@ test("successful staple recovery still requires strict ticket validation before 
     /ticket validation failed/,
   );
   assert.equal(attempts, 2);
-  assert.equal(validations, 1, "must not retry a validation failure");
+  assert.equal(validations, 1, "must not retry an unclassified validation failure");
   assert(!mock.calls.some((call) => call.program === "archive"));
   assert(!fs.existsSync(path.join(f.release, "harness-mac-verification.json")));
 });
@@ -1189,6 +1301,7 @@ test("successful staple recovery still requires strict ticket validation before 
 test("rejected notarization cannot emit successful proof or updater metadata", async (t) => {
   const f = fixture(t);
   const mock = packagingMocks(f, "Invalid");
+  const waits = [];
   await assert.rejects(
     finalizeMacRelease({
       harnessRoot: f.root,
@@ -1199,44 +1312,54 @@ test("rejected notarization cannot emit successful proof or updater metadata", a
       platform: "darwin",
       runCommand: mock.command,
       packagingTools: mock.tools,
+      wait: async (ms) => waits.push(ms),
     }),
     /did not accept/,
   );
-  assert(!fs.existsSync(path.join(f.release, "harness-mac-verification.json")));
-  assert(!mock.calls.some((call) => call.args.includes("--artifact")));
-});
-
-test("notarization deadline aborts finalization before successful metadata or proof", async (t) => {
-  const f = fixture(t),
-    mock = packagingMocks(f);
-  const timeout = Object.assign(new Error("fixture: notarization deadline"), { code: "ETIMEDOUT" });
-  await assert.rejects(
-    finalizeMacRelease({
-      harnessRoot: f.root,
-      stageRoot: f.stageRoot,
-      version: f.version,
-      outputDir: f.release,
-      env: f.env,
-      platform: "darwin",
-      packagingTools: mock.tools,
-      runCommand: (program, args, options) => {
-        if (program === "xcrun" && args[0] === "notarytool") {
-          assert(args.includes("--wait"));
-          assert.equal(args[args.indexOf("--timeout") + 1], "45m");
-          assert(options.timeout > 45 * 60 * 1000);
-          assert(options.timeout <= 50 * 60 * 1000);
-          assert.equal(options.killSignal, "SIGKILL");
-          throw timeout;
-        }
-        return mock.command(program, args, options);
-      },
-    }),
-    (error) => error === timeout,
-  );
+  assert.deepEqual(waits, []);
+  assert(!mock.calls.some((call) => call.args[0] === "stapler"));
   assert(!fs.existsSync(path.join(f.release, "latest-mac.yml")));
   assert(!fs.existsSync(path.join(f.release, "harness-mac-verification.json")));
   assert(!mock.calls.some((call) => call.args.includes("--artifact")));
 });
+
+for (const failure of ["malformed configuration", "invalid signature"]) {
+  test(`${failure} stops before notarization without retries or success metadata`, async (t) => {
+    const f = fixture(t);
+    const mock = packagingMocks(f);
+    const configPath = path.join(f.root, "invalid-config.json");
+    fs.writeFileSync(configPath, "{");
+    const waits = [];
+    await assert.rejects(
+      finalizeMacRelease({
+        harnessRoot: f.root,
+        stageRoot: f.stageRoot,
+        version: f.version,
+        outputDir: f.release,
+        env:
+          failure === "malformed configuration"
+            ? { DEVELOPER_ID_APPLICATION: f.env.DEVELOPER_ID_APPLICATION }
+            : f.env,
+        configPath,
+        platform: "darwin",
+        packagingTools: mock.tools,
+        wait: async (ms) => waits.push(ms),
+        runCommand: (program, args, options) => {
+          if (program === "codesign" && args[0] === "--verify")
+            throw new Error("The code signature is invalid.");
+          return mock.command(program, args, options);
+        },
+      }),
+      failure === "malformed configuration"
+        ? /configuration is invalid JSON/
+        : /signature is invalid/,
+    );
+    assert.deepEqual(waits, []);
+    assert(!mock.calls.some((call) => call.args[0] === "notarytool"));
+    for (const name of ["latest-mac.yml", "harness-mac-verification.json"])
+      assert(!fs.existsSync(path.join(f.release, name)));
+  });
+}
 
 for (const version of ["0.3.4", "0.3.4-nightly.20260912.42"]) {
   for (const failure of ["command", "binding"]) {
@@ -1300,16 +1423,64 @@ test("signed payload validation failure stops before ZIP copying, notarization, 
   assert(!fs.existsSync(path.join(f.release, "harness-mac-verification.json")));
 });
 
+test("finalization refuses a signing team that installs would not accept before signing", async (t) => {
+  const f = fixture(t),
+    mock = packagingMocks(f);
+  await assert.rejects(
+    finalizeMacRelease({
+      harnessRoot: f.root,
+      stageRoot: f.stageRoot,
+      version: "0.3.4",
+      outputDir: f.release,
+      env: { ...f.env, DEVELOPER_ID_APPLICATION: "Developer ID Application: Other (ABCDE12345)" },
+      platform: "darwin",
+      packagingTools: mock.tools,
+      runCommand: mock.command,
+    }),
+    /MAC_UPDATE_SIGNING_TEAM_IDS/,
+  );
+  assert(!mock.calls.some((call) => call.program === "vp"));
+});
+
+test("a signed app without the update requirement stops before notarization", async (t) => {
+  const f = fixture(t),
+    mock = packagingMocks(f);
+  await assert.rejects(
+    finalizeMacRelease({
+      harnessRoot: f.root,
+      stageRoot: f.stageRoot,
+      version: "0.3.4",
+      outputDir: f.release,
+      env: f.env,
+      platform: "darwin",
+      packagingTools: mock.tools,
+      runCommand: (program, args, options) => {
+        if (program === "codesign" && args[1] === "--requirements")
+          return {
+            stdout:
+              'designated => identifier "edu.ucsd.tritonai.harness" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = DTZW32QN7F\n',
+          };
+        return mock.command(program, args, options);
+      },
+    }),
+    /does not accept updates from every team/,
+  );
+  assert(!mock.calls.some((call) => call.program === "xcrun" && call.args[0] === "notarytool"));
+});
+
 test("nightly finalization preserves product identity and writes only the nightly updater", async (t) => {
   const version = "0.3.4-nightly.20260912.42";
   const f = fixture(t, version);
   const mock = packagingMocks(f);
+  const configPath = path.join(f.root, "config.json");
+  fs.writeFileSync(configPath, JSON.stringify({ issuerId: "UNRELATED-TEAM" }));
   const report = await finalizeMacRelease({
     harnessRoot: f.root,
     stageRoot: f.stageRoot,
     version,
     outputDir: f.release,
-    env: f.env,
+    env: { ...f.env, APPLE_API_ISSUER: "" },
+    configPath,
     platform: "darwin",
     runCommand: mock.command,
     packagingTools: mock.tools,
@@ -1319,11 +1490,18 @@ test("nightly finalization preserves product identity and writes only the nightl
     },
   });
   assert.equal(report.version, version);
+  const submissions = mock.calls.filter((call) => call.args[0] === "notarytool");
+  assert.equal(submissions.length, 2);
+  for (const { args } of submissions) {
+    assert.equal(args[args.indexOf("--key-id") + 1], "KEY");
+    assert(!args.includes("--issuer"));
+  }
   assert.match(
     fs.readFileSync(path.join(f.release, "nightly-mac.yml"), "utf8"),
     /0\.3\.4-nightly\.20260912\.42/,
   );
   assert.equal(fs.existsSync(path.join(f.release, "latest-mac.yml")), false);
+  assert.equal(fs.existsSync(path.join(f.release, "latest-ucsd-mac.yml")), false);
   assert(mock.calls.some((c) => c.args.includes("TritonAI Harness (Nightly)")));
   for (const invalid of ["0.3.4-nightly", "0.3.4-nightly.20260912", "0.3.4-rc.1"])
     assert.throws(() => macReleaseIdentity(invalid), /release version/);

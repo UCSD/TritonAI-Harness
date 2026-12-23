@@ -1,0 +1,37 @@
+# Team memory and skills
+
+Teams joins three owners that must not trust each other's cached answers: the campus account
+service (who belongs to a team), SharePoint through Microsoft Graph (the files), and this
+environment (which local projects are linked). The rules below hold across all of them.
+
+## Access
+
+- A project link is local metadata, not a permission. Every operation rechecks the campus identity,
+  membership, role, and the exact storage folder recorded with the link.
+- Only a definite answer ends access: signed out, another account, not a member, archived, or the
+  folder refused. When a check can't complete, reads and copies stay as they are and sends fail.
+- Team text in a message is issued by the server and bound to that message. It is rechecked right
+  before each provider or model request, because a queued message can outlive its sender's access.
+  Text derived from such a message, such as a side chat digest or a generated title, needs the same
+  check or must leave the message out.
+- Team content is never written into workspaces, provider homes, or installed skills. A skill
+  reaches an agent only as message text, in a project where that sender approved that exact version.
+
+## Daily memory
+
+- Only this device writes its own daily file. Only work in linked projects, done after the link
+  began sharing and in threads still shared, reaches the summarizing model.
+- The local record keeps the text last published for each thread. Unlinking a project keeps
+  published text and never adds to it; choosing Don't share removes it. Unpublished text from a
+  thread that no longer qualifies is dropped for good, even if the thread qualifies again.
+- When access ends, the record is cleared and published files stay with the team. Signing out keeps
+  the record unused until the same account returns; another account never reads or writes with it.
+- A new file is reserved empty and memory is written only with `If-Match`. Otherwise a write whose
+  answer was lost could recreate a file that was removed.
+
+## Local copies
+
+- Copies are read-only and never sync to OneDrive. Team work holds its own lock, so a slow team
+  folder can't delay personal memory and a slow summary can't delay a withdrawal.
+- Daily memory grows by a file per member each day, so a pass lists recent months plus older months
+  that a member's change marker reports. A month that wasn't listed is unknown, not deleted.

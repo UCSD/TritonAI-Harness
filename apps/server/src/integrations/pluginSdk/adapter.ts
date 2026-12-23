@@ -24,6 +24,7 @@ import type * as SchemaIssue from "effect/SchemaIssue";
 import type * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import {
   IntegrationProviderPublicError,
+  validateProviderStatus,
   type IntegrationInvocationContext,
   type IntegrationLifecycleContext,
   type IntegrationPackage,
@@ -39,6 +40,8 @@ import {
 
 interface PluginSdkOperationContext {
   readonly signal: AbortSignal;
+  /** Level 3: the selected service environment, for plugins that declare environments. */
+  readonly serviceEnvironment?: string;
 }
 
 interface PluginSdkLifecycleContext extends PluginSdkOperationContext {
@@ -58,7 +61,9 @@ interface PluginSdkSecretStore {
 
 interface PluginSdkProvider {
   readonly id: string;
-  status(context: PluginSdkOperationContext): Promise<IntegrationProviderStatus>;
+  status(
+    context: PluginSdkOperationContext & { readonly includeToolAvailability: true },
+  ): Promise<IntegrationProviderStatus>;
   prepare?(context: PluginSdkLifecycleContext): Promise<void>;
   connect?(
     capabilities: ReadonlyArray<string>,
@@ -84,6 +89,7 @@ interface PluginSdkModule {
 
 const DEFAULT_ADMISSION_TIMEOUT_MS = 5_000;
 
+// @effect-diagnostics-next-line extendsNativeError:off -- This error is part of the Promise-based plugin API.
 export class PluginSdkQuarantineError extends Error {
   constructor(cause?: unknown) {
     super("A plugin SDK provider was quarantined.", cause === undefined ? undefined : { cause });
@@ -103,12 +109,10 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-// Agents see these issues verbatim, so they must never carry submitted values. Ajv messages and
-// the params read below come from the schema; instance paths and `additionalProperties` params
-// may name submitted property keys, which the formatter caps. That holds only for the Ajv
-// configuration in compileJsonSchema: discriminator and `$data` stay disabled, no custom keywords
-// or formats are added, and strict mode rejects unknown formats at compile time. Other params,
-// such as `propertyNames`' submitted `propertyName`, are never read.
+// Never include submitted values in agent-visible validation errors. Cap property keys
+// from paths/additionalProperties; ignore value-bearing params such as propertyName.
+// This assumes compileJsonSchema disables discriminator/$data/custom keywords/formats
+// and strict mode rejects unknown formats.
 function pluginSchemaIssue(error: ErrorObject): SchemaIssue.Issue {
   const path = error.instancePath
     .split("/")
@@ -179,34 +183,22 @@ function compileJsonSchema(schema: PluginJsonSchema): Schema.Decoder<unknown> {
 const decodeConnectResult = Schema.decodeUnknownPromise(IntegrationConnectResult);
 const decodePollResult = Schema.decodeUnknownPromise(IntegrationProviderPollResult);
 
-function validateStatusResult(value: unknown): IntegrationProviderStatus {
+function validateStatusResult(
+  value: unknown,
+  tools: ReadonlyArray<IntegrationProviderTool>,
+): IntegrationProviderStatus {
   const status = validateJsonValue(value, "Plugin SDK status");
-  if (!isRecord(status) || Object.keys(status).length !== 4) {
-    throw new Error("Plugin SDK status is invalid.");
-  }
-  const accountLabel =
-    typeof status.accountLabel === "string" ? status.accountLabel.trim() : status.accountLabel;
-  const message = typeof status.message === "string" ? status.message.trim() : status.message;
   if (
-    typeof status.state !== "string" ||
-    !["not_connected", "connecting", "connected", "error"].includes(status.state) ||
-    (accountLabel !== null && (typeof accountLabel !== "string" || accountLabel.length === 0)) ||
-    !Array.isArray(status.grantedCapabilities) ||
-    status.grantedCapabilities.some(
-      (capability) => typeof capability !== "string" || capability.trim().length === 0,
-    ) ||
-    (message !== null && (typeof message !== "string" || message.length === 0))
+    !isRecord(status) ||
+    Object.keys(status).length !== (Object.hasOwn(status, "unavailableTools") ? 5 : 4)
   ) {
     throw new Error("Plugin SDK status is invalid.");
   }
-  return {
-    state: status.state as IntegrationProviderStatus["state"],
-    accountLabel: accountLabel as string | null,
-    grantedCapabilities: [
-      ...new Set(status.grantedCapabilities.map((capability) => capability.trim())),
-    ],
-    message: message as string | null,
-  };
+  try {
+    return validateProviderStatus(status, tools);
+  } catch {
+    throw new Error("Plugin SDK status is invalid.");
+  }
 }
 
 function validateVoidResult(value: unknown): void {
@@ -248,12 +240,28 @@ function beginCommit(
       : Promise.reject(new Error("The host did not admit an external commit."));
 }
 
+function serviceEnvironment(context: IntegrationInvocationContext | undefined): {
+  readonly serviceEnvironment?: string;
+} {
+  return context?.serviceEnvironment === undefined
+    ? {}
+    : { serviceEnvironment: context.serviceEnvironment };
+}
+
+function operationContext(
+  context: IntegrationInvocationContext | undefined,
+): PluginSdkOperationContext {
+  return {
+    signal: context?.signal ?? new AbortController().signal,
+    ...serviceEnvironment(context),
+  };
+}
+
 function lifecycleContext(
   context: IntegrationLifecycleContext | undefined,
 ): PluginSdkLifecycleContext {
-  const controller = new AbortController();
   return {
-    signal: context?.signal ?? controller.signal,
+    ...operationContext(context),
     beginCommit: beginCommit(context),
   };
 }
@@ -261,12 +269,23 @@ function lifecycleContext(
 function invocationContext(
   context: IntegrationInvocationContext | undefined,
 ): PluginSdkInvocationContext {
-  const controller = new AbortController();
   return {
-    signal: context?.signal ?? controller.signal,
+    ...operationContext(context),
     writeApproved: context?.writeApproved === true,
     beginCommit: beginCommit(context),
   };
+}
+
+/**
+ * A plugin failure whose details say `committed: false` is the plugin proving the external
+ * service refused the change (for example a permission or validation refusal). Harness then
+ * reports a refusal instead of asking the agent to check an unknown outcome.
+ * Unknown outcomes never qualify.
+ */
+function provesNothingChanged(error: Record<string, unknown>): boolean {
+  return (
+    error._tag === "PluginFailure" && isRecord(error.details) && error.details.committed === false
+  );
 }
 
 async function invokeBoundary<A>(
@@ -280,10 +299,11 @@ async function invokeBoundary<A>(
       isRecord(error) &&
       (error._tag === "PluginFailure" || error._tag === "ExternalCommitOutcomeUnknown") &&
       typeof error.message === "string" &&
-      error.message.trim() &&
-      error.message.length <= 1_024
+      error.message.trim()
     ) {
-      throw new IntegrationProviderPublicError(error.message);
+      throw new IntegrationProviderPublicError(error.message, {
+        unchanged: provesNothingChanged(error),
+      });
     }
     throw error;
   }
@@ -298,8 +318,8 @@ function adaptProvider(
     tools,
     status: (context) =>
       invokeBoundary(
-        () => provider.status({ signal: context?.signal ?? new AbortController().signal }),
-        validateStatusResult,
+        () => provider.status({ ...operationContext(context), includeToolAvailability: true }),
+        (value) => validateStatusResult(value, tools),
       ),
     ...(provider.prepare
       ? {
@@ -422,15 +442,13 @@ async function importPluginModule(moduleUrl: string, timeoutMs: number): Promise
   });
 }
 
-async function closeRejectedProvider(value: unknown, timeoutMs: number): Promise<void> {
+export async function closeRejectedProvider(value: unknown, timeoutMs: number): Promise<void> {
   try {
     if (!isRecord(value)) return;
     const close = value.close;
     if (typeof close !== "function") return;
-    const result = close.call(value) as unknown;
-    await Effect.runPromise(
-      Effect.promise(() => Promise.resolve(result)).pipe(Effect.timeoutOption(timeoutMs)),
-    );
+    const result = Promise.resolve(close.call(value) as unknown).catch(() => undefined);
+    await Effect.runPromise(Effect.promise(() => result).pipe(Effect.timeoutOption(timeoutMs)));
   } catch {
     // Admission already failed. Cleanup is bounded and best-effort before quarantine.
   }
@@ -462,10 +480,10 @@ export async function loadPluginSdkIntegration(input: {
     }
 
     const configurationSchema = compileJsonSchema(artifact.sdkManifest.configurationSchema);
-    const configuration = await Schema.decodeUnknownPromise(configurationSchema)(
-      input.configuration,
-      { errors: "all", onExcessProperty: "error" },
-    );
+    const configuration = await Schema.decodePromise(configurationSchema)(input.configuration, {
+      errors: "all",
+      onExcessProperty: "error",
+    });
     if (!isRecord(configuration)) {
       throw new Error("Plugin SDK configuration must decode to an object.");
     }
@@ -489,8 +507,11 @@ export async function loadPluginSdkIntegration(input: {
       configuration: configuration as JsonObject,
     });
     if (isPromiseLike(created)) {
-      void Promise.resolve(created).catch(() => undefined);
+      const pending = created;
       created = undefined;
+      void Promise.resolve(pending)
+        .then((resolved) => closeRejectedProvider(resolved, admissionTimeoutMs))
+        .catch(() => undefined);
       throw new Error("Invalid provider factory.");
     }
     if (!isRecord(created)) throw new Error("Invalid provider factory.");

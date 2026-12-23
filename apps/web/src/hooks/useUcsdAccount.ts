@@ -82,10 +82,12 @@ export function useUcsdAccount(environmentId: EnvironmentId): AccountLoginState 
     },
   });
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Activate the account controller only while its environment connection is mounted.
   useEffect(() => {
     if (preparedConnection._tag === "None") return;
     return controller.activate();
   }, [controller, preparedConnection]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Recheck the external sign-in when the browser regains focus or another view changes the account.
   useEffect(() => {
     const checkOnReturn = () => {
       void controller.check();
@@ -108,6 +110,7 @@ export function useUcsdAccount(environmentId: EnvironmentId): AccountLoginState 
   const identity = state.account?.profile
     ? `${state.account.profile.issuer}:${state.account.profile.subject}`
     : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconcile the persisted team drafts and other account views with the account the server reports.
   useEffect(() => {
     if (accountStatus === undefined) return;
     // Unsent team memory and skills belong to the account that added them; sign-out or a switch

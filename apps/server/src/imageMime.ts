@@ -42,7 +42,7 @@ function isBase64Char(code: number): boolean {
 }
 
 function isBase64Whitespace(code: number): boolean {
-  return code === 0x0d || code === 0x0a || code === 0x20;
+  return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
 }
 
 const MAX_BASE64_DATA_URL_CHARS = 15_000_000;
@@ -102,8 +102,7 @@ export function parseBase64DataUrl(
   if (base64.length === 0 || base64.length % 4 !== 0) return null;
   const firstPad = base64.indexOf("=");
   if (firstPad !== -1) {
-    // '=' is only valid as one or two trailing padding characters; Node's
-    // decoder would otherwise silently truncate at the first '='.
+    // Node silently truncates at the first =; allow only one or two trailing padding characters.
     if (base64.length - firstPad > 2) return null;
     for (let index = firstPad; index < base64.length; index += 1) {
       if (base64.charCodeAt(index) !== 0x3d) return null;

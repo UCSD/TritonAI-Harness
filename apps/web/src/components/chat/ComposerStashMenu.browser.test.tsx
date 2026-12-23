@@ -64,8 +64,6 @@ function Composer({ dialog = false }: { dialog?: boolean }) {
 
 const editor = () => page.getByRole("textbox", { name: "Message" });
 const stash = () => page.getByRole("list", { name: "Stashed prompts" });
-const restore = (prompt: string) =>
-  page.getByRole("button", { name: `Restore stashed prompt: ${prompt}` });
 const press = (keys: string) => userEvent.keyboard(keys);
 const focus = (element: Element) => act(async () => (element as HTMLElement).focus());
 
@@ -111,28 +109,29 @@ it("leaves dialog, unrelated input and question button shortcuts alone while the
   await expect.element(editor()).toHaveValue("Unsent draft");
 });
 
-it("navigates, deletes and restores stashed prompts from the composer and drawer", async () => {
-  await using _screen = await render(<Composer />);
-  await focus(restore("first prompt").element());
-  await press("{ArrowDown}");
-  await expect.element(restore("second prompt")).toHaveFocus();
-  await press("{ArrowUp}");
-  await expect.element(restore("first prompt")).toHaveFocus();
+it("leaves IME composition keys in the composer alone while the stash is open", async () => {
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ["ArrowDown", "Enter", "Escape"]) {
+      await using _screen = await render(<Composer />);
+      const textarea = editor().element();
+      await focus(textarea);
+      const event = new KeyboardEvent("keydown", {
+        key,
+        ...composing,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        textarea.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented, `${key} ${JSON.stringify(composing)}`).toBe(false);
+      await expect.element(stash()).toBeInTheDocument();
+      await expect.element(editor()).toHaveValue("Unsent draft");
+    }
+  }
 
-  await press("{Control>}{Backspace}{/Control}");
-  await expect.element(restore("first prompt")).not.toBeInTheDocument();
-  expect(stash().element().textContent).toContain("second prompt");
-  await expect.element(editor()).toHaveValue("Unsent draft");
-  expect(document.activeElement).toBe(document.body);
-
-  await press("{Escape}");
-  await expect.element(stash()).not.toBeInTheDocument();
-
-  await userEvent.click(page.getByRole("button", { name: "Open stash" }));
-  await expect.element(restore("first prompt")).not.toBeInTheDocument();
-  expect(stash().element().textContent).toContain("second prompt");
+  await using _control = await render(<Composer />);
   await focus(editor().element());
-  await press("{ArrowDown}{Enter}");
-  await expect.element(editor()).toHaveValue("second prompt");
-  await expect.element(stash()).not.toBeInTheDocument();
+  await press("{Enter}");
+  await expect.element(editor()).toHaveValue("first prompt");
 });

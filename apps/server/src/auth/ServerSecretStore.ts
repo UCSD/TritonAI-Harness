@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as SecretEnvelope from "@t3tools/shared/secretEnvelope";
 import { Platform as HostProcessPlatform } from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as Crypto from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Encoding from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +14,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { routineSpan } from "@t3tools/shared/observability";
+
 import * as ServerConfig from "../config.ts";
 import { acquireSqliteProcessLock, releaseSqliteProcessLock } from "./SqliteProcessLock.ts";
 
@@ -32,6 +34,17 @@ export class SecretStoreSecureError extends Schema.TaggedError<SecretStoreSecure
 ) {
   override get message(): string {
     return `Failed to secure ${this.resource}.`;
+  }
+}
+
+export class SecretStoreNameError extends Schema.TaggedError<SecretStoreNameError>()(
+  "SecretStoreNameError",
+  {
+    resource: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Refused ${this.resource}: a secret name cannot contain a path separator.`;
   }
 }
 
@@ -156,6 +169,7 @@ export class SecretStoreLockTimeoutError extends Schema.TaggedError<SecretStoreL
 
 export const SecretStoreError = Schema.Union([
   SecretStoreSecureError,
+  SecretStoreNameError,
   SecretStoreReadError,
   SecretStoreTemporaryPathError,
   SecretStorePersistError,
@@ -312,9 +326,11 @@ const decodeEnvelope = (
       }),
   });
 
-/** @public Service construction is part of the canonical Effect module API. */
+/**
+ * @public
+ */
 export const make = Effect.gen(function* () {
-  const crypto = yield* Crypto.Crypto;
+  const crypto = yield* Crypto.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcessPlatform;
   const path = yield* Path.Path;
@@ -345,6 +361,12 @@ export const make = Effect.gen(function* () {
   );
 
   const resolveSecretPath = (name: string) => path.join(serverConfig.secretsDir, `${name}.bin`);
+  // Some names carry text from outside the server; one with a separator would leave the directory.
+  // Every public operation checks the name before deriving the secret or lock path from it.
+  const validateSecretName = (name: string): Effect.Effect<void, SecretStoreNameError> =>
+    /[/\\\0]/.test(name)
+      ? Effect.fail(new SecretStoreNameError({ resource: `secret ${JSON.stringify(name)}` }))
+      : Effect.void;
   const syncDirectory = (directoryPath: string) =>
     hostPlatform === "win32"
       ? Effect.void
@@ -427,7 +449,7 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               )}\n`;
-              const uuid = yield* crypto.randomUUIDv4().pipe(
+              const uuid = yield* crypto.uuidV4().pipe(
                 Effect.mapError(
                   (cause) =>
                     new SecretStoreTemporaryPathError({
@@ -517,7 +539,7 @@ export const make = Effect.gen(function* () {
     const secretPath = resolveSecretPath(name);
     return Effect.gen(function* () {
       const envelope = yield* encodeEnvelope(name, value, keys[0]);
-      const uuid = yield* crypto.randomUUIDv4().pipe(
+      const uuid = yield* crypto.uuidV4().pipe(
         Effect.mapError(
           (cause) =>
             new SecretStoreTemporaryPathError({
@@ -557,9 +579,7 @@ export const make = Effect.gen(function* () {
             ? cause
             : new SecretStorePersistError({ resource: `secret ${name}`, cause }),
         ),
-        Effect.catch((cause) =>
-          fileSystem.remove(tempPath).pipe(Effect.ignore, Effect.andThen(Effect.fail(cause))),
-        ),
+        Effect.tapError(() => fileSystem.remove(tempPath).pipe(Effect.ignore)),
       );
     });
   };
@@ -579,10 +599,9 @@ export const make = Effect.gen(function* () {
               cause,
             }),
         ),
-        Effect.catch((error) =>
-          isPlatformError(error.cause) && error.cause.reason._tag === "NotFound"
-            ? Effect.succeed(Option.none<Uint8Array>())
-            : Effect.fail(error),
+        Effect.catchIf(
+          (error) => isPlatformError(error.cause) && error.cause.reason._tag === "NotFound",
+          () => Effect.succeed(Option.none<Uint8Array>()),
         ),
       );
     if (Option.isNone(storedOption)) {
@@ -628,28 +647,32 @@ export const make = Effect.gen(function* () {
     );
 
   const get: ServerSecretStore["Service"]["get"] = (name) =>
-    mutex
-      .withPermits(1)(withSecretLock(name, getUnlocked(name)))
-      .pipe(Effect.withSpan("ServerSecretStore.get"));
+    validateSecretName(name).pipe(
+      Effect.andThen(mutex.withPermits(1)(withSecretLock(name, getUnlocked(name)))),
+      Effect.withSpan("ServerSecretStore.get", { attributes: routineSpan }),
+    );
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
-    mutex
-      .withPermits(1)(
-        withSecretLock(
-          name,
-          Effect.gen(function* () {
-            yield* persistReplacing(name, Uint8Array.from(value));
-            yield* retireLegacyAuthorization(name);
-          }),
+    validateSecretName(name).pipe(
+      Effect.andThen(
+        mutex.withPermits(1)(
+          withSecretLock(
+            name,
+            Effect.gen(function* () {
+              yield* persistReplacing(name, Uint8Array.from(value));
+              yield* retireLegacyAuthorization(name);
+            }),
+          ),
         ),
-      )
-      .pipe(Effect.withSpan("ServerSecretStore.set"));
+      ),
+      Effect.withSpan("ServerSecretStore.set"),
+    );
 
   const createUnlocked: ServerSecretStore["Service"]["create"] = (name, value) => {
     const secretPath = resolveSecretPath(name);
     return Effect.gen(function* () {
       const envelope = yield* encodeEnvelope(name, value, keys[0]);
-      const uuid = yield* crypto.randomUUIDv4().pipe(
+      const uuid = yield* crypto.uuidV4().pipe(
         Effect.mapError(
           (cause) =>
             new SecretStoreTemporaryPathError({
@@ -699,77 +722,89 @@ export const make = Effect.gen(function* () {
   };
 
   const create: ServerSecretStore["Service"]["create"] = (name, value) =>
-    mutex.withPermits(1)(
-      withSecretLock(
-        name,
-        Effect.gen(function* () {
-          yield* createUnlocked(name, Uint8Array.from(value));
-          yield* retireLegacyAuthorization(name);
-        }),
+    validateSecretName(name).pipe(
+      Effect.andThen(
+        mutex.withPermits(1)(
+          withSecretLock(
+            name,
+            Effect.gen(function* () {
+              yield* createUnlocked(name, Uint8Array.from(value));
+              yield* retireLegacyAuthorization(name);
+            }),
+          ),
+        ),
       ),
     );
 
   const getOrCreateRandom: ServerSecretStore["Service"]["getOrCreateRandom"] = (name, bytes) =>
-    mutex
-      .withPermits(1)(
-        withSecretLock(
-          name,
-          getUnlocked(name).pipe(
-            Effect.flatMap(
-              Option.match({
-                onSome: Effect.succeed,
-                onNone: () =>
-                  crypto.randomBytes(bytes).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new SecretStoreRandomGenerationError({
-                          resource: `secret ${name}`,
-                          cause,
-                        }),
-                    ),
-                    Effect.flatMap((generated) =>
-                      Effect.gen(function* () {
-                        yield* createUnlocked(name, generated);
-                        yield* retireLegacyAuthorization(name);
-                        return Uint8Array.from(generated);
-                      }).pipe(
-                        Effect.catchIf(isSecretStoreError, (error) =>
-                          isSecretAlreadyExistsError(error)
-                            ? getUnlocked(name).pipe(
-                                Effect.flatMap(
-                                  Option.match({
-                                    onSome: Effect.succeed,
-                                    onNone: () =>
-                                      Effect.fail(
-                                        new SecretStoreConcurrentReadError({
-                                          resource: `secret ${name}`,
-                                        }),
-                                      ),
-                                  }),
-                                ),
-                              )
-                            : Effect.fail(error),
+    validateSecretName(name).pipe(
+      Effect.andThen(
+        mutex.withPermits(1)(
+          withSecretLock(
+            name,
+            getUnlocked(name).pipe(
+              // Older builds could persist a 0-byte secret, which is never a usable key. The secret
+              // lock is held, so no other caller can observe the removal before the replacement.
+              Effect.filterOrElse(
+                (secret) => Option.isNone(secret) || secret.value.byteLength > 0,
+                () => removeUnlocked(name).pipe(Effect.as(Option.none<Uint8Array>())),
+              ),
+              Effect.flatMap(
+                Option.match({
+                  onSome: Effect.succeed,
+                  onNone: () =>
+                    crypto.randomBytes(bytes).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new SecretStoreRandomGenerationError({
+                            resource: `secret ${name}`,
+                            cause,
+                          }),
+                      ),
+                      Effect.flatMap((generated) =>
+                        Effect.gen(function* () {
+                          yield* createUnlocked(name, generated);
+                          yield* retireLegacyAuthorization(name);
+                          return Uint8Array.from(generated);
+                        }).pipe(
+                          Effect.catchIf(isSecretStoreError, (error) =>
+                            isSecretAlreadyExistsError(error)
+                              ? getUnlocked(name).pipe(
+                                  Effect.flatMap(
+                                    Option.match({
+                                      onSome: Effect.succeed,
+                                      onNone: () =>
+                                        Effect.fail(
+                                          new SecretStoreConcurrentReadError({
+                                            resource: `secret ${name}`,
+                                          }),
+                                        ),
+                                    }),
+                                  ),
+                                )
+                              : Effect.fail(error),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              }),
+                }),
+              ),
             ),
           ),
         ),
-      )
-      .pipe(Effect.withSpan("ServerSecretStore.getOrCreateRandom"));
+      ),
+      Effect.withSpan("ServerSecretStore.getOrCreateRandom"),
+    );
 
   const removeUnlocked: ServerSecretStore["Service"]["remove"] = (name) => {
     const secretPath = resolveSecretPath(name);
     return Effect.gen(function* () {
-      yield* fileSystem
-        .remove(secretPath)
-        .pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound" ? Effect.void : Effect.fail(cause),
-          ),
-        );
+      yield* fileSystem.remove(secretPath).pipe(
+        Effect.catchIf(
+          (cause) => cause.reason._tag === "NotFound",
+          () => Effect.void,
+        ),
+      );
       yield* syncDirectory(serverConfig.secretsDir);
     }).pipe(
       Effect.mapError(
@@ -783,17 +818,20 @@ export const make = Effect.gen(function* () {
   };
 
   const remove: ServerSecretStore["Service"]["remove"] = (name) =>
-    mutex
-      .withPermits(1)(
-        withSecretLock(
-          name,
-          Effect.gen(function* () {
-            yield* removeUnlocked(name);
-            yield* retireLegacyAuthorization(name);
-          }),
+    validateSecretName(name).pipe(
+      Effect.andThen(
+        mutex.withPermits(1)(
+          withSecretLock(
+            name,
+            Effect.gen(function* () {
+              yield* removeUnlocked(name);
+              yield* retireLegacyAuthorization(name);
+            }),
+          ),
         ),
-      )
-      .pipe(Effect.withSpan("ServerSecretStore.remove"));
+      ),
+      Effect.withSpan("ServerSecretStore.remove"),
+    );
 
   return ServerSecretStore.of({
     directory: serverConfig.secretsDir,
