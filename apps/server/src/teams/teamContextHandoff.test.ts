@@ -107,6 +107,88 @@ it.effect.each([false, true])(
     }),
 );
 
+it.effect("checks history by its item when the source message record is missing", () =>
+  Effect.gen(function* () {
+    const f = teamProjectFixture();
+    const made = yield* f.make;
+    yield* made.connect(teamA);
+    yield* made.service.execute("s", { action: "bind", teamId: teamA, projectId });
+    const reference = (yield* made.service.execute("s", {
+      action: "skill-attach",
+      projectId,
+      path: `Skills/${identityOf("alice")}/${deviceId}/${recordId}.md`,
+    })).reference!;
+    const runId = RunId.make("fork-source-run");
+    const sources = [
+      { id: "own", text: "Ordinary question.", teamReferences: [] },
+      { id: "team", text: "Confidential team question.", teamReferences: [reference.id] },
+    ].map(({ id, ...source }) => ({
+      ...source,
+      messageId: MessageId.make(`${id}-message`),
+      itemId: TurnItemId.make(`${id}-item`),
+    }));
+    for (const { messageId, text, teamReferences } of sources)
+      yield* made.service.prepareOutgoingCommand("s", {
+        type: "message.dispatch",
+        dispatchMode: { type: "queue_after_active" },
+        commandId: CommandId.make(`prepare-${messageId}`),
+        messageId,
+        threadId,
+        text,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        teamReferences,
+      });
+    delete f.roles[teamA]!.alice;
+    const messages = [
+      ...sources,
+      { itemId: TurnItemId.make("unknown-item"), text: "Unknown." },
+    ].map(({ itemId, text }) => ({
+      role: "user",
+      kind: "user_message",
+      text,
+      threadId,
+      runId,
+      itemId,
+    }));
+    const filter = yield* TeamContextHandoff.makeFilter.pipe(
+      Effect.provideService(TeamMessageGate.TeamMessageGate, made.gate),
+      Effect.provide(
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              runs: [{ id: runId, status: "completed" }],
+              messages: [],
+              turnItems: sources.map(({ itemId, messageId, text }, ordinal) => ({
+                id: itemId,
+                runId,
+                nodeId: null,
+                ordinal,
+                type: "user_message",
+                messageId,
+                text,
+              })),
+              attempts: [],
+              providerTurns: [],
+            } as never),
+        }),
+      ),
+    );
+    const [filtered] = yield* filter([
+      {
+        summaryText: "",
+        history: { messages, coverage: "Fork history", omittedItems: 0 },
+      } as unknown as OrchestrationV2ContextHandoff,
+    ]);
+    expect(filtered!.history!.messages.map((message) => message.text)).toEqual([
+      "Ordinary question.",
+    ]);
+    expect(filtered!.summaryText).toContain("Ordinary question.");
+    expect(filtered!.summaryText).not.toContain("Confidential team question.");
+  }),
+);
+
 it.effect.each([
   { runStatus: "running", rootAccepted: true, accessEnded: true },
   { runStatus: "completed", rootAccepted: true, accessEnded: true },

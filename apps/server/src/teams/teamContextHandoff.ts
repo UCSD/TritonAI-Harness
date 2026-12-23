@@ -107,14 +107,18 @@ export const makeFilter = Effect.gen(function* () {
               messages.push(message);
               continue;
             }
-            // Missing source data cannot authorize replay of an unaccepted user message.
+            // The item still names its message for the gate when the message record is missing.
+            // With neither, nothing can authorize replaying an unaccepted user message.
+            const sent =
+              original ??
+              (item?.type === "user_message" ? { id: item.messageId, text: item.text } : undefined);
             if (
-              !original ||
+              !sent ||
               (yield* Effect.result(
                 gate.verifyBeforeSend({
-                  messageId: original.id,
+                  messageId: sent.id,
                   threadId: message.threadId,
-                  text: original.text,
+                  text: sent.text,
                 }),
               ))._tag === "Failure"
             ) {
