@@ -551,4 +551,33 @@ describe("account session renewal", () => {
       }
     }),
   );
+  it.effect(
+    "preserves the stored UCSD session when relay-token returns 403, and clears it on 401",
+    () =>
+      Effect.gen(function* () {
+        let relayTokenStatus = 403;
+        const f = fixture({
+          fetch: async (input, init) => {
+            if (String(input).endsWith("/v1/connect/relay-token")) {
+              return new Response("denied", { status: relayTokenStatus });
+            }
+            return f.defaultFetch(input, init);
+          },
+        });
+        const account = yield* f.make;
+        yield* account.startLogin("a");
+        f.advance(2);
+        yield* account.pollLogin("a");
+
+        const forbidden = yield* Effect.flip(account.getConnectRelayToken("a"));
+        expect(forbidden.code).toBe("request_rejected");
+        expect(f.values.size).toBe(1);
+        expect((yield* account.getStatus("a")).status).toBe("signed-in");
+
+        relayTokenStatus = 401;
+        const unauthorized = yield* Effect.flip(account.getConnectRelayToken("a"));
+        expect(unauthorized.code).toBe("request_rejected");
+        expect(f.values.size).toBe(0);
+      }),
+  );
 });

@@ -66,23 +66,22 @@ const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
   linkState: EnvironmentCloudLinkStateResult,
   env?: Record<string, string>,
-) =>
-  Layer.mergeAll(
+) => {
+  const mcpOAuthBase = McpOAuthHttp.layer.pipe(
+    Layer.provide(McpOAuth.layer),
+    Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+    Layer.provide(Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) })),
+  );
+  const mcpOAuthLayer = env
+    ? mcpOAuthBase.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))))
+    : mcpOAuthBase;
+  return Layer.mergeAll(
     Layer.effectDiscard(
       EnvironmentAuth.EnvironmentAuth.pipe(Effect.tap((auth) => Effect.sync(() => capture(auth)))),
     ),
     HttpApiBuilder.layer(AuthTestApi).pipe(
       Layer.provide(AuthHttp.layer),
-      Layer.provide(
-        McpOAuthHttp.layer.pipe(
-          Layer.provide(McpOAuth.layer),
-          Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
-          Layer.provide(
-            Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) }),
-          ),
-          ...(env ? [Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))] : []),
-        ),
-      ),
+      Layer.provide(mcpOAuthLayer),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
@@ -97,6 +96,7 @@ const makeLayerRoutes = (
     ),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+};
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const ORIGIN = "https://box.example.ts.net";

@@ -533,11 +533,17 @@ export const make = Effect.fn("AccountService.make")(function* (
           token: credential.accessToken,
           method: "POST",
         });
-        if (response.status === 401 || response.status === 403) {
+        if (response.status === 401) {
           yield* remove(sessionId);
           return yield* error(
             "request_rejected",
             "Your UC San Diego sign-in expired. Sign in again to use TritonAI Connect.",
+          );
+        }
+        if (response.status === 403) {
+          return yield* error(
+            "request_rejected",
+            "Your UC San Diego account is not authorized to use TritonAI Connect.",
           );
         }
         if (response.status === 503) {

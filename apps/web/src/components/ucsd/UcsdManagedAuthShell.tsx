@@ -4,7 +4,7 @@ import {
   createAccountLoginController,
 } from "@t3tools/client-runtime/state/server";
 import {
-  AuthProvidersManageScope,
+  AuthRelayConfigureScope,
   TRITONAI_CONNECT_NAME,
   type AccountRelayToken,
 } from "@t3tools/contracts";
@@ -78,7 +78,7 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
   const betaEnabled = useClientSettings((settings) => settings.tritonConnectBetaEnabled);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const preparedConnection = usePreparedConnection(primaryEnvironmentId);
-  const canMintRelayToken = useEnvironmentScope(primaryEnvironmentId, AuthProvidersManageScope);
+  const canMintRelayToken = useEnvironmentScope(primaryEnvironmentId, AuthRelayConfigureScope);
 
   const getStatusCmd = useAtomCommand(serverEnvironment.getAccountStatus, { reportFailure: false });
   const startLoginCmd = useAtomCommand(serverEnvironment.startAccountLogin, {

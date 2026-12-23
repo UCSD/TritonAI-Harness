@@ -9,6 +9,7 @@ import {
   AuthPreviewOperateScope,
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
+  AuthRelayConfigureScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
@@ -30,8 +31,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
-  // Relay token minting exchanges the server's UCSD account session for a scoped relay JWT.
-  [WS_METHODS.serverGetAccountRelayToken]: AuthProvidersManageScope,
+  // Relay token minting hands back an account-wide relay bearer JWT, so only administrative owners may call it.
+  [WS_METHODS.serverGetAccountRelayToken]: AuthRelayConfigureScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   [WS_METHODS.projectOverviewEnsure]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectOverviewDismiss]: AuthOrchestrationOperateScope,
