@@ -39,8 +39,9 @@
       "status": "accepted"
     },
     "v0.4.5-nightly.20261223.191": {
+      "http": 202,
       "id": 494278586,
-      "status": "unconfirmed"
+      "status": "accepted"
     }
   },
   "since": "2026-12-17T20:13:59Z"
