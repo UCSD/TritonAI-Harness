@@ -125,7 +125,10 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
   const { account, storage, secrets, host } = input;
   const lock = yield* Semaphore.make(1);
   /** Sync progress by team, kept for this server's life. */
-  const progress = new Map<string, { lastSyncedAt: string | null; message: string | null }>();
+  const progress = new Map<
+    string,
+    { lastSyncedAt: string | null; message: string | null; needsMicrosoft?: true }
+  >();
   /** Each copied team's folder as last checked, so documents are read from the same root. */
   const roots = new Map<string, TeamStorage>();
   const daily = new Map<string, DailySeen>();
@@ -190,11 +193,12 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
       message: mirror.detached?.reason ?? (mirror.off ? null : (state?.message ?? null)),
     };
   };
-  const note = (teamId: string, message: string) =>
+  const note = (teamId: string, message: string, reason?: "microsoft") =>
     Effect.sync(() => {
       progress.set(teamId, {
         lastSyncedAt: progress.get(teamId)?.lastSyncedAt ?? null,
         message,
+        ...(reason === "microsoft" ? { needsMicrosoft: true as const } : {}),
       });
     });
 
@@ -252,14 +256,22 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
     return team.storage;
   });
 
-  const storageProblem = (error: TeamsError) =>
+  const noteStorageProblem = (teamId: string, error: TeamsError) =>
     error.code === "sign_in_required"
-      ? "Reconnect Microsoft in Teams → your team → Shared storage to keep this copy up to date."
-      : error.message;
-  const disconnected = (status: string) =>
-    status === "not-configured"
-      ? "Microsoft storage is not set up for this environment yet."
-      : "Connect Microsoft in Teams → your team → Shared storage to keep this copy up to date.";
+      ? note(
+          teamId,
+          "Reconnect Microsoft in Teams → your team → Shared storage to keep this copy up to date.",
+          "microsoft",
+        )
+      : note(teamId, error.message);
+  const noteDisconnected = (teamId: string, status: string) =>
+    note(
+      teamId,
+      status === "not-configured"
+        ? "Microsoft storage is not set up for this environment yet."
+        : "Connect Microsoft in Teams → your team → Shared storage to keep this copy up to date.",
+      "microsoft",
+    );
 
   type Listed =
     | { readonly kind: "files"; readonly files: ReadonlyArray<{ path: string; etag: string }> }
@@ -292,11 +304,11 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
         yield* detachWhere((m) => m.teamId === mirror.teamId, reasons.lostFolder);
         return { kind: "detached" } satisfies Listed;
       }
-      yield* note(mirror.teamId, storageProblem(listed.failure));
+      yield* noteStorageProblem(mirror.teamId, listed.failure);
       return { kind: "unavailable" } satisfies Listed;
     }
     if (listed.success.status !== "connected") {
-      yield* note(mirror.teamId, disconnected(listed.success.status));
+      yield* noteDisconnected(mirror.teamId, listed.success.status);
       return { kind: "unavailable" } satisfies Listed;
     }
     return {
@@ -540,7 +552,7 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
         const result = yield* readText(mirror, folder, path);
         if (result._tag === "Failure") {
           if (isExperimentPaused(result.failure) || result.failure.code === "sign_in_required") {
-            yield* note(teamId, storageProblem(result.failure));
+            yield* noteStorageProblem(teamId, result.failure);
             return { kind: "unavailable" } as const;
           }
           // Removed, too large, or changed while it was read: the next pass looks again.
@@ -548,7 +560,7 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
         }
         const document = result.success.document;
         if (!document) {
-          yield* note(teamId, disconnected(result.success.status));
+          yield* noteDisconnected(teamId, result.success.status);
           return { kind: "unavailable" } as const;
         }
         return { kind: "file", text: document.text, eTag: document.etag } as const;
@@ -591,6 +603,32 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
   };
   yield* host.attach(source);
 
+  /** Clears "Connect Microsoft" notes left by the last pass once it is connected, and syncs. */
+  const recheckMicrosoft = Effect.fn("teamMemoryMirror.recheckMicrosoft")(function* (
+    identity: string,
+  ) {
+    const waiting = (yield* read).filter(
+      (mirror) =>
+        mirror.identity === identity &&
+        !mirror.detached &&
+        !mirror.off &&
+        progress.get(mirror.teamId)?.needsMicrosoft,
+    );
+    // One Microsoft connection serves every team of the session, so one check answers for all.
+    const [first] = waiting;
+    if (!first) return;
+    const { status } = yield* storage.execute(first.sessionId, {
+      action: "status",
+      teamId: first.teamId,
+    });
+    if (status !== "connected") return;
+    for (const { teamId } of waiting) {
+      const state = progress.get(teamId);
+      if (state?.needsMicrosoft)
+        progress.set(teamId, { lastSyncedAt: state.lastSyncedAt, message: null });
+    }
+    yield* host.sync.pipe(Effect.forkDetach);
+  });
   const listFor = (identity: string) =>
     read.pipe(
       Effect.map((mirrors) =>
@@ -606,7 +644,11 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
   return {
     /** The caller's copies: kept, stopped, and detached. */
     list: (profile: { issuer: string; subject: string }) =>
-      reconcile.pipe(Effect.ignore, Effect.andThen(listFor(identityOf(profile)))),
+      reconcile.pipe(
+        Effect.ignore,
+        Effect.andThen(recheckMicrosoft(identityOf(profile)).pipe(Effect.ignore)),
+        Effect.andThen(listFor(identityOf(profile))),
+      ),
     /** Keeps a stopped copy of a team the caller belongs to again. */
     enable: Effect.fn("teamMemoryMirror.enable")(function* (
       profile: { issuer: string; subject: string },

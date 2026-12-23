@@ -16,6 +16,7 @@ const config = { clientId: teamId, tenantId: "22222222-2222-4222-a222-2222222222
 // The main Harness Microsoft app, which the Microsoft 365 plugin signs in to.
 const directoryConfig = { ...config, clientId: "33333333-3333-4333-a333-333333333333" };
 function fixture() {
+  let verificationUri = "https://microsoft.com/devicelogin";
   let settings: ServerSettings.ServerSettingsService["Service"] | undefined;
   let signedIn = true;
   let member = true;
@@ -196,7 +197,7 @@ function fixture() {
         ? {
             device_code: "synthetic-device-secret",
             user_code: "SYNTHETIC",
-            verification_uri: "https://microsoft.com/devicelogin",
+            verification_uri: verificationUri,
             expires_in: 600,
             interval: 5,
           }
@@ -292,6 +293,9 @@ function fixture() {
     signOut: () => {
       signedIn = false;
     },
+    setVerificationUri: (next: string) => {
+      verificationUri = next;
+    },
     setTeam: (override: Partial<NonNullable<TeamsResult["team"]>>) => {
       teamOverride = override;
     },
@@ -341,6 +345,38 @@ describe("Teams storage service boundary", () => {
       );
       expect(f.graphRequests).toHaveLength(0);
       expect([...f.values.keys()].some((key) => key.startsWith("team-microsoft-"))).toBe(false);
+    }),
+  );
+
+  it.effect("opens only Microsoft's exact device sign-in pages", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const service = yield* f.make;
+      for (const page of [
+        "https://login.microsoft.com/device",
+        "https://microsoft.com/devicelogin",
+        "https://www.microsoft.com/devicelogin",
+      ]) {
+        f.setVerificationUri(page);
+        const flow = yield* service.execute("a", { action: "connect", teamId });
+        expect(flow).toMatchObject({ status: "pending", verificationUri: page });
+      }
+      for (const page of [
+        "http://login.microsoft.com/device",
+        "https://login.microsoft.com/device/",
+        "https://login.microsoft.com/device?next=https://example.test",
+        "https://login.microsoft.com/",
+        "https://login.microsoft.com.example.test/device",
+        "https://example.test/device",
+      ]) {
+        f.setVerificationUri(page);
+        expect(
+          yield* Effect.flip(service.execute("a", { action: "connect", teamId })),
+        ).toMatchObject({
+          code: "unavailable",
+          message: "Microsoft returned an unexpected sign-in address.",
+        });
+      }
     }),
   );
 

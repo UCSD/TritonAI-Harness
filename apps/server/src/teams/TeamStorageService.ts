@@ -63,6 +63,12 @@ const empty = (status: TeamStorageStatus["status"]): TeamStorageStatus => ({
   files: [],
 });
 const failure = (message: string) => new TeamsError({ code: "unavailable", message });
+/** Clients open this address in the browser, so only Microsoft's exact sign-in pages pass. */
+const DEVICE_SIGN_IN_PAGES = new Set([
+  "https://login.microsoft.com/device",
+  "https://microsoft.com/devicelogin",
+  "https://www.microsoft.com/devicelogin",
+]);
 /** Narrows a storage command for callers that hold their own server-side team binding. */
 export interface TeamStorageScope {
   /** The exact root recorded at binding time; any other root for the team is refused. */
@@ -423,13 +429,7 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
               const who = yield* signIn.account;
               return { ...empty("connected"), account: who?.account ?? null };
             }
-            // The renderer only opens this fixed Microsoft origin; unexpected OAuth URLs are rejected.
-            if (
-              ![
-                "https://microsoft.com/devicelogin",
-                "https://www.microsoft.com/devicelogin",
-              ].includes(flow.verificationUri)
-            )
+            if (!DEVICE_SIGN_IN_PAGES.has(flow.verificationUri))
               return yield* failure("Microsoft returned an unexpected sign-in address.");
             return { ...empty("pending"), ...flow, retryAfterSeconds: flow.intervalSeconds };
           }

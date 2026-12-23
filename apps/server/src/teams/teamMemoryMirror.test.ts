@@ -474,4 +474,24 @@ describe("Local team copies", () => {
       ]);
     }),
   );
+
+  it.effect("drops the Connect Microsoft notice and syncs once Microsoft is connected", () =>
+    Effect.gen(function* () {
+      const team = yield* memberOfTeam;
+      yield* team.storage.execute("s", { action: "disconnect", teamId: teamA });
+      yield* team.source.list(teamA);
+      const syncs = team.f.mirror.syncs;
+      expect((yield* team.mirrors)[0]?.message).toMatch(/Connect Microsoft/u);
+      expect(team.f.mirror.syncs).toBe(syncs);
+
+      yield* team.connect(teamA);
+      expect((yield* team.mirrors)[0]?.message).toBeNull();
+      yield* Effect.yieldNow;
+      expect(team.f.mirror.syncs).toBe(syncs + 1);
+      // Only a connection notice asks for a sync; an ordinary look at the list doesn't.
+      yield* team.mirrors;
+      yield* Effect.yieldNow;
+      expect(team.f.mirror.syncs).toBe(syncs + 1);
+    }),
+  );
 });

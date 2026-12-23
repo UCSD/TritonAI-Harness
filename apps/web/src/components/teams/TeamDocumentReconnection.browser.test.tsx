@@ -131,9 +131,15 @@ const expectDrafts = () => {
 
 it("retains shared-storage edits through disconnected and pending Microsoft states", async () => {
   setup();
+  const onConnected = vi.fn();
   using _timers = fakeTimers();
   await using _screen = await mount(
-    <TeamSharedStorage environmentId={EnvironmentId.make("env")} teamId={teamId} canWrite />,
+    <TeamSharedStorage
+      environmentId={EnvironmentId.make("env")}
+      teamId={teamId}
+      canWrite
+      onConnected={onConnected}
+    />,
   );
   await edit();
   await press("Save changes");
@@ -142,12 +148,15 @@ it("retains shared-storage edits through disconnected and pending Microsoft stat
   await press("Connect Microsoft");
   expectDrafts();
   expect(field("New document content").disabled).toBe(true);
+  expect(onConnected).not.toHaveBeenCalled();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1000);
   });
   expectDrafts();
   expect(field("Shared document content").disabled).toBe(false);
   expect(mocks.calls.some((command) => command.action === "poll")).toBe(true);
+  // The Teams page rechecks the local copies, which may still say to connect.
+  expect(onConnected).toHaveBeenCalledOnce();
 });
 
 it("retains linked-project document drafts when a save needs Microsoft reconnection", async () => {
@@ -176,7 +185,12 @@ it("retains shared-storage drafts after the Graph sign_in_required error and rec
   using _timers = fakeTimers();
   mocks.failureCode = "sign_in_required";
   await using _screen = await mount(
-    <TeamSharedStorage environmentId={EnvironmentId.make("env")} teamId={teamId} canWrite />,
+    <TeamSharedStorage
+      environmentId={EnvironmentId.make("env")}
+      teamId={teamId}
+      canWrite
+      onConnected={() => {}}
+    />,
   );
   await edit();
   await press("Save changes");
@@ -223,7 +237,12 @@ it.each(["shared storage", "linked project"] as const)(
     mocks.failureCode = "not_found";
     await using _screen = await mount(
       surface === "shared storage" ? (
-        <TeamSharedStorage environmentId={EnvironmentId.make("env")} teamId={teamId} canWrite />
+        <TeamSharedStorage
+          environmentId={EnvironmentId.make("env")}
+          teamId={teamId}
+          canWrite
+          onConnected={() => {}}
+        />
       ) : (
         <TeamProjects
           environmentId={EnvironmentId.make("env")}

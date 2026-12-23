@@ -764,6 +764,7 @@ export function TeamWorkspace({
               environmentId={environmentId}
               teamId={team.id}
               canWrite={team.role !== "reader" || team.canManage}
+              onConnected={() => void applyCopies({ action: "mirror-list" })}
             />
           ) : null}
           {team.state === "ready" ? (

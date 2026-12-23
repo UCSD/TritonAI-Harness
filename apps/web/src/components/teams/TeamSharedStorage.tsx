@@ -14,10 +14,13 @@ export function TeamSharedStorage({
   environmentId,
   teamId,
   canWrite,
+  onConnected,
 }: {
   environmentId: EnvironmentId;
   teamId: string;
   canWrite: boolean;
+  /** Microsoft was just connected here, so status shown elsewhere may be out of date. */
+  onConnected: () => void;
 }) {
   const request = useAtomCommand(serverEnvironment.teamStorage, { reportFailure: false });
   const [state, setState] = useState<TeamStorageStatus | null>(null);
@@ -41,6 +44,8 @@ export function TeamSharedStorage({
         if (next.status === "connected")
           setEditorState((previous) => mergeTeamStorageResult(previous, next, input));
         else if (next.status !== "disconnected" && next.status !== "pending") setEditorState(null);
+        if (next.status === "connected" && (input.action === "connect" || input.action === "poll"))
+          onConnected();
         if (input.action === "connect" && next.verificationUri)
           await ensureLocalApi().shell.openExternal(next.verificationUri);
         return next;
