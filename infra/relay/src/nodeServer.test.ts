@@ -3,10 +3,11 @@
 // @effect-diagnostics globalFetch:off - Exercises the live Node HTTP relay server over real loopback fetch calls.
 // @effect-diagnostics globalFetchInEffect:off - Issues real loopback fetch assertions inside it.live Effect tests.
 import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { WebSocket, type RawData } from "ws";
 import { it } from "@effect/vitest";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, vi } from "vite-plus/test";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -26,6 +27,7 @@ import { computeDpopAccessTokenHash, type DpopPublicJwk } from "@t3tools/shared/
 import { RELAY_HEALTH_RESPONSE_TYP, RELAY_LINK_PROOF_TYP } from "@t3tools/shared/relayJwt";
 
 import { startNodeRelayServer } from "./nodeServer.ts";
+import { ReverseTunnelHub } from "./tunnels/ReverseTunnelHub.ts";
 
 function generateEd25519KeyPairPem(): {
   privateKey: string;
@@ -625,5 +627,172 @@ describe("nodeServer portable DSMLP relay", () => {
           }
         });
       }),
+  );
+
+  it.live("keeps active streamed uploads alive past responseHeaderTimeoutMs without 504ing", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const signingSecret = "upload-timeout-test-secret";
+      const hub = new ReverseTunnelHub({
+        publicOrigin: "https://relay.example.test",
+        signingSecret,
+        responseHeaderTimeoutMs: 150,
+      });
+      const server = NodeHttp.createServer((req, res) => {
+        if (!hub.handleHttpRequest(req, res)) {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+      server.on("upgrade", (req, socket, head) => {
+        if (!hub.handleUpgrade(req, socket, head)) {
+          socket.destroy();
+        }
+      });
+      yield* Effect.promise(
+        () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve())),
+      );
+      const port = (server.address() as { port: number }).port;
+      const token = hub.signConnectorToken({
+        tunnelId: "tun-upload-1",
+        slug: "dsmlp-upload1",
+        userId: "user_upload",
+        environmentId: "env_upload",
+        generation: 1,
+      });
+      const connectorWs = new WebSocket(`ws://127.0.0.1:${port}${REVERSE_TUNNEL_CONNECT_PATH}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      return yield* Effect.gen(function* () {
+        const chunkWaiters: Array<() => void> = [];
+        let receivedChunks = 0;
+        const waitForChunks = (count: number) =>
+          receivedChunks >= count
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                const check = () => {
+                  if (receivedChunks >= count) {
+                    resolve();
+                  } else {
+                    chunkWaiters.push(check);
+                  }
+                };
+                chunkWaiters.push(check);
+              });
+
+        let activeStreamId = 0;
+        let receivedBody = "";
+        let resolveReqEnd!: () => void;
+        const reqEndPromise = new Promise<void>((resolve) => {
+          resolveReqEnd = resolve;
+        });
+
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              connectorWs.once("error", reject);
+              connectorWs.on("message", (raw: RawData) => {
+                const frame = decodeReverseTunnelFrame(
+                  raw instanceof Uint8Array ? raw : Buffer.from(raw as ArrayBuffer),
+                );
+                if (!frame) return;
+                if (frame.type === ReverseTunnelFrameType.TunnelReady) {
+                  resolve();
+                  return;
+                }
+                if (frame.type === ReverseTunnelFrameType.HttpReqStart) {
+                  activeStreamId = frame.streamId;
+                  const chunks: Array<Buffer> = [];
+                  const onFrame = (nextRaw: RawData) => {
+                    const next = decodeReverseTunnelFrame(
+                      nextRaw instanceof Uint8Array ? nextRaw : Buffer.from(nextRaw as ArrayBuffer),
+                    );
+                    if (!next || next.streamId !== frame.streamId) return;
+                    if (next.type === ReverseTunnelFrameType.HttpReqData) {
+                      chunks.push(Buffer.from(next.payload));
+                      receivedChunks += 1;
+                      const waiters = chunkWaiters.splice(0);
+                      for (const notify of waiters) notify();
+                    } else if (next.type === ReverseTunnelFrameType.HttpReqEnd) {
+                      connectorWs.off("message", onFrame);
+                      receivedBody = Buffer.concat(chunks).toString("utf8");
+                      resolveReqEnd();
+                    }
+                  };
+                  connectorWs.on("message", onFrame);
+                }
+              });
+            }),
+        );
+
+        let uploadReq!: NodeHttp.ClientRequest;
+        const responsePromise = new Promise<{ status: number; body: string }>((resolve, reject) => {
+          uploadReq = NodeHttp.request(
+            {
+              hostname: "127.0.0.1",
+              port,
+              path: "/t/dsmlp-upload1/api/attachments/upload",
+              method: "POST",
+              headers: { "transfer-encoding": "chunked" },
+            },
+            (res) => {
+              const chunks: Array<Buffer> = [];
+              res.on("data", (chunk: Buffer) => chunks.push(chunk));
+              res.on("end", () =>
+                resolve({
+                  status: res.statusCode ?? 0,
+                  body: Buffer.concat(chunks).toString("utf8"),
+                }),
+              );
+            },
+          );
+          uploadReq.once("error", reject);
+        });
+
+        // Stream 3 chunks across 300ms of virtual timer ticks (> 2x the 150ms header timeout).
+        uploadReq.write("part1-");
+        yield* Effect.promise(() => waitForChunks(1));
+        vi.advanceTimersByTime(100);
+
+        uploadReq.write("part2-");
+        yield* Effect.promise(() => waitForChunks(2));
+        vi.advanceTimersByTime(100);
+
+        uploadReq.write("part3");
+        uploadReq.end();
+        yield* Effect.promise(() => reqEndPromise);
+        vi.advanceTimersByTime(100);
+
+        connectorWs.send(
+          encodeReverseTunnelJsonFrame(ReverseTunnelFrameType.HttpResStart, activeStreamId, {
+            status: 200,
+            headers: [["content-type", "text/plain"]],
+          }),
+        );
+        connectorWs.send(
+          encodeReverseTunnelFrame(
+            ReverseTunnelFrameType.HttpResData,
+            activeStreamId,
+            Buffer.from(`uploaded:${receivedBody}`),
+          ),
+        );
+        connectorWs.send(
+          encodeReverseTunnelFrame(ReverseTunnelFrameType.HttpResEnd, activeStreamId),
+        );
+
+        const uploadResult = yield* Effect.promise(() => responsePromise);
+        expect(uploadResult.status).toBe(200);
+        expect(uploadResult.body).toBe("uploaded:part1-part2-part3");
+      }).pipe(
+        Effect.ensuring(
+          Effect.promise(async () => {
+            vi.useRealTimers();
+            connectorWs.close();
+            hub.closeAll();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+          }),
+        ),
+      );
+    }),
   );
 });

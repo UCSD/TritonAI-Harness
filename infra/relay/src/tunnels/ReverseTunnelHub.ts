@@ -202,8 +202,9 @@ interface PendingHttpStream {
   pausedByDownstream: boolean;
   uploadPausedByConnector: boolean;
   uploadPausedByBackpressure: boolean;
-  readonly headerTimer: ReturnType<typeof setTimeout>;
+  headerTimer: ReturnType<typeof setTimeout>;
   drainTimer: ReturnType<typeof setInterval> | null;
+  readonly resetHeaderTimer: () => void;
   readonly cleanupRequestListeners: () => void;
 }
 
@@ -480,6 +481,7 @@ export class ReverseTunnelHub {
       connector.ws.send(
         encodeReverseTunnelFrame(ReverseTunnelFrameType.HttpReqData, streamId, chunk),
       );
+      stream.resetHeaderTimer();
       if (
         connector.ws.bufferedAmount > WS_BACKPRESSURE_HIGH_WATER_BYTES &&
         !stream.uploadPausedByBackpressure
@@ -499,6 +501,7 @@ export class ReverseTunnelHub {
             if (connector.ws.bufferedAmount <= WS_BACKPRESSURE_HIGH_WATER_BYTES / 2) {
               clearDrainTimer();
               stream.uploadPausedByBackpressure = false;
+              stream.resetHeaderTimer();
               if (!stream.uploadPausedByConnector) {
                 req.resume();
               }
@@ -510,6 +513,7 @@ export class ReverseTunnelHub {
     };
     const onReqEnd = () => {
       clearDrainTimer();
+      stream.resetHeaderTimer();
       if (connector.ws.readyState === WebSocket.OPEN && connector.streams.has(streamId)) {
         connector.ws.send(encodeReverseTunnelFrame(ReverseTunnelFrameType.HttpReqEnd, streamId));
       }
@@ -533,7 +537,7 @@ export class ReverseTunnelHub {
       }
     };
 
-    const headerTimer = setTimeout(() => {
+    const onHeaderTimeout = () => {
       if (!connector.streams.delete(streamId)) {
         return;
       }
@@ -551,7 +555,8 @@ export class ReverseTunnelHub {
       } else if (!res.writableEnded) {
         res.destroy();
       }
-    }, this.responseHeaderTimeoutMs);
+    };
+    const armHeaderTimer = () => setTimeout(onHeaderTimeout, this.responseHeaderTimeoutMs);
 
     const stream: PendingHttpStream = {
       kind: "http",
@@ -561,8 +566,14 @@ export class ReverseTunnelHub {
       pausedByDownstream: false,
       uploadPausedByConnector: false,
       uploadPausedByBackpressure: false,
-      headerTimer,
+      headerTimer: armHeaderTimer(),
       drainTimer: null,
+      resetHeaderTimer: () => {
+        if (!stream.headersSent && connector.streams.has(streamId)) {
+          clearTimeout(stream.headerTimer);
+          stream.headerTimer = armHeaderTimer();
+        }
+      },
       cleanupRequestListeners: () => {
         clearDrainTimer();
         req.off("data", onReqData);
@@ -1007,6 +1018,7 @@ export class ReverseTunnelHub {
         }
         case ReverseTunnelFrameType.StreamResume: {
           stream.uploadPausedByConnector = false;
+          stream.resetHeaderTimer();
           if (!stream.req.destroyed && !stream.uploadPausedByBackpressure) {
             stream.req.resume();
           }
