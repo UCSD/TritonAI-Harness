@@ -21,8 +21,6 @@ const cloudConfig = resolveCloudPublicConfig();
 const cloudEnabled = hasCloudPublicConfig();
 const clerkPublishableKey = cloudConfig.clerkPublishableKey;
 
-const app = <AppRoot router={router} />;
-
 // Split by runtime and auth provider to keep Clerk out of UCSD and local builds.
 const managedAuthShellModule = !cloudEnabled
   ? null
@@ -51,15 +49,24 @@ export const startup = Promise.all([
     if (chunkLoadState.reloadScheduled) return;
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
-        {managedAuthShell?.kind === "ucsd" ? (
-          <managedAuthShell.Component>{app}</managedAuthShell.Component>
-        ) : managedAuthShell?.kind === "clerk" && clerkPublishableKey ? (
-          <managedAuthShell.Component publishableKey={clerkPublishableKey}>
-            {app}
-          </managedAuthShell.Component>
-        ) : (
-          app
-        )}
+        <AppRoot
+          router={router}
+          {...(managedAuthShell?.kind === "ucsd"
+            ? {
+                wrapAuth: (children) => (
+                  <managedAuthShell.Component>{children}</managedAuthShell.Component>
+                ),
+              }
+            : managedAuthShell?.kind === "clerk" && clerkPublishableKey
+              ? {
+                  wrapAuth: (children) => (
+                    <managedAuthShell.Component publishableKey={clerkPublishableKey}>
+                      {children}
+                    </managedAuthShell.Component>
+                  ),
+                }
+              : {})}
+        />
       </React.StrictMode>,
     );
   })

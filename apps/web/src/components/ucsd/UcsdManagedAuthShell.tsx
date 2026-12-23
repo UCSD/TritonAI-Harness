@@ -3,7 +3,11 @@ import {
   accountCommandValue,
   createAccountLoginController,
 } from "@t3tools/client-runtime/state/server";
-import { TRITONAI_CONNECT_NAME, type AccountRelayToken } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  TRITONAI_CONNECT_NAME,
+  type AccountRelayToken,
+} from "@t3tools/contracts";
 import { accountCallbackId } from "@t3tools/shared/accountCallback";
 import { T, Var, useGT } from "gt-react";
 import { LogOutIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
@@ -20,7 +24,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../localApi";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { usePreparedConnection } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { MobileClientsUserProfilePage } from "../clerk/MobileClientsUserProfilePage";
 import type { T3ConnectAccountPageUrl } from "../clerk/T3ConnectAccountPages";
@@ -74,6 +78,7 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
   const betaEnabled = useClientSettings((settings) => settings.tritonConnectBetaEnabled);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const preparedConnection = usePreparedConnection(primaryEnvironmentId);
+  const canMintRelayToken = useEnvironmentScope(primaryEnvironmentId, AuthProvidersManageScope);
 
   const getStatusCmd = useAtomCommand(serverEnvironment.getAccountStatus, { reportFailure: false });
   const startLoginCmd = useAtomCommand(serverEnvironment.startAccountLogin, {
@@ -188,7 +193,7 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
   const isAccountSignedIn = account?.status === "signed-in";
   const isAccountPending = account?.status === "pending";
   const accountIdentityKey =
-    betaEnabled && isAccountSignedIn && primaryEnvironmentId
+    betaEnabled && canMintRelayToken && isAccountSignedIn && primaryEnvironmentId
       ? `${primaryEnvironmentId}:${account?.profile?.email ?? ""}:${account?.profile?.displayName ?? ""}`
       : null;
 
@@ -198,7 +203,7 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
     accountIdentityKey !== null && relayState.key === accountIdentityKey ? relayState.error : null;
 
   const fetchRelayTokenRecord = useStableCallback(async (): Promise<AccountRelayToken | null> => {
-    if (!primaryEnvironmentId || !accountIdentityKey) return null;
+    if (!primaryEnvironmentId || !accountIdentityKey || !canMintRelayToken) return null;
     const generation = authGenerationRef.current;
     const cached = cachedTokenRef.current;
     const nowSeconds = Math.floor(Date.now() / 1_000);
@@ -213,9 +218,13 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
     if (inFlight && inFlight.key === accountIdentityKey && inFlight.generation === generation) {
       return inFlight.promise;
     }
-    const promise = (async () => {
-      try {
-        const result = await getRelayTokenCmd({ environmentId: primaryEnvironmentId, input: {} });
+    const clearInFlight = () => {
+      if (inFlightTokenRef.current?.generation === generation) {
+        inFlightTokenRef.current = null;
+      }
+    };
+    const promise = getRelayTokenCmd({ environmentId: primaryEnvironmentId, input: {} })
+      .then((result) => {
         const minted = accountCommandValue(result);
         if (authGenerationRef.current !== generation) {
           return null;
@@ -224,7 +233,8 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
         setRelayState({ key: accountIdentityKey, sub: minted.sub, error: null });
         setSignInOpen(false);
         return minted;
-      } catch (err) {
+      })
+      .catch((err: unknown) => {
         if (authGenerationRef.current !== generation) {
           return null;
         }
@@ -238,12 +248,8 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
               : gt("Could not mint {connect} token.", { connect: TRITONAI_CONNECT_NAME }),
         });
         return null;
-      } finally {
-        if (inFlightTokenRef.current?.generation === generation) {
-          inFlightTokenRef.current = null;
-        }
-      }
-    })();
+      })
+      .finally(clearInFlight);
     inFlightTokenRef.current = { key: accountIdentityKey, generation, promise };
     return promise;
   });

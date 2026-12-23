@@ -9,6 +9,10 @@ import {
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpClientScopes,
 } from "@t3tools/contracts";
+import {
+  REVERSE_TUNNEL_PREFIX_AUTH_HEADER,
+  REVERSE_TUNNEL_PREFIX_HEADER,
+} from "@t3tools/shared/reverseTunnelProtocol";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -28,6 +32,7 @@ import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
+import { registerReverseTunnelPrefixAuth } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -828,6 +833,90 @@ it.effect(
       const peerLink = yield* handoff("box.example.ts.net", true);
       expect(peerLink.location).toBe(`/connect-agent?${peerLink.query}`);
     }),
+);
+
+it.effect(
+  "preserves authenticated reverse-tunnel path prefixes in discovery metadata and approval redirects",
+  () => {
+    registerReverseTunnelPrefixAuth("mcp-oauth-prefix-test-secret");
+    const tunnelHeaders = {
+      host: "pod2.david.apps.ucsd.edu",
+      "x-forwarded-proto": "https",
+      [REVERSE_TUNNEL_PREFIX_HEADER]: "/t/dsmlp-abc123",
+      [REVERSE_TUNNEL_PREFIX_AUTH_HEADER]: "mcp-oauth-prefix-test-secret",
+    };
+    const atTunnel = (path: string, init?: RequestInit) =>
+      new Request(`http://127.0.0.1${path}`, {
+        ...init,
+        headers: { ...tunnelHeaders, ...init?.headers },
+      });
+    return withRoutes(
+      (handler) =>
+        Effect.gen(function* () {
+          const protectedMeta = yield* handler(
+            atTunnel("/.well-known/oauth-protected-resource/mcp"),
+          ).pipe(
+            Effect.flatMap(
+              json<{ resource: string; authorization_servers: ReadonlyArray<string> }>,
+            ),
+          );
+          expect(protectedMeta.resource).toBe(
+            "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/mcp",
+          );
+          expect(protectedMeta.authorization_servers).toEqual([
+            "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123",
+          ]);
+
+          const serverMeta = yield* handler(
+            atTunnel("/.well-known/oauth-authorization-server"),
+          ).pipe(
+            Effect.flatMap(
+              json<{
+                issuer: string;
+                authorization_endpoint: string;
+                token_endpoint: string;
+                registration_endpoint: string;
+              }>,
+            ),
+          );
+          expect(serverMeta.issuer).toBe("https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123");
+          expect(serverMeta.authorization_endpoint).toBe(
+            "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/oauth/mcp/authorize",
+          );
+          expect(serverMeta.token_endpoint).toBe(
+            "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/oauth/mcp/token",
+          );
+          expect(serverMeta.registration_endpoint).toBe(
+            "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/oauth/mcp/register",
+          );
+
+          const registered = yield* handler(
+            atTunnel("/oauth/mcp/register", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: encodeJson({
+                client_name: "Agent",
+                redirect_uris: [REDIRECT],
+                token_endpoint_auth_method: "none",
+              }),
+            }),
+          ).pipe(Effect.flatMap(json<{ client_id: string }>));
+          const query = new URLSearchParams(
+            authorizeParams(registered.client_id, "http://localhost:51234/callback"),
+          );
+          query.set("resource", "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/mcp");
+          const response = yield* handler(atTunnel(`/oauth/mcp/authorize?${query}`));
+          expect(response.status).toBe(302);
+          expect(response.headers.get("location")).toBe(`/t/dsmlp-abc123/connect-agent?${query}`);
+        }),
+      {
+        ...notLinked,
+        linked: true,
+        cloudUserId: "user_1",
+        tunnelHostname: "pod2.david.apps.ucsd.edu",
+      },
+    );
+  },
 );
 
 it.live("one-click approves only access the browser session holds the scopes for", () =>

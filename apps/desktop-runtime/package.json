@@ -49,6 +49,7 @@
     "transcribe-cpp": "0.4.1",
     "undici": "catalog:",
     "unpdf": "1.8.1",
+    "ws": "catalog:",
     "yaml": "catalog:",
     "yauzl": "^3.4.0",
     "zod": "^4.6.5"

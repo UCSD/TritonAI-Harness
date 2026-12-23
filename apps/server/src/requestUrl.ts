@@ -30,6 +30,30 @@ function isAuthorizedTunnelPrefixHeader(headerValue: string | undefined): boolea
   );
 }
 
+function authorizedTunnelPrefix(request: HttpServerRequest.HttpServerRequest): string {
+  const rawPrefix = request.headers[REVERSE_TUNNEL_PREFIX_HEADER];
+  if (
+    typeof rawPrefix !== "string" ||
+    !isAuthorizedTunnelPrefixHeader(request.headers[REVERSE_TUNNEL_PREFIX_AUTH_HEADER])
+  ) {
+    return "";
+  }
+  return normalizeTunnelPathPrefix(rawPrefix) ?? "";
+}
+
+/**
+ * Returns the public base URL (`origin` + any authenticated reverse-tunnel path prefix such as
+ * `/t/<slug>`) for constructing externally reachable OAuth, MCP, and metadata URLs.
+ */
+export const requestBaseOrigin = (
+  request: HttpServerRequest.HttpServerRequest,
+): Option.Option<string> =>
+  HttpServerRequest.toURL(
+    request.headers["x-forwarded-proto"] === "https" && request.protocol !== "https"
+      ? request.modify({ protocol: "https" })
+      : request,
+  ).pipe(Option.map((url) => `${url.origin}${authorizedTunnelPrefix(request)}`));
+
 /**
  * `HttpServerRequest.toURL` that honors `X-Forwarded-Proto: https` and authenticated
  * `X-Forwarded-Prefix` headers from the local reverse-tunnel connector. Effect 4.1
@@ -43,14 +67,7 @@ export const requestUrl = (request: HttpServerRequest.HttpServerRequest): Option
       : request,
   ).pipe(
     Option.map((url) => {
-      const rawPrefix = request.headers[REVERSE_TUNNEL_PREFIX_HEADER];
-      if (
-        typeof rawPrefix !== "string" ||
-        !isAuthorizedTunnelPrefixHeader(request.headers[REVERSE_TUNNEL_PREFIX_AUTH_HEADER])
-      ) {
-        return url;
-      }
-      const prefix = normalizeTunnelPathPrefix(rawPrefix);
+      const prefix = authorizedTunnelPrefix(request);
       if (!prefix) {
         return url;
       }

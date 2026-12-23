@@ -143,37 +143,41 @@ const layerRelayApi = Layer.mergeAll(
 );
 
 const layerNoopHookInbox = Layer.succeed(HookInbox.HookInbox, {
-  hold: () => Effect.succeed(false),
-  wake: () => Effect.succeed(false),
-  clear: () => Effect.void,
+  hold: Effect.fn("HookInbox.HookInbox.hold")(() => Effect.succeed(false)),
+  wake: Effect.fn("HookInbox.HookInbox.wake")(() => Effect.succeed(false)),
+  clear: Effect.fn("HookInbox.HookInbox.clear")(() => Effect.void),
 });
 
 const layerNoopApnsDeliveryQueue = Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueue, {
-  enqueueLiveActivity: (input) =>
-    Effect.succeed({
-      kind: input.kind,
-      deviceId: input.deviceId,
-      ok: false,
-      queued: false,
-      apnsStatus: null,
-      apnsReason: "apns_not_configured",
-      apnsId: null,
-    }),
-  enqueuePushNotification: (input) =>
-    Effect.succeed({
-      kind: "push_notification" as const,
-      deviceId: input.deviceId,
-      ok: false,
-      queued: false,
-      apnsStatus: null,
-      apnsReason: "apns_not_configured",
-      apnsId: null,
-    }),
+  enqueueLiveActivity: Effect.fn("ApnsDeliveryQueue.ApnsDeliveryQueue.enqueueLiveActivity")(
+    (input) =>
+      Effect.succeed({
+        kind: input.kind,
+        deviceId: input.deviceId,
+        ok: false,
+        queued: false,
+        apnsStatus: null,
+        apnsReason: "apns_not_configured",
+        apnsId: null,
+      }),
+  ),
+  enqueuePushNotification: Effect.fn("ApnsDeliveryQueue.ApnsDeliveryQueue.enqueuePushNotification")(
+    (input) =>
+      Effect.succeed({
+        kind: "push_notification" as const,
+        deviceId: input.deviceId,
+        ok: false,
+        queued: false,
+        apnsStatus: null,
+        apnsReason: "apns_not_configured",
+        apnsId: null,
+      }),
+  ),
 });
 
 const layerNoopFcmDeliveries = Layer.succeed(FcmDeliveries.FcmDeliveries, {
-  enqueue: () => Effect.succeed(null),
-  process: () => Effect.void,
+  enqueue: Effect.fn("FcmDeliveries.FcmDeliveries.enqueue")(() => Effect.succeed(null)),
+  process: Effect.fn("FcmDeliveries.FcmDeliveries.process")(() => Effect.void),
 });
 
 function createLoopbackTunnelAwareHttpClient(

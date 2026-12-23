@@ -19,7 +19,7 @@ import {
   type ReverseTunnelReadyPayload,
 } from "@t3tools/shared/reverseTunnelProtocol";
 
-import { registerReverseTunnelPrefixAuth, requestUrl } from "../requestUrl.ts";
+import { registerReverseTunnelPrefixAuth, requestBaseOrigin, requestUrl } from "../requestUrl.ts";
 import { createReverseTunnelConnector } from "./ReverseTunnelConnector.ts";
 
 describe("requestUrl reverse-tunnel prefix authorization", () => {
@@ -39,6 +39,9 @@ describe("requestUrl reverse-tunnel prefix authorization", () => {
     expect(Option.getOrUndefined(requestUrl(authorized))?.toString()).toBe(
       "https://pod2.david.apps.ucsd.edu/t/dsmlp-abcdef/oauth/token",
     );
+    expect(Option.getOrUndefined(requestBaseOrigin(authorized))).toBe(
+      "https://pod2.david.apps.ucsd.edu/t/dsmlp-abcdef",
+    );
 
     const spoofed = HttpServerRequest.fromWeb(
       new Request("http://pod2.david.apps.ucsd.edu/oauth/token", {
@@ -52,6 +55,9 @@ describe("requestUrl reverse-tunnel prefix authorization", () => {
     );
     expect(Option.getOrUndefined(requestUrl(spoofed))?.toString()).toBe(
       "https://pod2.david.apps.ucsd.edu/oauth/token",
+    );
+    expect(Option.getOrUndefined(requestBaseOrigin(spoofed))).toBe(
+      "https://pod2.david.apps.ucsd.edu",
     );
   });
 });
