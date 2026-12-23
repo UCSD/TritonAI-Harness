@@ -13487,5 +13487,15 @@
     },
     "-konto"
   ],
-  "9c25cb074d8f049f": "Mobilklienter"
+  "9c25cb074d8f049f": "Mobilklienter",
+  "d46f03007cd3a3ee": [
+    "Den här sessionen saknar behörighet att hantera",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " i den här miljön."
+  ]
 }

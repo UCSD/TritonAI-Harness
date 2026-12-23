@@ -293,6 +293,8 @@ describe("nodeServer portable DSMLP relay", () => {
                                 headers: [
                                   ["content-type", "application/json"],
                                   ["content-length", "999999"],
+                                  ["mcp-session-id", "sess-mcp-123"],
+                                  ["mcp-protocol-version", "2026-07-28"],
                                   ["set-cookie", "evil=1; Path=/"],
                                   ["service-worker-allowed", "/"],
                                   ["nel", '{"report_to":"g","max_age":31536000}'],
@@ -312,6 +314,36 @@ describe("nodeServer portable DSMLP relay", () => {
                               ReverseTunnelFrameType.HttpResData,
                               frame.streamId,
                               bodyBytes,
+                            ),
+                          );
+                          connectorWs.send(
+                            encodeReverseTunnelFrame(
+                              ReverseTunnelFrameType.HttpResEnd,
+                              frame.streamId,
+                            ),
+                          );
+                        } else if (reqMeta.path === "/.well-known/oauth-authorization-server") {
+                          const metaBody = Buffer.from(
+                            JSON.stringify({
+                              issuer: `${reqMeta.publicOrigin}${reqMeta.publicPrefix}`,
+                              path: reqMeta.path,
+                            }),
+                          );
+                          connectorWs.send(
+                            encodeReverseTunnelJsonFrame(
+                              ReverseTunnelFrameType.HttpResStart,
+                              frame.streamId,
+                              {
+                                status: 200,
+                                headers: [["content-type", "application/json"]],
+                              },
+                            ),
+                          );
+                          connectorWs.send(
+                            encodeReverseTunnelFrame(
+                              ReverseTunnelFrameType.HttpResData,
+                              frame.streamId,
+                              metaBody,
                             ),
                           );
                           connectorWs.send(
@@ -364,6 +396,8 @@ describe("nodeServer portable DSMLP relay", () => {
                                 headers: [
                                   ["content-type", "application/json"],
                                   ["content-length", "999999"],
+                                  ["mcp-session-id", "sess-mcp-123"],
+                                  ["mcp-protocol-version", "2026-07-28"],
                                   ["set-cookie", "evil=1; Path=/"],
                                   ["service-worker-allowed", "/"],
                                   ["nel", '{"report_to":"g","max_age":31536000}'],
@@ -450,10 +484,22 @@ describe("nodeServer portable DSMLP relay", () => {
               "sandbox; default-src 'none'",
             );
             expect(pingRes.headers.get("x-content-type-options")).toBe("nosniff");
+            expect(pingRes.headers.get("mcp-session-id")).toBe("sess-mcp-123");
+            expect(pingRes.headers.get("mcp-protocol-version")).toBe("2026-07-28");
             expect(await pingRes.json()).toEqual({
               pong: true,
               publicOrigin: relayPublicOrigin,
               publicPrefix: slugPath,
+            });
+
+            // RFC 8414 path-inserted OAuth discovery routes into the tunnel with its publicPrefix.
+            const wellKnownRes = await fetch(
+              `${baseHttp}/.well-known/oauth-authorization-server${slugPath}`,
+            );
+            expect(wellKnownRes.status).toBe(200);
+            expect(await wellKnownRes.json()).toEqual({
+              issuer: `${relayPublicOrigin}${slugPath}`,
+              path: "/.well-known/oauth-authorization-server",
             });
 
             // Control-plane oversized request bodies are rejected with 413 before buffering.

@@ -93,6 +93,8 @@ const ALLOWED_TENANT_RESPONSE_HEADERS = new Set([
   "expires",
   "last-modified",
   "location",
+  "mcp-protocol-version",
+  "mcp-session-id",
   "retry-after",
   "vary",
   "www-authenticate",
@@ -382,7 +384,7 @@ export class ReverseTunnelHub {
 
   handleHttpRequest(req: NodeHttp.IncomingMessage, res: NodeHttp.ServerResponse): boolean {
     const rawUrl = req.url ?? "/";
-    const extracted = extractTunnelSlugFromPath(rawUrl);
+    const extracted = extractTunnelSlugFromPath(rawUrl, { allowWellKnownDiscovery: true });
     if (!extracted) {
       return false;
     }

@@ -24,7 +24,11 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../localApi";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { MobileClientsUserProfilePage } from "../clerk/MobileClientsUserProfilePage";
 import type { T3ConnectAccountPageUrl } from "../clerk/T3ConnectAccountPages";
@@ -79,6 +83,10 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const preparedConnection = usePreparedConnection(primaryEnvironmentId);
   const canMintRelayToken = useEnvironmentScope(primaryEnvironmentId, AuthRelayConfigureScope);
+  const relayPermissionDenied = useEnvironmentScopeDenied(
+    primaryEnvironmentId,
+    AuthRelayConfigureScope,
+  );
 
   const getStatusCmd = useAtomCommand(serverEnvironment.getAccountStatus, { reportFailure: false });
   const startLoginCmd = useAtomCommand(serverEnvironment.startAccountLogin, {
@@ -302,7 +310,9 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
       return;
     }
     if (account === null) return;
-    if (isAccountSignedIn && !relaySub && !hasPublishedUserRef.current) return;
+    if (isAccountSignedIn && !relayPermissionDenied && !relaySub && !hasPublishedUserRef.current) {
+      return;
+    }
     const nextUser = isAccountSignedIn && relaySub ? { id: relaySub } : null;
     hasPublishedUserRef.current = nextUser !== null;
     const resources = {
@@ -312,13 +322,13 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
     for (const listener of listenersRef.current) {
       listener(resources);
     }
-  }, [account, betaEnabled, isAccountSignedIn, relaySub]);
+  }, [account, betaEnabled, isAccountSignedIn, relayPermissionDenied, relaySub]);
 
   const isLoaded =
     betaEnabled &&
     primaryEnvironmentId !== null &&
     account !== null &&
-    (!isAccountSignedIn || relaySub !== null || tokenError !== null);
+    (!isAccountSignedIn || relayPermissionDenied || relaySub !== null || tokenError !== null);
   const isSignedIn = betaEnabled && isAccountSignedIn && relaySub !== null;
   const profile = account?.profile
     ? {
@@ -329,7 +339,7 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
 
   const openSignIn = () => {
     setSignInOpen(true);
-    if (controller && account?.status === "signed-out") {
+    if (controller && !relayPermissionDenied && account?.status === "signed-out") {
       void controller.signIn();
     }
   };
@@ -389,6 +399,13 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
                 <p className="text-sm text-muted-foreground">
                   <T>Connect to your local environment first to sign in with UC San Diego.</T>
                 </p>
+              ) : relayPermissionDenied ? (
+                <p className="text-sm text-destructive">
+                  <T>
+                    This session does not have permission to manage{" "}
+                    <Var>{TRITONAI_CONNECT_NAME}</Var> on this environment.
+                  </T>
+                </p>
               ) : account && !account.configured ? (
                 <p className="text-sm text-destructive">
                   <T>UC San Diego sign-in is not configured on this server.</T>
@@ -443,7 +460,12 @@ export default function UcsdManagedAuthShell({ children }: { readonly children: 
                   <T>Close</T>
                 </Button>
                 <Button
-                  disabled={busy || !controller || (account !== null && !account.configured)}
+                  disabled={
+                    busy ||
+                    !controller ||
+                    relayPermissionDenied ||
+                    (account !== null && !account.configured)
+                  }
                   onClick={() => void controller?.signIn()}
                 >
                   {busy ? <T>Opening…</T> : <T>Sign in with UC San Diego</T>}

@@ -57,6 +57,51 @@ describe("reverseTunnelProtocol", () => {
     expect(extractTunnelSlugFromPath("/t/../etc/passwd")).toBeNull();
   });
 
+  it("extracts RFC 8414 and RFC 9728 well-known discovery paths for path-prefixed tunnels", () => {
+    expect(
+      extractTunnelSlugFromPath("/.well-known/oauth-authorization-server/t/env_slug_123", {
+        allowWellKnownDiscovery: true,
+      }),
+    ).toEqual({
+      slug: "env_slug_123",
+      forwardPath: "/.well-known/oauth-authorization-server",
+      publicPrefix: "/t/env_slug_123",
+    });
+    expect(
+      extractTunnelSlugFromPath("/.well-known/openid-configuration/t/env_slug_123", {
+        allowWellKnownDiscovery: true,
+      }),
+    ).toEqual({
+      slug: "env_slug_123",
+      forwardPath: "/.well-known/oauth-authorization-server",
+      publicPrefix: "/t/env_slug_123",
+    });
+    expect(
+      extractTunnelSlugFromPath("/.well-known/oauth-protected-resource/t/env_slug_123/mcp", {
+        allowWellKnownDiscovery: true,
+      }),
+    ).toEqual({
+      slug: "env_slug_123",
+      forwardPath: "/.well-known/oauth-protected-resource/mcp",
+      publicPrefix: "/t/env_slug_123",
+    });
+    // Without opt-in (e.g., WebSocket upgrades), well-known paths are not matched.
+    expect(
+      extractTunnelSlugFromPath("/.well-known/oauth-authorization-server/t/env_slug_123"),
+    ).toBeNull();
+    // Root relay well-known routes stay on the relay control plane.
+    expect(
+      extractTunnelSlugFromPath("/.well-known/oauth-authorization-server", {
+        allowWellKnownDiscovery: true,
+      }),
+    ).toBeNull();
+    expect(
+      extractTunnelSlugFromPath("/.well-known/oauth-authorization-server/t/env_slug_123/extra", {
+        allowWellKnownDiscovery: true,
+      }),
+    ).toBeNull();
+  });
+
   it("validates normalized tunnel path prefixes", () => {
     expect(normalizeTunnelPathPrefix("/t/abc123/")).toBe("/t/abc123");
     expect(normalizeTunnelPathPrefix("/t/abc/../def")).toBeNull();

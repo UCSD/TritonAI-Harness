@@ -13489,5 +13489,15 @@
     },
     " Account"
   ],
-  "9c25cb074d8f049f": "Mobile clients"
+  "9c25cb074d8f049f": "Mobile clients",
+  "d46f03007cd3a3ee": [
+    "This session does not have permission to manage",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " on this environment."
+  ]
 }

@@ -13478,5 +13478,15 @@
       "v": "v"
     }
   ],
-  "9c25cb074d8f049f": "Clients mobiles"
+  "9c25cb074d8f049f": "Clients mobiles",
+  "d46f03007cd3a3ee": [
+    "Cette session n'a pas l'autorisation de gérer",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " sur cet environnement."
+  ]
 }

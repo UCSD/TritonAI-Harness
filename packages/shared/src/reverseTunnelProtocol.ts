@@ -247,29 +247,87 @@ export function validateReverseTunnelForwardPath(path: unknown): string | null {
   return path;
 }
 
+const TUNNEL_SLUG_RE = /^[A-Za-z0-9_-]{4,128}$/u;
+
+const WELL_KNOWN_TUNNEL_DISCOVERY_PREFIXES: ReadonlyArray<{
+  readonly prefix: string;
+  readonly targetBasePath: string;
+  readonly allowSubpath: boolean;
+}> = [
+  {
+    prefix: "/.well-known/oauth-authorization-server/t/",
+    targetBasePath: "/.well-known/oauth-authorization-server",
+    allowSubpath: false,
+  },
+  {
+    prefix: "/.well-known/openid-configuration/t/",
+    targetBasePath: "/.well-known/oauth-authorization-server",
+    allowSubpath: false,
+  },
+  {
+    prefix: "/.well-known/oauth-protected-resource/t/",
+    targetBasePath: "/.well-known/oauth-protected-resource",
+    allowSubpath: true,
+  },
+];
+
 export function extractTunnelSlugFromPath(
   urlPath: string,
+  options?: { readonly allowWellKnownDiscovery?: boolean },
 ): { readonly slug: string; readonly forwardPath: string; readonly publicPrefix: string } | null {
-  if (!urlPath.startsWith(REVERSE_TUNNEL_PATH_PREFIX)) {
-    return null;
-  }
   const queryIndex = urlPath.indexOf("?");
   const pathname = queryIndex === -1 ? urlPath : urlPath.slice(0, queryIndex);
   const search = queryIndex === -1 ? "" : urlPath.slice(queryIndex);
-  const rest = pathname.slice(REVERSE_TUNNEL_PATH_PREFIX.length);
-  const slashIndex = rest.indexOf("/");
-  const slug = slashIndex === -1 ? rest : rest.slice(0, slashIndex);
-  if (!/^[A-Za-z0-9_-]{4,128}$/u.test(slug)) {
-    return null;
+
+  if (urlPath.startsWith(REVERSE_TUNNEL_PATH_PREFIX)) {
+    const rest = pathname.slice(REVERSE_TUNNEL_PATH_PREFIX.length);
+    const slashIndex = rest.indexOf("/");
+    const slug = slashIndex === -1 ? rest : rest.slice(0, slashIndex);
+    if (!TUNNEL_SLUG_RE.test(slug)) {
+      return null;
+    }
+    const remainingPath = slashIndex === -1 ? "/" : rest.slice(slashIndex) || "/";
+    const forwardPath = validateReverseTunnelForwardPath(`${remainingPath}${search}`);
+    if (!forwardPath) {
+      return null;
+    }
+    return {
+      slug,
+      forwardPath,
+      publicPrefix: `${REVERSE_TUNNEL_PATH_PREFIX}${slug}`,
+    };
   }
-  const remainingPath = slashIndex === -1 ? "/" : rest.slice(slashIndex) || "/";
-  const forwardPath = validateReverseTunnelForwardPath(`${remainingPath}${search}`);
-  if (!forwardPath) {
-    return null;
+
+  if (options?.allowWellKnownDiscovery) {
+    // RFC 8414 / RFC 9728 insert `/.well-known/<name>` between the origin and path-prefixed
+    // issuer `/t/<slug>`, so route those discovery URLs into the target tunnel.
+    for (const rule of WELL_KNOWN_TUNNEL_DISCOVERY_PREFIXES) {
+      if (!pathname.startsWith(rule.prefix)) {
+        continue;
+      }
+      const rest = pathname.slice(rule.prefix.length);
+      const slashIndex = rest.indexOf("/");
+      const slug = slashIndex === -1 ? rest : rest.slice(0, slashIndex);
+      if (!TUNNEL_SLUG_RE.test(slug)) {
+        return null;
+      }
+      const suffix = slashIndex === -1 ? "" : rest.slice(slashIndex);
+      if (!rule.allowSubpath && suffix.length > 0) {
+        return null;
+      }
+      const forwardPath = validateReverseTunnelForwardPath(
+        `${rule.targetBasePath}${suffix}${search}`,
+      );
+      if (!forwardPath) {
+        return null;
+      }
+      return {
+        slug,
+        forwardPath,
+        publicPrefix: `${REVERSE_TUNNEL_PATH_PREFIX}${slug}`,
+      };
+    }
   }
-  return {
-    slug,
-    forwardPath,
-    publicPrefix: `${REVERSE_TUNNEL_PATH_PREFIX}${slug}`,
-  };
+
+  return null;
 }
