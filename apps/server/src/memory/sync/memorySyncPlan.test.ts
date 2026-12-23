@@ -171,6 +171,19 @@ describe("this computer's files", () => {
     ]);
   });
 
+  it("uploads in-place redactions from the owning inbox but restores a missing file", () => {
+    for (const path of ["Inbox/5c9e/idea.md", "Inbox/5c9e/processed/2026-09-29/idea.md"]) {
+      const baseline = {
+        cloud: { [path]: "e1" },
+        synced: { [path]: ["original", "e1"] as [string, string] },
+      };
+      expect(plan({ ...baseline, local: { [path]: "redacted" } })).toEqual([
+        { kind: "upload", path, ifMatch: "e1" },
+      ]);
+      expect(plan(baseline)).toEqual([{ kind: "download", path }]);
+    }
+  });
+
   it("restores a missing inbox note unless its contents survive in processed", () => {
     const pending = "Inbox/5c9e/idea.md";
     const processed = "Inbox/5c9e/processed/2026-09-30/idea-2.md";

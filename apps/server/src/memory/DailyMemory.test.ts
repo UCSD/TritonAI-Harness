@@ -456,34 +456,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ManagedPolicy.laye
     );
 
     // regression: ec31417a1b keep loose inbox notes and drop day notes with nothing left to summarize
-    it.effect("removes today's partial note when its only thread is deleted", () =>
-      Effect.gen(function* () {
-        const { baseDir, calls, layer, fs, path } = yield* makeHarness({ memoryEnabled: true });
-        const vaultFiles = files(path, path.join(baseDir, "memory", "general"));
-        yield* TestClock.setTime(NOW);
+    it.effect(
+      "deleting a thread removes its partial day but leaves finished daily and project records",
+      () =>
+        Effect.gen(function* () {
+          const { baseDir, calls, layer, fs, path } = yield* makeHarness({ memoryEnabled: true });
+          const vaultFiles = files(path, path.join(baseDir, "memory", "general"));
+          yield* TestClock.setTime(NOW);
 
-        yield* Effect.gen(function* () {
-          yield* seed;
-          const sql = yield* SqlClient.SqlClient;
-          const memory = yield* DailyMemory.make;
-          yield* memory.runCatchUp;
-          assert.include(
-            yield* fs.readFileString(vaultFiles.daily("2026-09-29")),
-            "status: partial",
-          );
+          yield* Effect.gen(function* () {
+            yield* seed;
+            const sql = yield* SqlClient.SqlClient;
+            const memory = yield* DailyMemory.make;
+            yield* memory.runCatchUp;
+            assert.include(
+              yield* fs.readFileString(vaultFiles.daily("2026-09-29")),
+              "status: partial",
+            );
 
-          yield* sql`UPDATE projection_threads SET deleted_at = ${localIso(29, 10)} WHERE thread_id = 'thread-1'`;
-          const callsBefore = calls.length;
-          yield* TestClock.setTime(AFTER_MIDNIGHT_30);
-          yield* memory.runCatchUp;
-          // Nothing is left to summarize, so the model is not called.
-          assert.lengthOf(calls, callsBefore);
-          assert.isFalse(yield* fs.exists(vaultFiles.daily("2026-09-29")));
-          const coverage = readCoverage(yield* fs.readFileString(vaultFiles.coverage));
-          assert.strictEqual(coverage.lastSummarizedDay, "2026-09-29");
-          assert.notProperty(coverage.notes, "2026-09-29");
-        }).pipe(Effect.provide(layer));
-      }),
+            const finished = yield* fs.readFileString(vaultFiles.daily("2026-09-28"));
+            assert.include(finished, "Fix the login redirect");
+            yield* sql`UPDATE projection_threads SET deleted_at = ${localIso(29, 10)} WHERE thread_id = 'thread-1'`;
+            const callsBefore = calls.length;
+            yield* TestClock.setTime(AFTER_MIDNIGHT_30);
+            yield* memory.runCatchUp;
+            // Nothing is left to summarize, so the model is not called.
+            assert.lengthOf(calls, callsBefore);
+            assert.isFalse(yield* fs.exists(vaultFiles.daily("2026-09-29")));
+            assert.strictEqual(yield* fs.readFileString(vaultFiles.daily("2026-09-28")), finished);
+            assert.include(
+              yield* fs.readFileString(vaultFiles.project("Acme App")),
+              `[[2026-09-28 ${DEVICE}]]: Progress 2026-09-28`,
+            );
+            const coverage = readCoverage(yield* fs.readFileString(vaultFiles.coverage));
+            assert.strictEqual(coverage.lastSummarizedDay, "2026-09-29");
+            assert.notProperty(coverage.notes, "2026-09-29");
+          }).pipe(Effect.provide(layer));
+        }),
     );
 
     it.effect("summarizing a day again keeps its inbox notes and one project line", () =>

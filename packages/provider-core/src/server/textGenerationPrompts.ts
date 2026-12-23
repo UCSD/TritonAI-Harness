@@ -761,6 +761,7 @@ export function buildDailyMemoryPrompt(input: DailyMemoryPromptInput) {
     "- openLoops: concrete unfinished work, unanswered questions, or promised follow-ups",
     "- say only what the activity supports; mark anything unverified as unverified",
     "- never include secrets, tokens, keys, or credentials",
+    "- if the user asks to forget a detail, omit it from every field even if other messages or inbox notes repeat it. Omit the forget request itself. Keep unrelated work.",
     "- write plain sentences without markdown headings; each bullet is one string",
     "",
     "Project names:",

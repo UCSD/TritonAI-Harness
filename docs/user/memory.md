@@ -2,7 +2,7 @@
 
 Memory keeps a daily summary of your threads in a folder of Markdown notes, and lets Codex agents look back through it when earlier work matters.
 
-Memory is on by default for new and existing installations, including Nightly. When you install an update that adds Memory, it starts automatically unless you have explicitly turned it off. The setting is under **Settings > General > Memory**. Choose **All environments** to turn Memory on or off across connected computers, or select one environment to change it separately. **Mixed** means the connected computers have different settings. Offline computers keep their settings until you reconnect and apply the change.
+Memory is on by default for new and existing installations, including Nightly. When you install an update that adds Memory, it starts automatically unless you have explicitly turned it off. The setting is under **Settings > Maintenance > Memory**. Choose **All environments** to turn Memory on or off across connected computers, or select one environment to change it separately. **Mixed** means the connected computers have different settings. Offline computers keep their settings until you reconnect and apply the change.
 
 ## What it writes
 
@@ -25,13 +25,13 @@ On its first run, Memory automatically creates the folders and backfills the pre
 
 Today's note appears a few hours into your day and is rewritten every four hours while there is new activity. It is marked as partial until the day ends. After midnight, Memory writes the finished day one last time. Memory works in the background while TritonAI Harness is open. It checks when the app starts and once an hour, and if the app was closed, it catches up on the finished days it missed, up to the last seven.
 
-Days without thread activity or inbox notes get no note. Settings shows the last day Memory has caught up through. Between the first day Memory summarized and that day, a missing note means there was no activity. Days after it, and days Memory never covered, may have work that is not in the notes yet.
+Days without thread activity or inbox notes get no note. Settings shows the last day Memory has caught up through. Within the dates covered on a computer, a day with no entry in its coverage record had no recorded activity. If the record lists a note that is missing locally, sync may still be pending. Days after it, and days Memory never covered, may have work that is not in the notes yet.
 
 The summary uses your text generation model under **Settings > General > Text generation**, which must be a Codex model. If a summary fails, settings shows the error and Memory retries that day at the next check.
 
 ## Sync between your computers
 
-To see every computer's notes on each of them, turn on **Sync memory with OneDrive** under **Settings > General > Memory**. If the Microsoft 365 plugin is already connected, sync starts right away. Otherwise Memory shows a code to enter at Microsoft's sign-in page with your UC San Diego account. You can turn sync on or off for all connected environments. Expand **Manage environments** for each computer's status, sign-in, sync, and folder actions. If you sign in for a remote computer, open Microsoft's page on your current computer and enter that remote computer's code; the remote environment receives and stores its own credentials. Pending sign-ins identify the computer they authorize. Sync pauses on computers where Memory is off.
+To see every computer's notes on each of them, turn on **Sync memory with OneDrive** under **Settings > Maintenance > Memory**. If the Microsoft 365 plugin is already connected, sync starts right away. Otherwise Memory shows a code to enter at Microsoft's sign-in page with your UC San Diego account. You can turn sync on or off for all connected environments. Expand **Manage environments** for each computer's status, sign-in, sync, and folder actions. If you sign in for a remote computer, open Microsoft's page on your current computer and enter that remote computer's code; the remote environment receives and stores its own credentials. Pending sign-ins identify the computer they authorize. Sync pauses on computers where Memory is off.
 
 Your notes stay in the same local folder. Memory copies them to `TritonAI Harness/memory/general` in your OneDrive (Nightly uses `TritonAI Harness Nightly`) and brings in your other computers' notes about every five minutes. Each computer only changes its own notes, so they never overwrite each other. The `Notes` folder syncs both ways; if you edit the same note on two computers before they sync, you keep both versions, one with "conflict" and the computer's name in its title.
 
@@ -41,6 +41,12 @@ A generated note is only deleted from OneDrive when sync has verified which comp
 
 ## How agents use it
 
-When Memory is on, Codex agents get a `tritonai-memory-…` skill that points to the folder. Each vault has its own skill, so Stable and Nightly can share a Codex home without overwriting or removing each other's memory skill. Agents read the notes when you ask about earlier work, and they only write to memory when you ask them to remember something or close out work. Agent notes go to this computer's inbox folder.
+When Memory is on, Harness tells Codex which memory skill belongs to this environment. Stable and Nightly have separate vaults even when they share a Codex home. When you ask Codex to remember something, correct a fact or close out work, look for the saved file path in its reply. The new note in this computer's inbox is available before the next daily summary.
 
-Turning Memory off stops new notes and removes the skill. Your notes stay in the folder.
+Turning Memory off stops new summaries and removes this environment's memory skill. Existing notes stay in the folder.
+
+## Removing a detail
+
+Ask Codex to redact a specific detail from your own notes or a pending inbox entry. It should preserve unrelated text and tell you which files changed and where copies remain. It leaves generated notes, processed inbox entries, device records and sessions alone.
+
+Deleting a conversation does not clear finished daily or project notes. Use **Settings > Maintenance > Memory > Manage environments > Open folder** to review those files on the computer that wrote them. A partial day can be rewritten from its sources. The summarizer is instructed to omit details you asked it to forget, but this does not guarantee erasure. Check original conversations, recovered copies, other devices and OneDrive history separately.
