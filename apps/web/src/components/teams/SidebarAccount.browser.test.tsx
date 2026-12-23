@@ -44,3 +44,16 @@ it("offers sign-in for a configured campus account", async () => {
   await act(async () => button.click());
   expect(props.controller.signIn).toHaveBeenCalledOnce();
 });
+it("disables pending sign-in cancel when sign-out is unavailable", async () => {
+  setup();
+  const props = {
+    ...account(true),
+    account: { configured: true, status: "pending", userCode: "ABCD1234" },
+    canSignOut: false,
+  } as unknown as ReturnType<typeof useUcsdAccount>;
+  await using _screen = await mount(<SidebarAccount {...props} />);
+  const cancel = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Cancel",
+  )!;
+  expect(cancel.disabled).toBe(true);
+});

@@ -1744,6 +1744,8 @@ describe("DesktopBackendConfiguration", () => {
       const previousAccountServiceUrl = process.env.TRITONAI_ACCOUNT_SERVICE_URL;
       const previousAccountAllowInsecureLoopback =
         process.env.TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK;
+      const previousTeamsMicrosoftOAuthJson = process.env.TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON;
+      const previousMicrosoftOAuthJson = process.env.TRITONAI_MICROSOFT_OAUTH_JSON;
       const previousOtlpHeaders = process.env.T3CODE_OTLP_HEADERS;
       const previousOtlpProtocol = process.env.T3CODE_OTLP_PROTOCOL;
       const ambientOtel = Object.entries(process.env).filter(([name]) => name.startsWith("OTEL_"));
@@ -1758,6 +1760,10 @@ describe("DesktopBackendConfiguration", () => {
         process.env.UCSD_AI_BASE_URL = "https://voice.example.test/v1";
         process.env.TRITONAI_ACCOUNT_SERVICE_URL = "https://accounts.example.test";
         process.env.TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK = "1";
+        process.env.TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON =
+          '{"tenantId":"11111111-1111-4111-a111-111111111111","clientId":"22222222-2222-4222-a222-222222222222"}';
+        process.env.TRITONAI_MICROSOFT_OAUTH_JSON =
+          '{"tenantId":"11111111-1111-4111-a111-111111111111","clientId":"33333333-3333-4333-a333-333333333333"}';
         process.env.T3CODE_OTLP_HEADERS = 'authorization="Bearer%20my-token"';
         process.env.T3CODE_OTLP_PROTOCOL = "http/protobuf";
 
@@ -1780,10 +1786,18 @@ describe("DesktopBackendConfiguration", () => {
           assert.equal(config.env.UCSD_AI_BASE_URL, "https://voice.example.test/v1");
           assert.equal(config.env.TRITONAI_ACCOUNT_SERVICE_URL, "https://accounts.example.test");
           assert.equal(config.env.TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK, "1");
+          assert.equal(
+            config.env.TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON,
+            '{"tenantId":"11111111-1111-4111-a111-111111111111","clientId":"22222222-2222-4222-a222-222222222222"}',
+          );
+          assert.equal(
+            config.env.TRITONAI_MICROSOFT_OAUTH_JSON,
+            '{"tenantId":"11111111-1111-4111-a111-111111111111","clientId":"33333333-3333-4333-a333-333333333333"}',
+          );
           assert.equal(config.env.T3CODE_OTLP_PROTOCOL, "http/protobuf");
           assert.equal(
             config.env.WSLENV,
-            "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:ANTHROPIC_API_KEY:TRITONAI_API_KEY:TRITONAI_ONPREM_API_KEY:TRITONAI_FRONTIER_API_KEY:UCSD_AI_BASE_URL:TRITONAI_ACCOUNT_SERVICE_URL:TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK:T3CODE_OTLP_HEADERS:T3CODE_OTLP_PROTOCOL",
+            "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:ANTHROPIC_API_KEY:TRITONAI_API_KEY:TRITONAI_ONPREM_API_KEY:TRITONAI_FRONTIER_API_KEY:UCSD_AI_BASE_URL:TRITONAI_ACCOUNT_SERVICE_URL:TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK:TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON:TRITONAI_MICROSOFT_OAUTH_JSON:T3CODE_OTLP_HEADERS:T3CODE_OTLP_PROTOCOL",
           );
         }).pipe(
           Effect.provide(
@@ -1817,6 +1831,8 @@ describe("DesktopBackendConfiguration", () => {
           "TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK",
           previousAccountAllowInsecureLoopback,
         );
+        restoreEnv("TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON", previousTeamsMicrosoftOAuthJson);
+        restoreEnv("TRITONAI_MICROSOFT_OAUTH_JSON", previousMicrosoftOAuthJson);
         for (const [name, value] of ambientOtel) restoreEnv(name, value);
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

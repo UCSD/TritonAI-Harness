@@ -56,7 +56,24 @@ vi.mock("../state/use-atom-command", () => {
           );
         const current = mocks.statuses.get(environmentId)!;
         const next: AccountStatus =
-          kind === "signOut" ? { ...current, status: "signed-out", profile: null } : current;
+          kind === "start"
+            ? {
+                ...current,
+                status: "pending",
+                profile: null,
+                userCode: "CODE1234",
+                verificationUrl: "https://campus.example.test/login?requestId=req-1",
+                expiresAt: Math.floor(Date.now() / 1000) + 600,
+              }
+            : kind === "signOut"
+              ? {
+                  ...current,
+                  status: "signed-out",
+                  profile: null,
+                  userCode: null,
+                  verificationUrl: null,
+                }
+              : current;
         mocks.statuses.set(environmentId, next);
         return {
           _tag: "Success",
@@ -105,6 +122,7 @@ function Account({ environmentId, id }: { environmentId: EnvironmentId; id: stri
     <div>
       <span data-account={id}>{account?.profile?.subject ?? account?.status ?? "unknown"}</span>
       <button onClick={() => void controller.check()}>Check {id}</button>
+      <button onClick={() => void controller.signIn()}>Sign in {id}</button>
       <button onClick={() => void controller.signOut()}>Sign out {id}</button>
     </div>
   );
@@ -265,5 +283,22 @@ it("reconciles persisted draft text on the first known account without broadcast
   await using _screen = await renderView();
   expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe("Personal text");
   expect(useDraftTeamMemoryStore.getState().entries).toEqual([]);
+  expect(changes).toEqual([]);
+});
+
+it("syncs pending sign-in start and cancellation across sibling consumers without invalidating team notices", async () => {
+  using _setup = setup();
+  mocks.statuses.set(environmentA, { ...status("Alice"), status: "signed-out", profile: null });
+  await using _screen = await renderView(true);
+  await settleTeams();
+  expect(container.querySelector('[data-account="first"]')?.textContent).toBe("signed-out");
+  expect(container.querySelector('[data-account="second"]')?.textContent).toBe("signed-out");
+  await press("Sign in first");
+  expect(container.querySelector('[data-account="first"]')?.textContent).toBe("pending");
+  expect(container.querySelector('[data-account="second"]')?.textContent).toBe("pending");
+  expect(changes).toEqual([]);
+  await press("Sign out first");
+  expect(container.querySelector('[data-account="first"]')?.textContent).toBe("signed-out");
+  expect(container.querySelector('[data-account="second"]')?.textContent).toBe("signed-out");
   expect(changes).toEqual([]);
 });

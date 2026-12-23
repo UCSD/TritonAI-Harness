@@ -71,7 +71,12 @@ export function SidebarAccount({
               Confirm code <strong className="font-mono">{account.userCode}</strong>
             </p>
           ) : null}
-          <Button size="xs" variant="ghost" onClick={() => void controller.signOut()}>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={busy || !canSignOut}
+            onClick={() => void controller.signOut()}
+          >
             Cancel
           </Button>
         </div>

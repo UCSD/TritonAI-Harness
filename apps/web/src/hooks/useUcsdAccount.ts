@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { accountCallbackId } from "@t3tools/shared/accountCallback";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useId, useSyncExternalStore } from "react";
 
 import {
   draftTeamMemoryAccountRevision,
@@ -17,7 +17,12 @@ import { ensureLocalApi } from "../localApi";
 import { serverEnvironment } from "../state/server";
 import { usePreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
-import { emitUcsdAccountChanged, onUcsdAccountChanged } from "./ucsdAccountEvents";
+import {
+  emitUcsdAccountChanged,
+  emitUcsdAccountLoginStateChanged,
+  onUcsdAccountChanged,
+  onUcsdAccountLoginStateChanged,
+} from "./ucsdAccountEvents";
 export function useUcsdAccount(environmentId: EnvironmentId): AccountLoginState & {
   controller: ReturnType<typeof createAccountLoginController>;
   canSignIn: boolean;
@@ -30,17 +35,23 @@ export function useUcsdAccount(environmentId: EnvironmentId): AccountLoginState 
   const start = useAtomCommand(serverEnvironment.startAccountLogin, { reportFailure: false });
   const poll = useAtomCommand(serverEnvironment.pollAccountLogin, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.signOutAccount, { reportFailure: false });
+  const eventSource = useId();
   const controller = createAccountLoginController({
     getStatus: async () => accountCommandValue(await getStatus({ environmentId, input: {} })),
     start: async () => {
       const bridge = window.desktopBridge?.accountLogin;
-      if (!bridge) return accountCommandValue(await start({ environmentId, input: {} }));
+      if (!bridge) {
+        const account = accountCommandValue(await start({ environmentId, input: {} }));
+        emitUcsdAccountLoginStateChanged(environmentId, eventSource);
+        return account;
+      }
       const receiver = await bridge.prepare();
       try {
         const account = accountCommandValue(
           await start({ environmentId, input: { returnUrl: receiver.returnUrl } }),
         );
         if (account.returnUrl !== receiver.returnUrl) await bridge.cancel(receiver.id);
+        emitUcsdAccountLoginStateChanged(environmentId, eventSource);
         return account;
       } catch (error) {
         await bridge.cancel(receiver.id);
@@ -58,7 +69,10 @@ export function useUcsdAccount(environmentId: EnvironmentId): AccountLoginState 
     signOut: async (account) => {
       const id = account?.returnUrl ? accountCallbackId(account.returnUrl) : null;
       if (id) await window.desktopBridge?.accountLogin?.cancel(id);
-      return accountCommandValue(await signOut({ environmentId, input: {} }));
+      const next = accountCommandValue(await signOut({ environmentId, input: {} }));
+      if (account?.status === "pending")
+        emitUcsdAccountLoginStateChanged(environmentId, eventSource);
+      return next;
     },
     openExternal: (url) => ensureLocalApi().shell.openExternal(url),
     now: Date.now,
@@ -78,11 +92,17 @@ export function useUcsdAccount(environmentId: EnvironmentId): AccountLoginState 
     };
     window.addEventListener("focus", checkOnReturn);
     const cancelAccountChange = onUcsdAccountChanged(environmentId, checkOnReturn);
+    const cancelLoginStateChange = onUcsdAccountLoginStateChanged(
+      environmentId,
+      eventSource,
+      checkOnReturn,
+    );
     return () => {
       window.removeEventListener("focus", checkOnReturn);
       cancelAccountChange();
+      cancelLoginStateChange();
     };
-  }, [controller, environmentId]);
+  }, [controller, environmentId, eventSource]);
 
   const accountStatus = state.account?.status;
   const identity = state.account?.profile
