@@ -6,7 +6,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   activateManagedRelayAuthentication,
   deactivateManagedRelayAuthentication,
-} from "./managedAuth";
+} from "./managedRelaySession";
 
 vi.mock("@clerk/react", () => ({
   useClerk: vi.fn(),

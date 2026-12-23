@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
 import {
+  isManagedTunnelProviderKind,
   RelayCloudEnvironmentHealthProofPayload,
   RelayEnvironmentHealthResponse,
   RelayEnvironmentHealthResponseProofPayload,
@@ -47,7 +48,11 @@ import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
-import { isManagedEndpointHostname } from "../deploymentConfig.ts";
+import {
+  isManagedEndpointHostname,
+  isReverseTunnelHostname,
+  REVERSE_TUNNEL_DNS_RECORD_MARKER,
+} from "../deploymentConfig.ts";
 
 function environmentConnectNotAuthorizedReasonMessage(
   reason: RelayEnvironmentConnectNotAuthorizedReason,
@@ -299,9 +304,10 @@ export function validateManagedEndpoint(input: {
   readonly link: EnvironmentLinks.RelayLinkedEnvironmentRecord;
   readonly allocation: ManagedEndpointAllocations.ManagedEndpointAllocation | null;
   readonly baseDomain: string | undefined;
+  readonly relayIssuer?: string | undefined;
 }): Result.Result<RelayManagedEndpoint, ManagedEndpointValidationFailure> {
-  const { link, allocation, baseDomain } = input;
-  if (link.endpoint.providerKind !== "cloudflare_tunnel") {
+  const { link, allocation, baseDomain, relayIssuer } = input;
+  if (!isManagedTunnelProviderKind(link.endpoint.providerKind)) {
     return Result.fail({
       reason: "endpoint_provider_not_managed",
       attributes: { "relay.authorization.endpoint_provider_kind": link.endpoint.providerKind },
@@ -316,37 +322,58 @@ export function validateManagedEndpoint(input: {
     "relay.authorization.allocation_has_tunnel_id": allocation.tunnelId !== null,
     "relay.authorization.allocation_has_dns_record_id": allocation.dnsRecordId !== null,
   };
-  if (!baseDomain) {
-    return Result.fail({
-      reason: "managed_endpoint_base_domain_not_configured",
-      attributes: allocationAttributes,
-    });
-  }
-  if (
-    allocation.readyAt === null ||
-    allocation.tunnelId === null ||
-    allocation.dnsRecordId === null
-  ) {
-    return Result.fail({
-      reason: "managed_endpoint_allocation_not_ready",
-      attributes: allocationAttributes,
-    });
-  }
-  if (!isManagedEndpointHostname(allocation.hostname, baseDomain)) {
-    return Result.fail({
-      reason: "managed_endpoint_hostname_invalid",
-      attributes: {
-        ...allocationAttributes,
-        "relay.authorization.managed_endpoint_base_domain": baseDomain,
-      },
-    });
+  if (link.endpoint.providerKind === "t3_relay") {
+    if (
+      allocation.readyAt === null ||
+      allocation.tunnelId === null ||
+      allocation.dnsRecordId !== REVERSE_TUNNEL_DNS_RECORD_MARKER
+    ) {
+      return Result.fail({
+        reason: "managed_endpoint_allocation_not_ready",
+        attributes: allocationAttributes,
+      });
+    }
+    if (!relayIssuer || !isReverseTunnelHostname(allocation.hostname, relayIssuer)) {
+      return Result.fail({
+        reason: "managed_endpoint_hostname_invalid",
+        attributes: allocationAttributes,
+      });
+    }
+  } else {
+    if (!baseDomain) {
+      return Result.fail({
+        reason: "managed_endpoint_base_domain_not_configured",
+        attributes: allocationAttributes,
+      });
+    }
+    if (
+      allocation.readyAt === null ||
+      allocation.tunnelId === null ||
+      allocation.dnsRecordId === null
+    ) {
+      return Result.fail({
+        reason: "managed_endpoint_allocation_not_ready",
+        attributes: allocationAttributes,
+      });
+    }
+    if (!isManagedEndpointHostname(allocation.hostname, baseDomain)) {
+      return Result.fail({
+        reason: "managed_endpoint_hostname_invalid",
+        attributes: {
+          ...allocationAttributes,
+          "relay.authorization.managed_endpoint_base_domain": baseDomain,
+        },
+      });
+    }
   }
   const endpoint = ManagedEndpointAllocations.resolveReadyManagedEndpoint({
     allocation,
     baseDomain,
+    relayIssuer,
   });
   if (
     endpoint === null ||
+    endpoint.providerKind !== link.endpoint.providerKind ||
     endpoint.httpBaseUrl !== link.endpoint.httpBaseUrl ||
     endpoint.wsBaseUrl !== link.endpoint.wsBaseUrl
   ) {
@@ -391,6 +418,7 @@ const make = Effect.gen(function* () {
         link: input.link,
         allocation: input.allocation,
         baseDomain: settings.managedEndpointBaseDomain,
+        relayIssuer,
       });
       if (Result.isSuccess(result)) {
         return result.success;

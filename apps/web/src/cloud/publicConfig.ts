@@ -18,7 +18,11 @@ export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPubli
   }
 }
 
+export type CloudAuthMode = "clerk" | "ucsd";
+
 export interface CloudPublicConfig {
+  readonly authMode: CloudAuthMode | null;
+  readonly managedEndpointProviderKind: "cloudflare_tunnel" | "t3_relay";
   readonly clerkPublishableKey: string | null;
   readonly clerkJwtTemplate: string | null;
   readonly relayUrl: string | null;
@@ -43,14 +47,37 @@ function normalizeSecureUrl(value: string): string | null {
 }
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {
+  const clerkPublishableKey = trimNonEmpty(
+    import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
+  );
+  const clerkJwtTemplate = trimNonEmpty(
+    import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined,
+  );
+  const relayUrl = normalizeSecureRelayUrl(
+    (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
+  );
+  const explicitAuthMode = trimNonEmpty(
+    import.meta.env.VITE_CLOUD_AUTH_MODE as string | undefined,
+  )?.toLowerCase();
+  const hasClerk = Boolean(clerkPublishableKey && clerkJwtTemplate);
+  const authMode: CloudAuthMode | null = !relayUrl
+    ? null
+    : explicitAuthMode === "ucsd"
+      ? "ucsd"
+      : explicitAuthMode === "clerk"
+        ? hasClerk
+          ? "clerk"
+          : null
+        : hasClerk
+          ? "clerk"
+          : "ucsd";
+
   return {
-    clerkPublishableKey: trimNonEmpty(
-      import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
-    ),
-    clerkJwtTemplate: trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
-    relayUrl: normalizeSecureRelayUrl(
-      (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
-    ),
+    authMode,
+    managedEndpointProviderKind: authMode === "ucsd" ? "t3_relay" : "cloudflare_tunnel",
+    clerkPublishableKey,
+    clerkJwtTemplate,
+    relayUrl,
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
         (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",
@@ -96,7 +123,14 @@ export function resolveRelayTracingConfig() {
 
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
-  if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
+  if (!config.relayUrl || !config.authMode) {
+    return false;
+  }
+  if (config.authMode === "ucsd") {
+    // UCSD OAuth runs through a Harness backend (desktop, local web, or DSMLP), not a backend-less static hosted app.
+    return !isHostedStaticApp();
+  }
+  if (!config.clerkPublishableKey || !config.clerkJwtTemplate) {
     return false;
   }
 

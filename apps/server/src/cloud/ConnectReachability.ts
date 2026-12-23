@@ -7,6 +7,7 @@ import {
   TRITONAI_APP_BASE_NAME,
   TRITONAI_CONNECT_NAME,
 } from "@t3tools/contracts";
+import { REVERSE_TUNNEL_ERROR_HEADER } from "@t3tools/shared/reverseTunnelProtocol";
 import { readTailscaleExitNode, type TailscaleExitNode } from "@t3tools/tailscale";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -49,7 +50,12 @@ const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
 
 export type EndpointProbe =
-  | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
+  | {
+      readonly kind: "status";
+      readonly status: number;
+      readonly cloudflareError?: string;
+      readonly reverseTunnelError?: string;
+    }
   | {
       readonly kind: "dns_failed";
       /** Whether public DNS has the name; absent when it could not be asked. */
@@ -136,11 +142,22 @@ export function classifyReachability(
       `Restart ${TRITONAI_APP_BASE_NAME} so the tunnel uses the port the server listens on.`,
     );
   }
+  const isReverseTunnel = connector.protocol === "t3_relay";
   if (endpoint === null || connector.readyConnections === 0) {
     return fail(
       "connector_not_ready",
-      "cloudflared has not connected to Cloudflare yet.",
+      isReverseTunnel
+        ? `${TRITONAI_CONNECT_NAME} has not connected to the relay yet.`
+        : "cloudflared has not connected to Cloudflare yet.",
       "Wait a minute. If it stays, check the network and the server log.",
+    );
+  }
+  const reverseTunnelError = endpoint.kind === "status" ? endpoint.reverseTunnelError : undefined;
+  if (status === 503 && reverseTunnelError === "tunnel_down") {
+    return fail(
+      "no_connector",
+      `The ${TRITONAI_CONNECT_NAME} relay has no live tunnel connection from this machine.`,
+      restart,
     );
   }
   const cloudflareError = endpoint.kind === "status" ? endpoint.cloudflareError : undefined;
@@ -309,6 +326,10 @@ const make = Effect.gen(function* () {
         .pipe(Effect.timeoutOption(ENDPOINT_REQUEST_TIMEOUT));
       if (Option.isNone(response)) return { kind: "timeout" } satisfies EndpointProbe;
       const { status } = response.value;
+      const reverseTunnelError = response.value.headers[REVERSE_TUNNEL_ERROR_HEADER]?.trim();
+      if (status === 503 && reverseTunnelError) {
+        return { kind: "status", status, reverseTunnelError } satisfies EndpointProbe;
+      }
       if (status !== 530) return { kind: "status", status } satisfies EndpointProbe;
       // Cloudflare's error page is HTML unless the client accepts JSON, which carries
       // `"error_code":1033`. Clients that send no User-Agent get `error code: 1033`.
@@ -358,7 +379,11 @@ const make = Effect.gen(function* () {
       edgeReachable: null,
       exitNode: null,
     };
-    if (connector === null || (endpoint?.kind === "status" && endpoint.status === 200)) {
+    if (
+      connector === null ||
+      connector.protocol === "t3_relay" ||
+      (endpoint?.kind === "status" && endpoint.status === 200)
+    ) {
       return facts;
     }
     const [edgeResults, exitNode] = yield* Effect.all(

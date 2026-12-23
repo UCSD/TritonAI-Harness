@@ -68,9 +68,21 @@ vi.mock(import("../../cloud/publicConfig"), async (original) => ({
   ...(await original()),
   hasCloudPublicConfig: () => state.cloud,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
+vi.mock(import("../../cloud/cloudAuth"), async (original) => ({
   ...(await original()),
-  useAuth: (() => state.auth) as never,
+  useCloudAuth: (() => ({
+    mode: "clerk",
+    isLoaded: state.auth.isLoaded ?? true,
+    isSignedIn: state.auth.isSignedIn ?? false,
+    userId: state.auth.isSignedIn ? "user_1" : null,
+    profile: null,
+    loadFailed: false,
+    getRelayToken: async () => null,
+    openSignIn: () => undefined,
+    signOut: async () => undefined,
+    retryLoad: () => undefined,
+    openAccountPage: null,
+  })) as never,
 }));
 vi.mock(import("../clerk/clerkLoadFailure"), async (original) => ({
   ...(await original()),

@@ -104,6 +104,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetStorageCleanupReport]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetDatabaseStorage]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetAccountStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverGetAccountRelayToken]: AuthProvidersManageScope,
   [WS_METHODS.serverStartAccountLogin]: AuthProvidersManageScope,
   [WS_METHODS.serverPollAccountLogin]: AuthProvidersManageScope,
   [WS_METHODS.serverSignOutAccount]: AuthProvidersManageScope,

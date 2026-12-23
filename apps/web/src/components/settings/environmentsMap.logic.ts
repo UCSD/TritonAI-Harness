@@ -840,7 +840,7 @@ interface FleetMetrics {
 const REGULAR: FleetMetrics = {
   app: 136,
   wire: 72,
-  pill: 82,
+  pill: 118,
   pillGap: 20,
   card: 164,
   target: 188,
@@ -852,9 +852,9 @@ const REGULAR: FleetMetrics = {
 /** The least each measure can be with its text still whole: a narrow settings column. */
 const COMPACT: FleetMetrics = {
   app: 124,
-  wire: 28,
-  pill: 72,
-  pillGap: 14,
+  wire: 16,
+  pill: 102,
+  pillGap: 10,
   card: 148,
   target: 146,
   linkRun: 36,
@@ -866,7 +866,7 @@ const COMPACT: FleetMetrics = {
 const ROOMY: FleetMetrics = {
   app: 148,
   wire: 112,
-  pill: 88,
+  pill: 124,
   pillGap: 26,
   card: 180,
   target: 220,

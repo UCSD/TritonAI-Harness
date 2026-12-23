@@ -1,7 +1,7 @@
-import { useClerk } from "@clerk/react";
+import { useCloudAuth } from "../../cloud/cloudAuth";
 
 export function useClerkLoadFailed() {
-  return useClerk().status === "error";
+  return useCloudAuth().loadFailed;
 }
 
 export function retryClerkLoad() {
