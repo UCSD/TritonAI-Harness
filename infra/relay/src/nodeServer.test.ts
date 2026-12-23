@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalFetch:off
-// @effect-diagnostics globalFetchInEffect:off
+// @effect-diagnostics nodeBuiltinImport:off - Integration test uses node:crypto for ephemeral test key/token generation.
+// @effect-diagnostics globalDate:off - Uses Date timestamps in jose SignJWT claims during test fixture setup.
+// @effect-diagnostics globalFetch:off - Exercises the live Node HTTP relay server over real loopback fetch calls.
+// @effect-diagnostics globalFetchInEffect:off - Issues real loopback fetch assertions inside it.live Effect tests.
 import * as NodeCrypto from "node:crypto";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { WebSocket, type RawData } from "ws";

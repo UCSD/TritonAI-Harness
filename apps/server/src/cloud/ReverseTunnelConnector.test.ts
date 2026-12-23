@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off
-// @effect-diagnostics globalTimers:off
+// @effect-diagnostics nodeBuiltinImport:off - Test spins up a real local node:http server to verify reverse-tunnel forwarding.
+// @effect-diagnostics globalFetch:off - Sends real loopback requests in integration assertions.
+// @effect-diagnostics globalTimers:off - Uses bounded timeout promises for raw WebSocket frame assertions.
 import * as NodeHttp from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { describe, expect, it } from "vite-plus/test";

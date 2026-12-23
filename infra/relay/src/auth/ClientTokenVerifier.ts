@@ -60,8 +60,9 @@ export const layerJwks = (options: JwksClientTokenVerifierOptions) =>
           });
         })();
 
-    const verify = (token: string) =>
-      Effect.tryPromise({
+    const verify = Effect.fn("ClientTokenVerifier.verifyJwks")(function* (token: string) {
+      yield* Effect.annotateCurrentSpan("relay.auth.token_length", token.length);
+      return yield* Effect.tryPromise({
         try: async () => {
           const { payload } = await jwtVerify(token, keySet, {
             issuer: options.issuer,
@@ -80,11 +81,8 @@ export const layerJwks = (options: JwksClientTokenVerifierOptions) =>
           };
         },
         catch: (cause) => new ClientTokenVerificationFailed({ cause }),
-      }).pipe(
-        Effect.withSpan("verify_jwks_client_bearer_token", {
-          attributes: { "relay.auth.token_length": token.length },
-        }),
-      );
+      });
+    });
 
     return ClientTokenVerifier.of({
       verifyClientBearer: verify,

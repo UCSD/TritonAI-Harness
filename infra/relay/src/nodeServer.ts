@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalTimers:off
-// @effect-diagnostics globalConsole:off
-// @effect-diagnostics globalFetch:off
+// @effect-diagnostics nodeBuiltinImport:off - Standalone Node HTTP/crypto/URL entrypoint for DSMLP relay hosting.
+// @effect-diagnostics globalTimers:off - Uses Node AbortSignal/setTimeout for raw HTTP server shutdown and loopback probe timeouts.
+// @effect-diagnostics globalConsole:off - Emits startup/shutdown status lines from the standalone Node CLI entrypoint.
+// @effect-diagnostics globalFetch:off - Performs loopback /health probe outside Effect services when verifying local relay startup.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";

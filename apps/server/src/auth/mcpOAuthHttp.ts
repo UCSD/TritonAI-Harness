@@ -7,6 +7,7 @@ import {
   EnvironmentHttpApi,
   mcpClientScopes,
 } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -80,6 +81,9 @@ export const layer = HttpApiBuilder.group(
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const cloudLink = yield* CloudLink.CloudLink;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+    const configuredHostedApp = yield* Config.option(
+      Config.NonEmptyString("T3CODE_HOSTED_APP_URL"),
+    );
     const hostedAppUrl = yield* agentApprovalAppUrlConfig.pipe(
       Effect.orElseSucceed(() => DEFAULT_HOSTED_APP_URL),
     );
@@ -88,13 +92,21 @@ export const layer = HttpApiBuilder.group(
       cloudLink.linkState().pipe(
         Effect.flatMap((state) => {
           const issuerUrl = new URL(issuer);
-          return state.linked &&
+          const issuerPathPrefix = issuerUrl.pathname.replace(/\/+$/u, "");
+          const issuerHostAndPath = `${issuerUrl.hostname}${issuerPathPrefix}`;
+          const targetHostedAppUrl =
+            issuerPathPrefix.length === 0
+              ? hostedAppUrl
+              : Option.isSome(configuredHostedApp)
+                ? hostedAppUrl
+                : null;
+          return targetHostedAppUrl !== null &&
+            state.linked &&
             !state.linkRevoked &&
-            state.tunnelHostname === issuerUrl.hostname &&
-            issuerUrl.pathname === "/"
+            state.tunnelHostname === issuerHostAndPath
             ? serverEnvironment.getEnvironmentId.pipe(
                 Effect.map((environmentId) => {
-                  const url = new URL(HOSTED_APPROVAL_PATH, hostedAppUrl);
+                  const url = new URL(HOSTED_APPROVAL_PATH, targetHostedAppUrl);
                   url.search = search;
                   url.searchParams.set("environment", environmentId);
                   return Option.some(url.toString());
@@ -152,14 +164,25 @@ export const layer = HttpApiBuilder.group(
             const hosted = authorization.success.client.peerLink
               ? Option.none()
               : yield* hostedApprovalUrl(urls.issuer, url.search);
+            if (Option.isSome(hosted)) {
+              return HttpServerResponse.redirect(hosted.value, { headers });
+            }
             const issuerPathPrefix = new URL(urls.issuer).pathname.replace(/\/+$/u, "");
-            return HttpServerResponse.redirect(
-              Option.getOrElse(
-                hosted,
-                () => `${issuerPathPrefix}${APPROVAL_PAGE_PATH}${url.search}`,
-              ),
-              { headers },
-            );
+            if (issuerPathPrefix.length > 0) {
+              // Path-prefixed reverse tunnels share an origin and run under `CSP: sandbox; default-src 'none'`,
+              // so the SPA approval page cannot execute scripts or load root-relative assets there.
+              return HttpServerResponse.text(
+                renderErrorPage(
+                  "Browser sign-in approval is not available directly on a shared reverse-tunnel path. Configure T3CODE_HOSTED_APP_URL for hosted approvals, or approve on this environment's local address.",
+                ),
+                {
+                  status: 400,
+                  contentType: "text/html; charset=utf-8",
+                  headers: PAGE_HEADERS,
+                },
+              );
+            }
+            return HttpServerResponse.redirect(`${APPROVAL_PAGE_PATH}${url.search}`, { headers });
           }
           const error = authorization.failure;
           return error._tag === "McpOAuthPageError"

@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalTimers:off
+// @effect-diagnostics nodeBuiltinImport:off - Multiplexes raw Node HTTP/stream/crypto primitives over ws sockets in the Node relay host.
+// @effect-diagnostics globalTimers:off - Drives raw WebSocket heartbeat pings and stream idle timeouts outside Effect fibers.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";

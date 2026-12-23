@@ -36,6 +36,14 @@ function readEnvironmentId(): EnvironmentId | null {
   return value ? EnvironmentId.make(value) : null;
 }
 
+function supportsDirectConnectAgentPage(environmentUrl: string): boolean {
+  try {
+    return new URL(environmentUrl).pathname.replace(/\/+$/u, "").length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Sends each call with the owner's T3 Connect session and remembers where the environment is. */
 function connectTransport(
   environmentId: EnvironmentId,
@@ -180,7 +188,7 @@ export function ApproveAgentSurface() {
       environmentLabel={environment?.label}
       footer={
         <div className="mt-6 flex flex-wrap gap-2">
-          {environment ? (
+          {environment && supportsDirectConnectAgentPage(environment.url) ? (
             <Button
               size="sm"
               variant="link"

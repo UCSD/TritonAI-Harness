@@ -13445,5 +13445,36 @@
   "1f4e429b52dc4756": "Harness konnte dieses Update nicht verifizieren, daher wurde es nicht installiert. Installieren Sie es von der TritonAI-Website neu; Ihre Threads und Einstellungen bleiben erhalten.",
   "23b90885b86b75bd": "Entwicklermodus",
   "8fe86e427b40498e": "Git-Steuerelemente, Issues, Pull Requests, das Terminal und Entwicklereinstellungen anzeigen. Agenten können auch bei deaktiviertem Modus Code schreiben und ausführen.",
-  "6696edb7adb48d77": "git branches zweige terminal versionsverwaltung issues pull requests worktrees diffs geräte simulatoren skripte"
+  "6696edb7adb48d77": "git branches zweige terminal versionsverwaltung issues pull requests worktrees diffs geräte simulatoren skripte",
+  "e8cbd8f1faf0ab0a": "Verbinde deine Rechner über das UC San Diego {connect}-Beta-Relay mit deiner UC San Diego-Anmeldung. Ist die Option aus, blendet dieses Gerät {connect}-Steuerelemente aus und sendet keine Relay-Anfragen.",
+  "c5707e459a4df8a3": "beta tritonai connect t3 connect relay ucsd dsmlp tunnel remote rechner",
+  "5524e6751b43136d": "{connect}-Token konnte nicht ausgestellt werden.",
+  "79b66397b60e17fa": "UC San Diego",
+  "ca0651aa06332efd": "Verwende dein UC San Diego Single Sign-On-Konto, um deine Umgebungen zu verknüpfen und zu erreichen.",
+  "9e360f625c309665": "Verbinde dich zuerst mit deiner lokalen Umgebung, um dich mit UC San Diego anzumelden.",
+  "cac8391e596af633": "Die UC San Diego-Anmeldung ist auf diesem Server nicht konfiguriert.",
+  "c1ab65a0e8a57d8c": "Schließe die Anmeldung mit UC San Diego in deinem Browser ab.",
+  "33153339258fb505": "Bestätigungscode:",
+  "7c0468f75c217cc8": [
+    "Dies öffnet die UC San Diego-Anmeldung in deinem Browser und verbindet dein Konto mit",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "fa9e283f17497586": "Browser erneut öffnen",
+  "165b1e80e7911320": "Wird geöffnet…",
+  "0a46bc3ed49db83e": "Mit UC San Diego anmelden",
+  "cf7757fed575ddf7": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "-Konto"
+  ],
+  "9c25cb074d8f049f": "Mobile Clients"
 }

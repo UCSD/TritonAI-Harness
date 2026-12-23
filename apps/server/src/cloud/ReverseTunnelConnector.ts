@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalTimers:off
-// @effect-diagnostics globalDate:off
+// @effect-diagnostics nodeBuiltinImport:off - Bridges multiplexed ws frames directly onto local Node HTTP/TCP sockets.
+// @effect-diagnostics globalTimers:off - Schedules reconnect backoff and WebSocket keepalive timers inside the standalone connector loop.
+// @effect-diagnostics globalDate:off - Tracks monotonic/wall-clock connection state timestamps in plain connector callbacks.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import { WebSocket, type RawData } from "ws";

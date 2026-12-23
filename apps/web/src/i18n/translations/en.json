@@ -13458,5 +13458,36 @@
   "1f4e429b52dc4756": "Harness could not verify this update, so it was not installed. Reinstall from the TritonAI site; your threads and settings stay.",
   "23b90885b86b75bd": "Developer Mode",
   "8fe86e427b40498e": "Show Git controls, Issues, Pull Requests, the terminal and developer settings. Agents can still write and run code when this is off.",
-  "6696edb7adb48d77": "git branches terminal source control issues pull requests worktrees diffs devices simulators scripts"
+  "6696edb7adb48d77": "git branches terminal source control issues pull requests worktrees diffs devices simulators scripts",
+  "e8cbd8f1faf0ab0a": "Link your machines over the UC San Diego {connect} beta relay using your UC San Diego sign-in. While off, this device hides {connect} controls and makes no relay requests.",
+  "c5707e459a4df8a3": "beta tritonai connect t3 connect relay ucsd dsmlp tunnel remote machines",
+  "5524e6751b43136d": "Could not mint {connect} token.",
+  "79b66397b60e17fa": "UC San Diego",
+  "ca0651aa06332efd": "Use your UC San Diego Single Sign-On account to link and reach your environments.",
+  "9e360f625c309665": "Connect to your local environment first to sign in with UC San Diego.",
+  "cac8391e596af633": "UC San Diego sign-in is not configured on this server.",
+  "c1ab65a0e8a57d8c": "Finish signing in with UC San Diego in your browser.",
+  "33153339258fb505": "Confirmation code:",
+  "7c0468f75c217cc8": [
+    "This opens UC San Diego sign-in in your browser and connects your account to",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "fa9e283f17497586": "Reopen browser",
+  "165b1e80e7911320": "Opening…",
+  "0a46bc3ed49db83e": "Sign in with UC San Diego",
+  "cf7757fed575ddf7": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " Account"
+  ],
+  "9c25cb074d8f049f": "Mobile clients"
 }

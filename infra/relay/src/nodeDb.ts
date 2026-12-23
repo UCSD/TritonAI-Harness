@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off
+// @effect-diagnostics nodeBuiltinImport:off - Uses Node filesystem and URL APIs to locate and apply PGlite SQL migrations.
+// @effect-diagnostics globalDate:off - Records migration timestamps inside plain async PGlite startup before Effect services run.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -85,14 +85,17 @@ function toSqlError(cause: unknown): SqlError.SqlError {
   });
 }
 
-function execSql(pg: PGlite, statement: string): Effect.Effect<void, SqlError.SqlError> {
+const execSql = Effect.fn("NodeRelayDb.execSql")(function (
+  pg: PGlite,
+  statement: string,
+): Effect.Effect<void, SqlError.SqlError> {
   return Effect.tryPromise({
     try: async () => {
       await pg.exec(statement);
     },
     catch: toSqlError,
   });
-}
+});
 
 function makePglitePgClient(pg: PGlite): PgClient {
   const semaphore = Semaphore.makeUnsafe(1);
