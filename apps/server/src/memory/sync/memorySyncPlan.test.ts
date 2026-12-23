@@ -8,6 +8,7 @@ import {
   planMemorySync,
   type SyncAction,
   type SyncDevice,
+  type SyncPlanInput,
   type SyncedFile,
 } from "./memorySyncPlan.ts";
 
@@ -24,9 +25,11 @@ const plan = (options: {
   readonly written?: ReadonlyArray<string>;
   readonly remoteDevices?: ReadonlyArray<SyncDevice>;
   readonly ownerId?: string | null;
+  readonly inboxMoves?: SyncPlanInput["inboxMoves"];
 }): ReadonlyArray<SyncAction> =>
   planMemorySync({
     device,
+    inboxMoves: options.inboxMoves ?? {},
     remoteDevices: options.remoteDevices ?? [device],
     local: new Map<string, LocalFile>(
       Object.entries(options.local ?? {}).map(([path, sha256]) => [path, { sha256 }]),
@@ -201,6 +204,28 @@ describe("this computer's files", () => {
       path: pending,
       ifMatch: "e1",
     });
+  });
+
+  it("requires the recorded destination, its bytes and an unchanged pending cloud file", () => {
+    const pending = "Inbox/5c9e/idea.md";
+    const processed = "Inbox/5c9e/processed/2026-09-29/idea-2.md";
+    const baseline = {
+      cloud: { [pending]: "e1" },
+      synced: { [pending]: ["original", "e1"] as [string, string] },
+      inboxMoves: { [pending]: { path: processed, sha256: "edited" } },
+    };
+    const local = { [processed]: "edited" };
+    const download = { kind: "download", path: pending };
+    expect(plan(baseline)).toContainEqual(download);
+    expect(plan({ ...baseline, local: { [processed]: "different" } })).toContainEqual(download);
+    expect(plan({ ...baseline, local: { [processed + ".copy"]: "edited" } })).toContainEqual(
+      download,
+    );
+    expect(plan({ ...baseline, local, cloud: { [pending]: "e2" } })).toContainEqual(download);
+    expect(plan({ ...baseline, local })).toEqual([
+      { kind: "upload", path: processed, ifMatch: null },
+      { kind: "deleteCloud", path: pending, ifMatch: "e1" },
+    ]);
   });
 
   it("keeps a cloud copy someone else changed and stops if its device record was taken over", () => {

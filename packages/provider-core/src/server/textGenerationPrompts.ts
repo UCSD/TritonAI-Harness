@@ -736,6 +736,8 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
 
 // Daily memory
 
+export const DAILY_MEMORY_ACTIVITY_LIMIT = 80_000;
+
 export interface DailyMemoryPromptInput {
   /** The local day being summarized, `YYYY-MM-DD`. */
   day: string;
@@ -768,7 +770,7 @@ export function buildDailyMemoryPrompt(input: DailyMemoryPromptInput) {
     ...(input.projectNames.length > 0 ? input.projectNames.map((name) => `- ${name}`) : ["(none)"]),
     "",
     "Thread activity:",
-    limitSection(input.activity, 80_000),
+    limitSection(input.activity, DAILY_MEMORY_ACTIVITY_LIMIT),
     "",
     "Inbox notes:",
     input.inboxNotes.trim().length > 0 ? limitSection(input.inboxNotes, 20_000) : "(none)",
