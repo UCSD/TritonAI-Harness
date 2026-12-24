@@ -1,4 +1,4 @@
-import { ExperimentalTeamsSetting } from "./ExperimentalTeamsSetting";
+import { ExperimentalTeamsSetting, useTeamsOffered } from "./ExperimentalTeamsSetting";
 import { isFeatureAvailable } from "~/features";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
@@ -832,14 +832,17 @@ export function ExperimentalFeaturesSection() {
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
   const guidedTourEnabled = settings.experimentalGuidedTourEnabled;
+  const teamsOffered = useTeamsOffered();
+  const guidedTourOffered = isFeatureAvailable("guidedTour");
+  if (!teamsOffered && !guidedTourOffered) return null;
   return (
     <CollapsedFeaturesSection
       id="experimental-features"
       title={gt("Experimental")}
       targetIds={EXPERIMENTAL_FEATURE_TARGET_IDS}
     >
-      <ExperimentalTeamsSetting />
-      {isFeatureAvailable("guidedTour") ? (
+      {teamsOffered ? <ExperimentalTeamsSetting /> : null}
+      {guidedTourOffered ? (
         <SettingsRow
           {...setting("experimental-guided-tour")}
           description={gt(

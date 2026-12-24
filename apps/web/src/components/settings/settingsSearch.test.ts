@@ -269,6 +269,7 @@ describe("searchSettings", () => {
       canManageLocalBackend: false,
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
+      hasTeamsRelease: true,
       hasTeams: false,
     });
     expect(searchSettings("teams", available)).toContainEqual(
@@ -285,6 +286,18 @@ describe("searchSettings", () => {
     expect(isSettingsSearchScopeAvailable(target!.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(target!.scope, "project")).toBe(false);
     expect(isSettingsSearchScopeAvailable(target!.scope, "checkout")).toBe(false);
+  });
+
+  it("hides the Teams opt-in when no connected server's release offers it", () => {
+    const available = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    });
+    expect(available.some((item) => item.id === "experimental-teams")).toBe(false);
   });
 
   it("finds Team Skills only where Teams is configured", () => {

@@ -12,6 +12,9 @@ import { expect, it, vi } from "vite-plus/test";
 type Reply = TeamsResult | TeamsError | Promise<TeamsResult | TeamsError>;
 const mocks = vi.hoisted(() => ({
   calls: [] as TeamCommand[],
+  permission: "allowed" as "allowed" | "pending" | "refused",
+  teamsEnabled: true,
+  serverConfigs: new Map<string, unknown>(),
   reply: (_command: TeamCommand): Reply => {
     throw new Error("No reply configured");
   },
@@ -29,9 +32,16 @@ vi.mock("../../state/use-atom-command", async () => {
   };
   return { useAtomCommand: () => request };
 });
-vi.mock("./useTeamsPermission", () => ({ useTeamsPermission: () => true }));
-vi.mock("./useTeamsEnabled", () => ({ useTeamsEnabled: () => true }));
-vi.mock("../../state/entities", () => ({ useProject: () => null, useProjects: () => [] }));
+vi.mock("./useTeamsPermission", () => ({
+  useTeamsPermission: () => mocks.permission === "allowed",
+  useTeamsPermissionPending: () => mocks.permission === "pending",
+}));
+vi.mock("./useTeamsEnabled", () => ({ useTeamsEnabled: () => mocks.teamsEnabled }));
+vi.mock("../../state/entities", () => ({
+  useProject: () => null,
+  useProjects: () => [],
+  useServerConfigs: () => mocks.serverConfigs,
+}));
 vi.mock("../../state/server", () => ({ serverEnvironment: { teams: "teams" } }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ environments: [] }),
@@ -46,7 +56,7 @@ vi.mock("./TeamMemoryCopies", () => ({
   TeamMemoryCopyControl: () => null,
 }));
 
-import { TeamWorkspace } from "./TeamsPage";
+import { TeamAccount, TeamWorkspace } from "./TeamsPage";
 
 const TEAM_ID = "11111111-2222-4333-8444-555555555555";
 const INVITE_ID = "66666666-7777-4888-8999-aaaaaaaaaaaa";
@@ -553,4 +563,48 @@ it("shows a reader recorded before owners and members as read-only and offers on
     ["member", false],
     ["owner", false],
   ]);
+});
+
+it("offers the Teams switch only where the environment's release includes Teams", async () => {
+  setup();
+  mocks.teamsEnabled = false;
+  const environmentId = EnvironmentId.make("env");
+  const release = (teams?: boolean) =>
+    new Map([[environmentId as string, { environment: { capabilities: { teams } } }]]);
+  try {
+    mocks.serverConfigs = release();
+    const stable = await renderComponent(
+      <TeamAccount environmentId={environmentId} linkProjectId={null} />,
+    );
+    expect(stable.container.textContent).toContain("It is available in Nightly.");
+    expect(stable.container.textContent).not.toContain("Open Experimental settings");
+    await stable.unmount();
+    mocks.serverConfigs = release(true);
+    const nightly = await renderComponent(
+      <TeamAccount environmentId={environmentId} linkProjectId={null} />,
+    );
+    expect(nightly.container.textContent).toContain("Open Experimental settings");
+  } finally {
+    mocks.teamsEnabled = true;
+  }
+});
+
+it("reports a missing permission only once the connection's grant is known", async () => {
+  setup();
+  const environmentId = EnvironmentId.make("env");
+  mocks.serverConfigs = new Map([
+    [environmentId as string, { environment: { capabilities: { teams: true } } }],
+  ]);
+  try {
+    mocks.permission = "pending";
+    const screen = await renderComponent(
+      <TeamAccount environmentId={environmentId} linkProjectId={null} />,
+    );
+    expect(screen.container.textContent).toBe("");
+    mocks.permission = "refused";
+    await screen.rerender(<TeamAccount environmentId={environmentId} linkProjectId={null} />);
+    expect(screen.container.textContent).toContain("does not have permission to use Teams");
+  } finally {
+    mocks.permission = "allowed";
+  }
 });

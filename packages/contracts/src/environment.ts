@@ -142,6 +142,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
   /** Lets a thread opt out of its project's team sharing; clients hide the choice without it. */
   threadTeamSharing: Schema.optionalKey(Schema.Boolean),
+  /** This server's release offers the Teams experiment; Stable servers leave it out. */
+  teams: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
   threadVisitedTracking: Schema.optionalKey(Schema.Boolean),

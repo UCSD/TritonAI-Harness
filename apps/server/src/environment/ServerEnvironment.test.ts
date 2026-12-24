@@ -224,6 +224,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
+    { build: "development", devUrl: new URL("http://localhost:5733"), offered: true },
+    { build: "stable", devUrl: undefined, offered: undefined },
+  ])("advertises Teams in a $build server: $offered", ({ devUrl, offered }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* makeServerConfig(yield* fileSystem.makeTempDirectoryScoped());
+      yield* fileSystem.makeDirectory(config.stateDir, { recursive: true });
+      const descriptor = yield* Effect.gen(function* () {
+        return yield* (yield* ServerEnvironment.ServerEnvironment).getDescriptor;
+      }).pipe(
+        Effect.provide(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(layerEmptySecretStore),
+            Layer.provide(ServerConfig.layer({ ...config, devUrl })),
+          ),
+        ),
+      );
+      expect(descriptor.capabilities.teams).toBe(offered);
+    }),
+  );
+  it.effect.each([
     { name: "missing", content: undefined },
     { name: "empty", content: "" },
     { name: "whitespace-only", content: " \t\n" },

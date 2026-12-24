@@ -17,7 +17,7 @@ import type {
 } from "@t3tools/contracts";
 import { LockKeyholeIcon, UsersIcon } from "lucide-react";
 import { useUcsdAccount } from "../../hooks/useUcsdAccount";
-import { useProject } from "../../state/entities";
+import { useProject, useServerConfigs } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import {
   AlertDialog,
@@ -49,7 +49,7 @@ import {
   membershipReviewCopy,
   roleLabel,
 } from "./teamMembershipReview";
-import { useTeamsPermission } from "./useTeamsPermission";
+import { useTeamsPermission, useTeamsPermissionPending } from "./useTeamsPermission";
 import { useTeamsCommand, useTeamsController } from "./useTeamsController";
 
 export function TeamsPage({
@@ -127,7 +127,7 @@ export function TeamsPage({
   );
 }
 
-function TeamAccount({
+export function TeamAccount({
   environmentId,
   linkProjectId,
 }: {
@@ -135,7 +135,18 @@ function TeamAccount({
   linkProjectId: ProjectId | null;
 }) {
   const allowed = useTeamsPermission(environmentId);
+  const checkingPermission = useTeamsPermissionPending(environmentId);
   const enabled = useTeamsEnabled(environmentId);
+  const config = useServerConfigs().get(environmentId);
+  if (!config) return null;
+  if (config.environment.capabilities.teams !== true)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Teams isn’t part of the TritonAI Harness release on this environment. It is available in
+        Nightly.
+      </p>
+    );
+  if (!allowed && checkingPermission) return null;
   if (!allowed)
     return (
       <p className="text-sm text-muted-foreground">

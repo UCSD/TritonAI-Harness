@@ -1,5 +1,8 @@
 # Teams (experimental)
 
+Teams is available in Nightly and development builds; Stable releases do not
+offer it. A Stable environment keeps Teams off even if you turned it on in Nightly.
+
 Open **Settings → Labs → Experimental** and turn on **Teams** for the
 Harness environment you want to use. Each environment starts with Teams off;
 changing this requires permission to edit its settings. Then choose **Open Teams**

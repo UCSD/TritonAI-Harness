@@ -89,6 +89,8 @@ export interface SettingsSearchItem {
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
+  /** The Teams opt-in exists only where a connected server's release offers it. */
+  readonly teamsReleaseOnly?: boolean;
   /** Teams entries require the environment's experiment and account service. */
   readonly teamsOnly?: boolean;
 }
@@ -103,6 +105,7 @@ export interface SettingsSearchAvailability {
   readonly canManageLocalBackend: boolean;
   readonly isWslSettingsRowVisible: boolean;
   readonly hasThreadAutoSettlement: boolean;
+  readonly hasTeamsRelease?: boolean;
   readonly hasTeams?: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
@@ -317,6 +320,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "experimental-teams",
     title: msg("Teams (experimental)"),
+    teamsReleaseOnly: true,
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("teams enable sharing collaboration invite experiment")],
@@ -1802,6 +1806,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
+      (!item.teamsReleaseOnly || availability.hasTeamsRelease === true) &&
       (!item.teamsOnly || availability.hasTeams === true) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&

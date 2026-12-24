@@ -73,6 +73,7 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
   ),
 );
 
+const DEV_URL = new URL("http://localhost:5733");
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
@@ -92,7 +93,9 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
     ),
   );
 
-const layerServerSettingsWithSecrets = () =>
+const layerServerSettingsWithSecrets = (
+  config: Partial<ServerConfig.ServerConfig["Service"]> = {},
+) =>
   ServerSettingsModule.layerUnmanagedTest.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
@@ -100,9 +103,7 @@ const layerServerSettingsWithSecrets = () =>
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(
       Layer.fresh(
-        ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
-        }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3code-server-settings-test-" }, config),
       ),
     ),
   );
@@ -204,7 +205,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         ),
       );
       assert.isFalse(readAfterRestart.experimentalTeamsEnabled);
-    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets({ devUrl: DEV_URL }))),
+  );
+
+  it.effect("keeps Teams off in Stable but preserves a Nightly opt-in from the same home", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const changes = yield* service.subscribeChanges;
+      const returned = yield* service.updateSettings({ experimentalTeamsEnabled: true });
+      const streamed = yield* changes.pipe(Stream.take(1), Stream.runCollect);
+      assert.isFalse(returned.experimentalTeamsEnabled);
+      assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
+      assert.deepEqual(
+        Array.from(streamed, (settings) => settings.experimentalTeamsEnabled),
+        [false],
+      );
+      yield* service.updateSettings({ memoryEnabled: false });
+      assert.isTrue((yield* service.getPersistedSettings).experimentalTeamsEnabled);
+    }).pipe(Effect.scoped, Effect.provide(layerServerSettingsWithSecrets())),
   );
 
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>

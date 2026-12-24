@@ -11,6 +11,17 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
+/** Offered only when every server in scope is a release that includes Teams. */
+export function useTeamsOffered(): boolean {
+  const { connectedEnvironments } = useSettingsScope();
+  return (
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (environment) => environment.serverConfig?.environment.capabilities.teams === true,
+    )
+  );
+}
+
 export function ExperimentalTeamsSetting() {
   const searchableSetting = useSearchableSetting();
   const { scope, targets } = useSettingsScope();
