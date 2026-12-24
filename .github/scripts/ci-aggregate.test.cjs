@@ -14,6 +14,7 @@ function results(changed = "true") {
   const needs = Object.fromEntries(
     workflow.jobs.check.needs.map((id) => [id, { result: "success" }]),
   );
+  needs.changes.outputs = {};
   needs.mobile_native_changes.outputs = { changed };
   needs.desktop_packaging_scope.outputs = { changed: "true" };
   return needs;
@@ -44,6 +45,23 @@ for (const result of ["failure", "cancelled", "skipped"]) {
     const needs = results();
     needs.test.result = result;
     assert.notEqual(check(needs).status, 0);
+  });
+}
+
+for (const id of ["test", "test_mobile", "test_web", "test_server", "rust", "release_smoke"]) {
+  test(`${id} may skip only when a successful changes job excludes it`, posix, () => {
+    const needs = results();
+    needs[id].result = "skipped";
+    for (const value of ["true", "", undefined]) {
+      needs.changes.outputs = { [id]: value };
+      assert.notEqual(check(needs).status, 0, String(value));
+    }
+    needs.changes.outputs = { [id]: "false" };
+    assert.equal(check(needs).status, 0);
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      needs.changes.result = result;
+      assert.notEqual(check(needs).status, 0, result);
+    }
   });
 }
 
