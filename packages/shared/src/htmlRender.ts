@@ -239,7 +239,7 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 ].join(" ");
 
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
-const OPEN_LINK_METHOD = "ui/open-link";
+export const OPEN_LINK_METHOD = "ui/open-link";
 const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 // Custom bridge forwards app shortcuts because focused frames otherwise capture them.
 const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
@@ -493,9 +493,16 @@ export interface FilePreviewScroll {
 /**
  * Appended after a served workspace page so it lands at the end of the body without changing
  * the doctype. A preview frame is an opaque origin, so only the page can report and restore its
- * scroll position across the reload that follows each workspace change.
+ * scroll position across the reload that follows each workspace change, or ask the app to open
+ * a clicked link, which its frame would block.
  */
-export const FILE_PREVIEW_SCROLL_SCRIPT = `<script>(function(){var p=window.parent,f=0;if(p===window)return;addEventListener("scroll",function(){if(!f)f=requestAnimationFrame(function(){f=0;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_METHOD)},params:{x:scrollX,y:scrollY}},"*");});},{passive:true});addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source!==p||!d||d.jsonrpc!=="2.0"||d.method!==${JSON.stringify(FILE_PREVIEW_RESTORE_SCROLL_METHOD)}||!q||typeof q.x!=="number"||typeof q.y!=="number")return;scrollTo({left:q.x,top:q.y,behavior:"instant"});p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_RESTORED_METHOD)}},"*");});})();</script>`;
+export const FILE_PREVIEW_SCRIPT = `<script>(function(){var p=window.parent,f=0;if(p===window)return;addEventListener("scroll",function(){if(!f)f=requestAnimationFrame(function(){f=0;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_METHOD)},params:{x:scrollX,y:scrollY}},"*");});},{passive:true});addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source!==p||!d||d.jsonrpc!=="2.0"||d.method!==${JSON.stringify(FILE_PREVIEW_RESTORE_SCROLL_METHOD)}||!q||typeof q.x!=="number"||typeof q.y!=="number")return;scrollTo({left:q.x,top:q.y,behavior:"instant"});p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_RESTORED_METHOD)}},"*");});addEventListener("click",function(e){var l=e.isTrusted&&!e.defaultPrevented?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null;if(!l||!/^https?:$/.test(l.protocol)||l.host===location.host&&l.target!=="_blank")return;e.preventDefault();p.postMessage({jsonrpc:"2.0",id:"t3-link",method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:l.href}},"*");});})();</script>`;
+
+export const CONFINED_PAGE_PARAM = "t3-confined";
+
+/** The URL of the frame the server puts around a page to keep it from navigating away. */
+export const confinedPageUrl = (url: string): string =>
+  /^(?:blob|data):/i.test(url) ? url : url.replace(/^([^?#]*)\??/, `$1?${CONFINED_PAGE_PARAM}&`);
 
 export function readFilePreviewScroll(data: unknown): FilePreviewScroll | undefined {
   if (typeof data !== "object" || data === null) return undefined;

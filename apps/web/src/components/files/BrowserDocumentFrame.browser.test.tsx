@@ -1,5 +1,5 @@
 import {
-  FILE_PREVIEW_SCROLL_SCRIPT,
+  FILE_PREVIEW_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -409,6 +409,15 @@ describe("BrowserDocumentFrame", () => {
     await vi.waitFor(() => expect(onScreen()).toBe(third));
   });
 
+  it("asks for the confining frame and gives a page no way to open windows itself", async () => {
+    await using screen = await render(
+      <BrowserDocumentFrame src="/report.html?rev=1#part" title="Report" pdf={false} />,
+    );
+    const frame = screen.container.querySelector("iframe")!;
+    expect(frame.getAttribute("src")).toBe("/report.html?t3-confined&rev=1#part");
+    expect(frame.sandbox.contains("allow-popups")).toBe(false);
+  });
+
   it("opens the next revision where the reader left the page", async () => {
     // The first page scrolls itself, as a reader would; the second is served without scrolling.
     const tall = '<div style="height:5000px">report</div>';
@@ -417,7 +426,7 @@ describe("BrowserDocumentFrame", () => {
         `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
         tall,
       ].map((body) =>
-        URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),
+        URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCRIPT], { type: "text/html" })),
       );
       return { urls, [Symbol.dispose]: () => urls.forEach((url) => URL.revokeObjectURL(url)) };
     })();

@@ -302,11 +302,6 @@ export function isSameOriginRendererNavigation(input: {
   }
 }
 
-function previewAssetOrigin(rawUrl: string): string | undefined {
-  const url = URL.parse(rawUrl);
-  return url?.pathname.startsWith("/api/assets/") ? url.origin : undefined;
-}
-
 function isRetryableDevelopmentRendererLoadFailure(input: {
   readonly applicationUrl: string;
   readonly errorCode: number;
@@ -853,17 +848,6 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }
-    });
-    // A preview's resource policy cannot stop the request made when a page navigates its own frame.
-    // The frame is remembered because a page can rewrite the address its frame reports.
-    const previewFrameOrigins = new Map<number, string>();
-    window.webContents.on("will-frame-navigate", (event) => {
-      if (event.isMainFrame || !event.frame) return;
-      const { frameTreeNodeId, url } = event.frame;
-      const previewOrigin = previewFrameOrigins.get(frameTreeNodeId) ?? previewAssetOrigin(url);
-      const nextOrigin = previewAssetOrigin(event.url);
-      if (previewOrigin !== undefined && nextOrigin !== previewOrigin) event.preventDefault();
-      else if (nextOrigin !== undefined) previewFrameOrigins.set(frameTreeNodeId, nextOrigin);
     });
 
     const quitShortcutHandler = makeQuitShortcutHandler({

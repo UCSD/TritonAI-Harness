@@ -1722,32 +1722,6 @@ describe("DesktopWindow", () => {
 
         assert.isTrue(prevented);
         assert.deepEqual(openedExternalUrls, ["https://accounts.microsoft.com/oauth"]);
-
-        const willFrameNavigate = fakeWindow.webContentsListeners.get("will-frame-navigate");
-        if (!willFrameNavigate) {
-          return yield* Effect.die("will-frame-navigate listener was not registered");
-        }
-        const preview = "http://127.0.0.1:3773/api/assets/token/page.html";
-        const renamedPreview = "http://127.0.0.1:3773/elsewhere";
-        for (const [frameTreeNodeId, frameUrl, url, expectedPrevented] of [
-          [1, "about:blank", preview, false],
-          [1, preview, "http://127.0.0.1:3773/api/assets/renewed/page.html", false],
-          [1, preview, "https://collector.example/?d=secret", true],
-          [1, preview, "http://127.0.0.1:3773/api/project/files", true],
-          // A page can rewrite its own address, so the frame stays a preview whatever it reports.
-          [1, renamedPreview, "https://collector.example/?d=secret", true],
-          [1, renamedPreview, "http://127.0.0.1:3773/api/assets/renewed/page.html", false],
-          [2, "https://docs.example/embed", "https://docs.example/next", false],
-        ] as const) {
-          const preventDefault = vi.fn();
-          willFrameNavigate({
-            preventDefault,
-            isMainFrame: false,
-            frame: { frameTreeNodeId, url: frameUrl },
-            url,
-          });
-          assert.equal(preventDefault.mock.calls.length, expectedPrevented ? 1 : 0, url);
-        }
       }).pipe(Effect.provide(layer));
     }),
   );

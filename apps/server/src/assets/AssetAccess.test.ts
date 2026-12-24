@@ -45,6 +45,7 @@ import { assetFileResponse } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { confinedPageUrl } from "@t3tools/shared/htmlRender";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -1742,6 +1743,42 @@ describe("AssetAccess", () => {
       // The header must not narrow the hosts an MCP app's own document policy declares.
       expect(policies[0]).toBe("sandbox allow-scripts allow-forms allow-popups allow-downloads");
       expect(policies[1]).toContain("default-src 'none'");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("limits a page to its own folder and frames it so it cannot navigate away", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-confined-page-" });
+      yield* fs.writeFileString(path.join(root, "report.html"), "<p>report</p>");
+      yield* fs.writeFileString(path.join(root, "data.js"), "data");
+      const services = yield* Layer.build(
+        HttpRouter.serve(layerAssetRoute, { disableListenLog: true }).pipe(
+          Layer.provideMerge(NodeHttpServer.layerTest),
+        ),
+      );
+      const client = Context.get(services, HttpClient.HttpClient);
+      const { relativeUrl } = yield* issueAssetUrl({
+        resource: { _tag: "draft-workspace-file", cwd: root, path: "report.html" },
+      });
+      const page = yield* client.get(relativeUrl);
+      expect(yield* page.text).toContain("<p>report</p>");
+      const directives = (page.headers["content-security-policy"] ?? "").split("; ");
+      const folder = relativeUrl.slice(0, relativeUrl.lastIndexOf("/") + 1);
+      for (const name of ["frame-src", "connect-src"]) {
+        const hosts = directives
+          .find((directive) => directive.startsWith(`${name} `))
+          ?.split(" ")
+          .filter((source) => source.startsWith("http"));
+        expect(hosts?.map((host) => new URL(host).pathname)).toEqual([folder]);
+      }
+
+      const frame = yield* client.get(confinedPageUrl(relativeUrl));
+      expect(yield* frame.text).not.toContain("report</p>");
+      expect(frame.headers["content-security-policy"]).toMatch(/frame-src 'self'; sandbox /);
+      const data = yield* client.get(confinedPageUrl(`${folder}data.js`));
+      expect(yield* data.text).toBe("data");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

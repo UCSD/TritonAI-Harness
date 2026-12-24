@@ -8,7 +8,7 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 
 - **Local images**: Embedded when published so they stay intact even if the original files move or are deleted.
 - **Preview browser**: Before publishing, agents verify their visual with T3 Code's bundled headless Chromium (~120 MB one-time download, shared with [remote browser tabs](./remote-access.md#browser-host-setup)).
-- **Outside sites**: A page cannot fetch from, post to, or load images from other sites. Chart and styling libraries and fonts still load from cdnjs, the Tailwind and jQuery CDNs, and Google Fonts.
+- **Outside sites**: A page cannot fetch from, post to, load images from, or move itself to other sites. Links you click open in your browser. A page opened from a folder can load that folder's scripts, styles, images, media, and pages. Chart and styling libraries and fonts still load from cdnjs, the Tailwind and jQuery CDNs, and Google Fonts.
 - **Network restrictions**: Previews follow the same rule and also block private/local-network IPs. If Clash/Mihomo fake-IP DNS causes CDN loads to fail, inline the resource, add the host to `fake-ip-filter`, or switch proxy DNS to `redir-host`.
 
 ## MCP apps
