@@ -16,6 +16,7 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
+import { localTestWorkers } from "../../scripts/lib/test-workers";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
@@ -418,6 +419,7 @@ export default defineConfig(({ command }) => {
     },
     worker: { format: "es" },
     test: {
+      ...localTestWorkers,
       projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
     },
   };
