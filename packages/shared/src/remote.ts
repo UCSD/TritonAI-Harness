@@ -76,6 +76,13 @@ export type RemotePairingTargetError = typeof RemotePairingTargetError.Type;
 const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
+/**
+ * The path a pairing address is served under: a reverse tunnel's `/t/<slug>` stays, while the
+ * `/pair` or `/connect` page a link opens is dropped.
+ */
+export const pairingBasePathname = (url: URL): string =>
+  url.pathname.replace(/(?:\/(?:pair|connect))?\/*$/u, "") || "/";
+
 const normalizeRemoteBaseUrl = (
   rawValue: string,
   source: RemoteBackendUrlInvalidError["source"],
@@ -101,7 +108,7 @@ const normalizeRemoteBaseUrl = (
       protocol: url.protocol,
     });
   }
-  url.pathname = "/";
+  url.pathname = pairingBasePathname(url);
   url.search = "";
   url.hash = "";
   return url;
@@ -114,7 +121,7 @@ const toHttpBaseUrl = (url: URL): string => {
   } else if (next.protocol === "wss:") {
     next.protocol = "https:";
   }
-  next.pathname = "/";
+  next.pathname = pairingBasePathname(next);
   next.search = "";
   next.hash = "";
   return next.toString();
@@ -127,7 +134,7 @@ const toWsBaseUrl = (url: URL): string => {
   } else if (next.protocol === "https:") {
     next.protocol = "wss:";
   }
-  next.pathname = "/";
+  next.pathname = pairingBasePathname(next);
   next.search = "";
   next.hash = "";
   return next.toString();

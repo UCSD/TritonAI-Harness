@@ -13443,5 +13443,46 @@
   "1f4e429b52dc4756": "Harness no pudo verificar esta actualización, por lo que no se instaló. Reinstala desde el sitio de TritonAI; tus hilos y ajustes se conservan.",
   "23b90885b86b75bd": "Modo de desarrollador",
   "8fe86e427b40498e": "Muestra los controles de Git, las incidencias, las solicitudes de incorporación de cambios, la terminal y los ajustes de desarrollo. Los agentes pueden escribir y ejecutar código aunque este modo esté desactivado.",
-  "6696edb7adb48d77": "git ramas terminal control de versiones incidencias pull requests worktrees diferencias dispositivos simuladores scripts"
+  "6696edb7adb48d77": "git ramas terminal control de versiones incidencias pull requests worktrees diferencias dispositivos simuladores scripts",
+  "e8cbd8f1faf0ab0a": "Vincula tus equipos mediante el relay beta de {connect} de UC San Diego con tu inicio de sesión de UC San Diego. Si está desactivado, este dispositivo oculta los controles de {connect} y no realiza solicitudes al relay.",
+  "c5707e459a4df8a3": "beta tritonai connect t3 connect relay ucsd dsmlp túnel equipos remotos",
+  "5524e6751b43136d": "No se pudo emitir el token de {connect}.",
+  "79b66397b60e17fa": "UC San Diego",
+  "ca0651aa06332efd": "Usa tu cuenta de inicio de sesión único de UC San Diego para vincular y acceder a tus entornos.",
+  "9e360f625c309665": "Conéctate primero a tu entorno local para iniciar sesión con UC San Diego.",
+  "cac8391e596af633": "El inicio de sesión de UC San Diego no está configurado en este servidor.",
+  "c1ab65a0e8a57d8c": "Termina de iniciar sesión con UC San Diego en tu navegador.",
+  "33153339258fb505": "Código de confirmación:",
+  "7c0468f75c217cc8": [
+    "Esto abre el inicio de sesión de UC San Diego en tu navegador y conecta tu cuenta a",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "fa9e283f17497586": "Volver a abrir el navegador",
+  "165b1e80e7911320": "Abriendo…",
+  "0a46bc3ed49db83e": "Iniciar sesión con UC San Diego",
+  "cf7757fed575ddf7": [
+    "Cuenta de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "9c25cb074d8f049f": "Clientes móviles",
+  "d46f03007cd3a3ee": [
+    "Esta sesión no tiene permiso para administrar",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " en este entorno."
+  ]
 }

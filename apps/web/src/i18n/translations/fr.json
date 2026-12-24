@@ -13447,5 +13447,46 @@
   "1f4e429b52dc4756": "Harness n'a pas pu vérifier cette mise à jour, elle n'a donc pas été installée. Réinstallez depuis le site TritonAI ; vos fils et paramètres sont conservés.",
   "23b90885b86b75bd": "Mode développeur",
   "8fe86e427b40498e": "Afficher les commandes Git, les tickets, les pull requests, le terminal et les paramètres de développement. Les agents peuvent écrire et exécuter du code même si ce mode est désactivé.",
-  "6696edb7adb48d77": "git branches terminal gestion de versions tickets pull requests worktrees différences appareils simulateurs scripts"
+  "6696edb7adb48d77": "git branches terminal gestion de versions tickets pull requests worktrees différences appareils simulateurs scripts",
+  "e8cbd8f1faf0ab0a": "Reliez vos machines via le relais bêta {connect} d'UC San Diego avec votre connexion UC San Diego. Lorsque désactivée, cette option masque les contrôles {connect} sur cet appareil et n'envoie aucune requête au relais.",
+  "c5707e459a4df8a3": "beta tritonai connect t3 connect relais ucsd dsmlp tunnel machines distantes",
+  "5524e6751b43136d": "Impossible de générer le jeton {connect}.",
+  "79b66397b60e17fa": "UC San Diego",
+  "ca0651aa06332efd": "Utilisez votre compte d'authentification unique UC San Diego pour lier vos environnements et y accéder.",
+  "9e360f625c309665": "Connectez-vous d'abord à votre environnement local pour vous connecter avec UC San Diego.",
+  "cac8391e596af633": "La connexion UC San Diego n'est pas configurée sur ce serveur.",
+  "c1ab65a0e8a57d8c": "Terminez la connexion avec UC San Diego dans votre navigateur.",
+  "33153339258fb505": "Code de confirmation :",
+  "7c0468f75c217cc8": [
+    "Cela ouvre la connexion UC San Diego dans votre navigateur et relie votre compte à",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "fa9e283f17497586": "Rouvrir le navigateur",
+  "165b1e80e7911320": "Ouverture…",
+  "0a46bc3ed49db83e": "Se connecter avec UC San Diego",
+  "cf7757fed575ddf7": [
+    "Compte ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "9c25cb074d8f049f": "Clients mobiles",
+  "d46f03007cd3a3ee": [
+    "Cette session n'a pas l'autorisation de gérer",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " sur cet environnement."
+  ]
 }

@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useAuth } from "@clerk/react";
+import { useCloudAuth } from "~/cloud/cloudAuth";
 import { useAtomValue } from "@effect/atom-react";
 import {
   managedCapabilityDenial,
@@ -28,7 +28,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
 import { isManagedTunnelActive } from "~/cloud/t3ConnectState";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useCloudConnectEnabled } from "~/cloud/useCloudConnectEnabled";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -87,12 +87,13 @@ export function UseInAnotherAppDialogHost() {
 
 function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
+  const cloudConnectEnabled = useCloudConnectEnabled();
   const gt = useGT();
   const title = `${gt("Use {product} in another app (MCP)", { product: TRITONAI_APP_BASE_NAME })} · ${label ?? TRITONAI_APP_BASE_NAME}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
       <WizardPopup>
-        {environment !== null && hasCloudPublicConfig() ? (
+        {environment !== null && cloudConnectEnabled ? (
           <Wizard key={environment.environmentId} environment={environment} title={title} />
         ) : (
           <>
@@ -264,7 +265,8 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
 
 function useGate(environment: EnvironmentPresentation) {
   const environmentId = environment.environmentId;
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn } = useCloudAuth();
+  const signedInState = isLoaded ? isSignedIn : undefined;
   const controller = useCloudLinkController(environmentId);
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const thisMachine =
@@ -292,7 +294,7 @@ function useGate(environment: EnvironmentPresentation) {
   const relayEntry = discovery.environments.get(environmentId);
   const gate = resolveMcpGate(
     {
-      signedIn: isSignedIn,
+      signedIn: signedInState,
       connected,
       approvalCodes:
         serverConfig === null

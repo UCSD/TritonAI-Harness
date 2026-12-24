@@ -34,6 +34,28 @@ describe("remote", () => {
     });
   });
 
+  it("keeps the path of a backend served behind a tunnel", () => {
+    const target = {
+      credential: "pairing-token",
+      httpBaseUrl: "https://tunnel.example.com/t/env-slug",
+      wsBaseUrl: "wss://tunnel.example.com/t/env-slug",
+    };
+
+    for (const path of ["/t/env-slug", "/t/env-slug/", "/t/env-slug/pair", "/t/env-slug/connect"]) {
+      expect(
+        resolveRemotePairingTarget({
+          pairingUrl: `https://tunnel.example.com${path}#token=pairing-token`,
+        }),
+      ).toEqual(target);
+    }
+    expect(
+      resolveRemotePairingTarget({
+        host: "tunnel.example.com/t/env-slug",
+        pairingCode: "pairing-token",
+      }),
+    ).toEqual(target);
+  });
+
   it("derives backend urls from hosted app pairing links", () => {
     expect(
       resolveRemotePairingTarget({

@@ -9,8 +9,13 @@ import {
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpClientScopes,
 } from "@t3tools/contracts";
+import {
+  REVERSE_TUNNEL_PREFIX_AUTH_HEADER,
+  REVERSE_TUNNEL_PREFIX_HEADER,
+} from "@t3tools/shared/reverseTunnelProtocol";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -28,6 +33,7 @@ import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
+import { registerReverseTunnelPrefixAuth } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -59,22 +65,23 @@ const notLinked: EnvironmentCloudLinkStateResult = {
 const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
   linkState: EnvironmentCloudLinkStateResult,
-) =>
-  Layer.mergeAll(
+  env?: Record<string, string>,
+) => {
+  const mcpOAuthBase = McpOAuthHttp.layer.pipe(
+    Layer.provide(McpOAuth.layer),
+    Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+    Layer.provide(Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) })),
+  );
+  const mcpOAuthLayer = env
+    ? mcpOAuthBase.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))))
+    : mcpOAuthBase;
+  return Layer.mergeAll(
     Layer.effectDiscard(
       EnvironmentAuth.EnvironmentAuth.pipe(Effect.tap((auth) => Effect.sync(() => capture(auth)))),
     ),
     HttpApiBuilder.layer(AuthTestApi).pipe(
       Layer.provide(AuthHttp.layer),
-      Layer.provide(
-        McpOAuthHttp.layer.pipe(
-          Layer.provide(McpOAuth.layer),
-          Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
-          Layer.provide(
-            Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) }),
-          ),
-        ),
-      ),
+      Layer.provide(mcpOAuthLayer),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
@@ -89,6 +96,7 @@ const makeLayerRoutes = (
     ),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+};
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const ORIGIN = "https://box.example.ts.net";
@@ -112,14 +120,19 @@ type Handler = (request: Request) => Effect.Effect<Response>;
 const withRoutes = <A, E>(
   use: (handler: Handler, auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
   linkState = notLinked,
+  env?: Record<string, string>,
 ) =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
     const context = Context.make(SecureRandom.SecureRandom, random);
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
-    const layerRoutes = makeLayerRoutes((auth) => {
-      routerAuth = auth;
-    }, linkState);
+    const layerRoutes = makeLayerRoutes(
+      (auth) => {
+        routerAuth = auth;
+      },
+      linkState,
+      env,
+    );
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -828,6 +841,130 @@ it.effect(
       const peerLink = yield* handoff("box.example.ts.net", true);
       expect(peerLink.location).toBe(`/connect-agent?${peerLink.query}`);
     }),
+);
+
+it.effect(
+  "preserves authenticated reverse-tunnel path prefixes in discovery metadata and routes hosted approval cleanly",
+  () => {
+    registerReverseTunnelPrefixAuth("mcp-oauth-prefix-test-secret");
+    const tunnelHeaders = {
+      host: "pod2.david.apps.ucsd.edu",
+      "x-forwarded-proto": "https",
+      [REVERSE_TUNNEL_PREFIX_HEADER]: "/t/dsmlp-abc123",
+      [REVERSE_TUNNEL_PREFIX_AUTH_HEADER]: "mcp-oauth-prefix-test-secret",
+    };
+    const atTunnel = (path: string, init?: RequestInit) =>
+      new Request(`http://127.0.0.1${path}`, {
+        ...init,
+        headers: { ...tunnelHeaders, ...init?.headers },
+      });
+    const tunnelLinkState: EnvironmentCloudLinkStateResult = {
+      ...notLinked,
+      linked: true,
+      cloudUserId: "user_1",
+      tunnelHostname: "pod2.david.apps.ucsd.edu/t/dsmlp-abc123",
+    };
+    return Effect.gen(function* () {
+      // 1. With T3CODE_HOSTED_APP_URL configured, discovery keeps /t/<slug> and authorize redirects to the hosted approval app.
+      yield* withRoutes(
+        (handler) =>
+          Effect.gen(function* () {
+            const protectedMeta = yield* handler(
+              atTunnel("/.well-known/oauth-protected-resource/mcp"),
+            ).pipe(
+              Effect.flatMap(
+                json<{ resource: string; authorization_servers: ReadonlyArray<string> }>,
+              ),
+            );
+            expect(protectedMeta.resource).toBe(
+              "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/mcp",
+            );
+            expect(protectedMeta.authorization_servers).toEqual([
+              "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123",
+            ]);
+
+            const serverMeta = yield* handler(
+              atTunnel("/.well-known/oauth-authorization-server"),
+            ).pipe(
+              Effect.flatMap(
+                json<{
+                  issuer: string;
+                  authorization_endpoint: string;
+                  token_endpoint: string;
+                  registration_endpoint: string;
+                }>,
+              ),
+            );
+            expect(serverMeta.issuer).toBe("https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123");
+            expect(serverMeta.authorization_endpoint).toBe(
+              "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/oauth/mcp/authorize",
+            );
+            expect(serverMeta.token_endpoint).toBe(
+              "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/oauth/mcp/token",
+            );
+            expect(serverMeta.registration_endpoint).toBe(
+              "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/oauth/mcp/register",
+            );
+
+            const registered = yield* handler(
+              atTunnel("/oauth/mcp/register", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: encodeJson({
+                  client_name: "Agent",
+                  redirect_uris: [REDIRECT],
+                  token_endpoint_auth_method: "none",
+                }),
+              }),
+            ).pipe(Effect.flatMap(json<{ client_id: string }>));
+            const query = new URLSearchParams(
+              authorizeParams(registered.client_id, "http://localhost:51234/callback"),
+            );
+            query.set("resource", "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/mcp");
+            const response = yield* handler(atTunnel(`/oauth/mcp/authorize?${query}`));
+            expect(response.status).toBe(302);
+            const hosted = new URL(response.headers.get("location")!);
+            expect(`${hosted.origin}${hosted.pathname}`).toBe(
+              "https://harness.ucsd.edu/approve-agent",
+            );
+            expect(hosted.searchParams.get("environment")).toEqual(expect.any(String));
+            hosted.searchParams.delete("environment");
+            expect(hosted.searchParams.toString()).toBe(query.toString());
+          }),
+        tunnelLinkState,
+        { T3CODE_HOSTED_APP_URL: "https://harness.ucsd.edu" },
+      );
+
+      // 2. Without T3CODE_HOSTED_APP_URL, authorize refuses to redirect into the sandboxed /t/<slug>/connect-agent SPA.
+      yield* withRoutes(
+        (handler) =>
+          Effect.gen(function* () {
+            const registered = yield* handler(
+              atTunnel("/oauth/mcp/register", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: encodeJson({
+                  client_name: "Agent",
+                  redirect_uris: [REDIRECT],
+                  token_endpoint_auth_method: "none",
+                }),
+              }),
+            ).pipe(Effect.flatMap(json<{ client_id: string }>));
+            const query = new URLSearchParams(
+              authorizeParams(registered.client_id, "http://localhost:51234/callback"),
+            );
+            query.set("resource", "https://pod2.david.apps.ucsd.edu/t/dsmlp-abc123/mcp");
+            const response = yield* handler(atTunnel(`/oauth/mcp/authorize?${query}`));
+            expect(response.status).toBe(400);
+            expect(response.headers.get("content-type")).toContain("text/html");
+            const body = yield* Effect.promise(() => response.text());
+            expect(body).toContain("T3CODE_HOSTED_APP_URL");
+          }),
+        tunnelLinkState,
+        {},
+      );
+    });
+  },
 );
 
 it.live("one-click approves only access the browser session holds the scopes for", () =>

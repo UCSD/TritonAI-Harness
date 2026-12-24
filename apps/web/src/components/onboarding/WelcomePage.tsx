@@ -1,5 +1,5 @@
-import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
+import { useCloudAuth } from "../../cloud/cloudAuth";
 import type {
   AgentSessionProjectCandidate,
   EnvironmentId,
@@ -47,7 +47,7 @@ import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
-import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { useCloudConnectEnabled } from "../../cloud/useCloudConnectEnabled";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
@@ -147,7 +147,7 @@ export function WelcomePage({
   const canWriteRelay = useEnvironmentScope(environmentId, AuthRelayWriteScope);
   const showPhone = welcomeOffersPhone({
     isPrimary,
-    cloud: hasCloudPublicConfig(),
+    cloud: useCloudConnectEnabled(),
     canShare: canReadRelay && canWriteRelay,
     policy: useManagedPolicy(environmentId),
   });
@@ -1034,7 +1034,7 @@ function PhoneStep({ step, children }: { readonly step: number; readonly childre
 }
 
 function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn, userId } = useCloudAuth();
   const gt = useGT();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();

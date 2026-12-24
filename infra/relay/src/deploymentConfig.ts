@@ -123,6 +123,49 @@ export function managedEndpointForHostname(hostname: string): RelayManagedEndpoi
   };
 }
 
+export const REVERSE_TUNNEL_DNS_RECORD_MARKER = "t3_relay";
+
+export function reverseTunnelSlug(stage: string, hash: string): string {
+  return appendDnsSafeSuffix(relayStageSlug(stage), stableSuffix(hash));
+}
+
+export function reverseTunnelHostname(publicOrigin: string, slug: string): string {
+  const url = new URL(publicOrigin);
+  return `${url.host.toLowerCase()}/t/${slug.toLowerCase()}`;
+}
+
+export function isReverseTunnelHostname(hostname: string, publicOrigin: string): boolean {
+  try {
+    const expectedHost = new URL(publicOrigin).host.toLowerCase();
+    const prefix = `${expectedHost}/t/`;
+    if (!hostname.startsWith(prefix)) {
+      return false;
+    }
+    const slug = hostname.slice(prefix.length);
+    return (
+      slug.length > 0 &&
+      slug.length <= DNS_LABEL_MAX_LENGTH &&
+      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(slug)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function managedEndpointForReverseTunnel(
+  publicOrigin: string,
+  hostname: string,
+): RelayManagedEndpoint {
+  const url = new URL(publicOrigin);
+  const httpProtocol = url.protocol === "http:" ? "http:" : "https:";
+  const wsProtocol = httpProtocol === "http:" ? "ws:" : "wss:";
+  return {
+    httpBaseUrl: `${httpProtocol}//${hostname}/`,
+    wsBaseUrl: `${wsProtocol}//${hostname}/ws`,
+    providerKind: "t3_relay",
+  };
+}
+
 export function managedEndpointTunnelNamePrefix(stage: string): string {
   return `${MANAGED_ENDPOINT_TUNNEL_PREFIX}-${relayStageSlug(stage)}-`;
 }

@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
 import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { extractTunnelSlugFromPath } from "@t3tools/shared/reverseTunnelProtocol";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -303,8 +304,26 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       ...translatableDetail(msg("Environment label cannot be empty.")),
     });
   }
-  const httpBaseUrl = yield* Effect.try({
-    try: () => normalizeHttpBaseUrl(options.input.httpBaseUrl),
+  const normalized = yield* Effect.try({
+    try: () => {
+      const base = normalizeHttpBaseUrl(options.input.httpBaseUrl);
+      const parsed = new URL(options.input.httpBaseUrl);
+      const tunnel = extractTunnelSlugFromPath(parsed.pathname);
+      if (tunnel) {
+        const httpUrl = new URL(base);
+        httpUrl.pathname = tunnel.publicPrefix;
+        const wsUrl = new URL(deriveWsBaseUrl(base));
+        wsUrl.pathname = tunnel.publicPrefix;
+        return {
+          httpBaseUrl: httpUrl.toString(),
+          wsBaseUrl: wsUrl.toString(),
+        };
+      }
+      return {
+        httpBaseUrl: base,
+        wsBaseUrl: deriveWsBaseUrl(base),
+      };
+    },
     catch: (cause) =>
       new ConnectionBlockedError({
         reason: "configuration",
@@ -314,6 +333,11 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       }),
   });
   const connectionId = entry.target.connectionId;
+  // A tunnel or custom proxy serves its environment under a path; keep both unchanged and edited tunnel prefixes.
+  const saved = entry.profile.value;
+  const withoutTrailingSlash = (url: string) => url.trim().replace(/\/+$/u, "");
+  const keepsAddress =
+    withoutTrailingSlash(options.input.httpBaseUrl) === withoutTrailingSlash(saved.httpBaseUrl);
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
       environmentId: options.input.environmentId,
@@ -324,8 +348,8 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       connectionId,
       environmentId: options.input.environmentId,
       label,
-      httpBaseUrl,
-      wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
+      httpBaseUrl: keepsAddress ? saved.httpBaseUrl : normalized.httpBaseUrl,
+      wsBaseUrl: keepsAddress ? saved.wsBaseUrl : normalized.wsBaseUrl,
     }),
     credential: credential.value,
   });

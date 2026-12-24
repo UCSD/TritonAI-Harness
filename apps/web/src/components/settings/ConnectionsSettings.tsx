@@ -97,7 +97,7 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useCloudConnectEnabled } from "~/cloud/useCloudConnectEnabled";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
@@ -771,12 +771,13 @@ function ConnectionsSettingsContent({
     }
   };
 
+  const cloudConnectEnabled = useCloudConnectEnabled();
   // TritonAI Connect environments get their own dialog: removing one here leaves its
   // account registration, so it points to where that can be deregistered.
   const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
     useState<EnvironmentPresentation | null>(null);
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
+    if (environment.relayManaged && cloudConnectEnabled) {
       setPendingT3ConnectRemoval(environment);
       return;
     }
@@ -1925,7 +1926,7 @@ function ConnectionsSettingsContent({
           </>
         )}
       </SettingsSection>
-      {hasCloudPublicConfig() ? (
+      {cloudConnectEnabled ? (
         <RemoveT3ConnectEnvironmentDialog
           environmentLabel={pendingT3ConnectRemoval?.label ?? null}
           environmentId={pendingT3ConnectRemoval?.environmentId ?? null}

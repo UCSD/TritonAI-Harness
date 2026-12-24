@@ -1635,6 +1635,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:account-status",
       tag: WS_METHODS.serverGetAccountStatus,
     }),
+    getAccountRelayToken: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:account-relay-token",
+      tag: WS_METHODS.serverGetAccountRelayToken,
+    }),
     startAccountLogin: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:account-start",
       tag: WS_METHODS.serverStartAccountLogin,

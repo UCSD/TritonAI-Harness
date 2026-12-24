@@ -12,6 +12,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("sign out", { $context: "settings search keyword" }),
     msg("login", { $context: "settings search keyword" }),
     "clerk",
+    "ucsd",
     msg("connect", { $context: "settings search keyword" }),
   ],
   SettingsEnvironments: [

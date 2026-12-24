@@ -1,9 +1,7 @@
 import type { AccountStatus } from "@t3tools/contracts";
 import { squashAtomCommandFailure, type AtomCommandResult } from "./runtime.ts";
 
-export function accountCommandValue(
-  result: AtomCommandResult<AccountStatus, unknown>,
-): AccountStatus {
+export function accountCommandValue<T = AccountStatus>(result: AtomCommandResult<T, unknown>): T {
   if (result._tag === "Success") return result.value;
   const failure = squashAtomCommandFailure(result);
   throw new Error(

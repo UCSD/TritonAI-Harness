@@ -58,4 +58,35 @@ describe("parsePairingUrl", () => {
       code: "pairing-token",
     });
   });
+
+  it.each([
+    ["https://pod2.david.apps.ucsd.edu/t/dsmlp-1a2b#token=ABC"],
+    ["https://pod2.david.apps.ucsd.edu/t/dsmlp-1a2b/#token=ABC"],
+    ["https://pod2.david.apps.ucsd.edu/t/dsmlp-1a2b/pair#token=ABC"],
+    ["https://pod2.david.apps.ucsd.edu/t/dsmlp-1a2b/connect/?token=ABC"],
+  ])("keeps the tunnel path of %s", (url) => {
+    const parsed = parsePairingUrl(url);
+
+    expect(parsed).toEqual({
+      host: "https://pod2.david.apps.ucsd.edu/t/dsmlp-1a2b",
+      code: "ABC",
+    });
+    // The fields are what the form pairs with, so the path has to survive the way back too.
+    expect(
+      resolveRemotePairingTarget({ pairingUrl: buildPairingUrl(parsed.host, parsed.code) }),
+    ).toEqual({
+      credential: "ABC",
+      httpBaseUrl: "https://pod2.david.apps.ucsd.edu/t/dsmlp-1a2b",
+      wsBaseUrl: "wss://pod2.david.apps.ucsd.edu/t/dsmlp-1a2b",
+    });
+  });
+
+  it("drops the pairing page and trailing slashes of a machine's own address", () => {
+    for (const path of ["", "/", "/pair", "/pair/", "/connect"]) {
+      expect(parsePairingUrl(`https://remote.example.com:3773${path}#token=ABC`)).toEqual({
+        host: "https://remote.example.com:3773",
+        code: "ABC",
+      });
+    }
+  });
 });

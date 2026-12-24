@@ -4115,6 +4115,8 @@ export const layerWsRpc = (
 
         [WS_METHODS.serverGetTritonAiUsage]: (_input) => fetchTritonAiUsage(),
         [WS_METHODS.serverGetAccountStatus]: (_input) => account.getStatus(currentSessionId),
+        [WS_METHODS.serverGetAccountRelayToken]: (_input) =>
+          account.getConnectRelayToken(currentSessionId),
         [WS_METHODS.serverStartAccountLogin]: (input) =>
           account.startLogin(currentSessionId, input),
         [WS_METHODS.serverPollAccountLogin]: (input) => account.pollLogin(currentSessionId, input),

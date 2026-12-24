@@ -1,66 +1,83 @@
-import { UserButton, useAuth } from "@clerk/react";
 import { TRITONAI_CONNECT_NAME } from "@t3tools/contracts";
-import { T, useMessages, Var } from "gt-react";
+import { T, Var } from "gt-react";
 import { LogInIcon, RotateCwIcon } from "lucide-react";
+import { lazy, Suspense } from "react";
 
-import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { useCloudAuth } from "../../cloud/cloudAuth";
+import { useCloudConnectEnabled } from "../../cloud/useCloudConnectEnabled";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
-import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
 import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
 
+const LazyClerkSidebarAvatar = lazy(() => import("./ClerkSidebarAvatar"));
+
+function initialsFromProfile(displayName: string, email: string): string {
+  const source = displayName.trim() || email.trim();
+  if (!source) return "UC";
+  const parts = source.split(/[\s@._-]+/u).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
 export function T3ConnectSidebarSignIn() {
-  if (!hasCloudPublicConfig()) return null;
+  if (!useCloudConnectEnabled()) return null;
 
   return <ConfiguredT3ConnectSidebarSignIn />;
 }
 
 export function T3ConnectSidebarAvatar() {
-  if (!hasCloudPublicConfig()) return null;
+  if (!useCloudConnectEnabled()) return null;
 
   return <ConfiguredT3ConnectSidebarAvatar />;
 }
 
 function ConfiguredT3ConnectSidebarAvatar() {
-  const { isLoaded, isSignedIn } = useAuth();
-  const m = useMessages();
+  const { mode, isLoaded, isSignedIn, profile, openAccountPage } = useCloudAuth();
 
   if (!isLoaded || !isSignedIn) return null;
 
+  if (mode === "ucsd") {
+    const label = profile?.displayName || profile?.email || TRITONAI_CONNECT_NAME;
+    const initials = initialsFromProfile(profile?.displayName ?? "", profile?.email ?? "");
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={label}
+              onClick={() => openAccountPage?.("t3-connect")}
+              className="mb-1 flex size-8 items-center justify-center rounded-lg p-1 text-xs font-medium text-foreground transition-colors hover:bg-sidebar-row-hover"
+            >
+              <span className="flex size-7 items-center justify-center rounded-full bg-primary/15 text-2xs font-semibold text-primary">
+                {initials}
+              </span>
+            </button>
+          }
+        />
+        <TooltipPopup side="right">{label}</TooltipPopup>
+      </Tooltip>
+    );
+  }
+
   return (
-    <UserButton
-      appearance={{
-        elements: {
-          avatarBox: "size-7",
-          // Clerk's unlayered trigger reset (padding, radius, background) beats layered utilities.
-          userButtonTrigger: "mb-1! rounded-lg! p-1! hover:bg-sidebar-row-hover!",
-        },
-      }}
-    >
-      {T3_CONNECT_ACCOUNT_PAGES.map((page) => (
-        <UserButton.UserProfilePage
-          key={page.url}
-          label={m(page.label)}
-          labelIcon={page.icon}
-          url={page.url}
-        >
-          {page.content}
-        </UserButton.UserProfilePage>
-      ))}
-    </UserButton>
+    <Suspense fallback={null}>
+      <LazyClerkSidebarAvatar />
+    </Suspense>
   );
 }
 
 function ConfiguredT3ConnectSidebarSignIn() {
-  const { isLoaded, isSignedIn } = useAuth();
-  const loadFailed = useClerkLoadFailed();
+  const { isLoaded, isSignedIn, loadFailed, retryLoad } = useCloudAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
 
   if (loadFailed) {
     return (
       <SidebarMenu>
         <SidebarMenuItem>
-          <SidebarMenuButton onClick={retryClerkLoad}>
+          <SidebarMenuButton onClick={retryLoad}>
             <RotateCwIcon />
             <span>
               <T>

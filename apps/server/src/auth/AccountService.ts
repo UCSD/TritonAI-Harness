@@ -1,7 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - HMAC, encryption and constant-time credential comparisons require Node crypto.
 import * as NodeCrypto from "node:crypto";
 import { accountCallbackId } from "@t3tools/shared/accountCallback";
-import { AccountProfile, type AccountStatus, ServerAccountError } from "@t3tools/contracts";
+import {
+  AccountProfile,
+  AccountRelayToken,
+  type AccountStatus,
+  ServerAccountError,
+} from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -40,6 +45,7 @@ const decodeCredential = Schema.decodeUnknownEffect(Schema.fromJsonString(Creden
 const encodeCredential = Schema.encodeSync(Schema.fromJsonString(Credential));
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeMe = Schema.decodeUnknownEffect(Schema.fromJsonString(Me));
+const decodeRelayToken = Schema.decodeUnknownEffect(Schema.fromJsonString(AccountRelayToken));
 const decodePending = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ pending: Schema.Literal(true) })),
 );
@@ -111,6 +117,9 @@ export class AccountService extends Context.Service<
       completion?: LoginCompletion,
     ) => Effect.Effect<AccountStatus, ServerAccountError>;
     readonly signOut: (sessionId: string) => Effect.Effect<AccountStatus, ServerAccountError>;
+    readonly getConnectRelayToken: (
+      sessionId: string,
+    ) => Effect.Effect<AccountRelayToken, ServerAccountError>;
   }
 >()("t3/auth/AccountService") {}
 
@@ -246,6 +255,53 @@ export const make = Effect.fn("AccountService.make")(function* (
       );
     }
   });
+  const renewIfNeeded = Effect.fn("AccountService.renewIfNeeded")(function* (
+    sessionId: string,
+    credential: Credential,
+  ) {
+    if (
+      !credential.renewalToken ||
+      !credential.renewalExpiresAt ||
+      credential.expiresAt > now() + 300
+    ) {
+      return credential;
+    }
+    const renewal = yield* request("/v1/session/refresh", {
+      token: credential.renewalToken,
+      method: "POST",
+    });
+    if ([401, 403].includes(renewal.status)) {
+      yield* remove(sessionId);
+      return null;
+    }
+    if (renewal.status !== 200)
+      return yield* error(
+        "unavailable",
+        "Your sign-in could not be renewed yet. Harness will retry.",
+      );
+    const renewed = yield* responseText(renewal).pipe(
+      Effect.flatMap(decodeCredential),
+      Effect.mapError(invalidResponse),
+    );
+    if (
+      renewed.profile.issuer !== credential.profile.issuer ||
+      renewed.profile.subject !== credential.profile.subject ||
+      renewed.expiresAt <= now() ||
+      renewed.expiresAt > now() + 3660 ||
+      renewed.expiresAt > credential.renewalExpiresAt ||
+      renewed.renewalExpiresAt !== credential.renewalExpiresAt
+    )
+      return yield* invalidResponse();
+    const updated: Credential = {
+      ...credential,
+      accessToken: renewed.accessToken,
+      profile: renewed.profile,
+      expiresAt: renewed.expiresAt,
+    };
+    yield* save(sessionId, updated).pipe(Effect.uninterruptible);
+    return updated;
+  });
+
   const statusLocked = Effect.fn("AccountService.statusLocked")(function* (
     sessionId: string,
     lane: SessionLane,
@@ -254,45 +310,8 @@ export const make = Effect.fn("AccountService.make")(function* (
     const generation = lane.generation;
     let credential = yield* read(sessionId);
     if (credential) {
-      if (
-        credential.renewalToken &&
-        credential.renewalExpiresAt &&
-        credential.expiresAt <= now() + 300
-      ) {
-        const renewal = yield* request("/v1/session/refresh", {
-          token: credential.renewalToken,
-          method: "POST",
-        });
-        if ([401, 403].includes(renewal.status)) {
-          yield* remove(sessionId);
-          return signedOut();
-        }
-        if (renewal.status !== 200)
-          return yield* error(
-            "unavailable",
-            "Your sign-in could not be renewed yet. Harness will retry.",
-          );
-        const renewed = yield* responseText(renewal).pipe(
-          Effect.flatMap(decodeCredential),
-          Effect.mapError(invalidResponse),
-        );
-        if (
-          renewed.profile.issuer !== credential.profile.issuer ||
-          renewed.profile.subject !== credential.profile.subject ||
-          renewed.expiresAt <= now() ||
-          renewed.expiresAt > now() + 3660 ||
-          renewed.expiresAt > credential.renewalExpiresAt ||
-          renewed.renewalExpiresAt !== credential.renewalExpiresAt
-        )
-          return yield* invalidResponse();
-        credential = {
-          ...credential,
-          accessToken: renewed.accessToken,
-          profile: renewed.profile,
-          expiresAt: renewed.expiresAt,
-        };
-        yield* save(sessionId, credential).pipe(Effect.uninterruptible);
-      }
+      credential = yield* renewIfNeeded(sessionId, credential);
+      if (!credential) return signedOut();
       const response = yield* request("/v1/me", { token: credential.accessToken });
       if (response.status === 401 || response.status === 403) {
         yield* remove(sessionId);
@@ -484,6 +503,77 @@ export const make = Effect.fn("AccountService.make")(function* (
       }),
     );
   });
+  const getConnectRelayToken = Effect.fn("AccountService.getConnectRelayToken")(function* (
+    sessionId: string,
+  ) {
+    const lane = getLane(sessionId);
+    return yield* lane.semaphore.withPermit(
+      Effect.gen(function* () {
+        if (!serviceUrl) {
+          return yield* error(
+            "not_configured",
+            "UC San Diego sign-in is not configured on this server.",
+          );
+        }
+        let credential = yield* read(sessionId);
+        if (!credential) {
+          return yield* error(
+            "request_rejected",
+            "Sign in with UC San Diego before using TritonAI Connect.",
+          );
+        }
+        credential = yield* renewIfNeeded(sessionId, credential);
+        if (!credential) {
+          return yield* error(
+            "request_rejected",
+            "Your UC San Diego sign-in expired. Sign in again to use TritonAI Connect.",
+          );
+        }
+        const response = yield* request("/v1/connect/relay-token", {
+          token: credential.accessToken,
+          method: "POST",
+        });
+        if (response.status === 401) {
+          yield* remove(sessionId);
+          return yield* error(
+            "request_rejected",
+            "Your UC San Diego sign-in expired. Sign in again to use TritonAI Connect.",
+          );
+        }
+        if (response.status === 403) {
+          return yield* error(
+            "request_rejected",
+            "Your UC San Diego account is not authorized to use TritonAI Connect.",
+          );
+        }
+        if (response.status === 503) {
+          return yield* error(
+            "not_configured",
+            "TritonAI Connect token signing is not enabled on the account service.",
+          );
+        }
+        if (response.status !== 200) {
+          return yield* error(
+            "unavailable",
+            "The account service could not mint a TritonAI Connect token. Try again.",
+          );
+        }
+        const minted = yield* responseText(response).pipe(
+          Effect.flatMap(decodeRelayToken),
+          Effect.mapError(invalidResponse),
+        );
+        if (
+          minted.expiresAt <= now() ||
+          minted.profile.issuer !== credential.profile.issuer ||
+          minted.profile.subject !== credential.profile.subject
+        ) {
+          return yield* invalidResponse();
+        }
+        return minted;
+      }),
+    );
+  });
+
   // The environment owns renewal, so leaving Settings does not stop keeping sign-in alive.
   if (serviceUrl) {
     yield* Effect.gen(function* () {
@@ -506,7 +596,13 @@ export const make = Effect.fn("AccountService.make")(function* (
       }
     }).pipe(Effect.forkScoped);
   }
-  return AccountService.of({ getStatus, startLogin, pollLogin, signOut });
+  return AccountService.of({
+    getStatus,
+    startLogin,
+    pollLogin,
+    signOut,
+    getConnectRelayToken,
+  });
 });
 
 export const layer = Layer.effect(

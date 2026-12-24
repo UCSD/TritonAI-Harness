@@ -132,6 +132,12 @@ const ThreadProject = Schema.Struct({
   projectId: Schema.NonEmptyString,
 });
 const isThreadProject = Schema.is(ThreadProject);
+const ConnectAutoLinked = Schema.Struct({
+  accountId: Schema.String,
+  environmentIds: Schema.Array(Schema.String),
+});
+type ConnectAutoLinked = typeof ConnectAutoLinked.Type;
+const isConnectAutoLinked = Schema.is(ConnectAutoLinked);
 
 export interface Preferences {
   readonly navigationTabOrder?: readonly string[];
@@ -159,6 +165,8 @@ export interface Preferences {
   /** Unset means on: connection traces are sent unless the user turns them off. */
   readonly connectionTracesEnabled?: boolean;
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
+  /** Machines the signed-in account already brought in, so one removed here stays removed. */
+  readonly connectAutoLinked?: ConnectAutoLinked;
   readonly collapsedProjectGroups?: readonly string[];
   readonly dismissedDatabaseStorageNotices?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
@@ -256,6 +264,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
+    connectAutoLinked?: ConnectAutoLinked;
     collapsedProjectGroups?: readonly string[];
     dismissedDatabaseStorageNotices?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
@@ -363,6 +372,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.connectOnboardingOptOutAccounts = parsed.connectOnboardingOptOutAccounts.filter(
       (account): account is string => typeof account === "string",
     );
+  }
+  if (isConnectAutoLinked(parsed.connectAutoLinked)) {
+    preferences.connectAutoLinked = parsed.connectAutoLinked;
   }
   if (Array.isArray(parsed.collapsedProjectGroups)) {
     preferences.collapsedProjectGroups = parsed.collapsedProjectGroups.filter(

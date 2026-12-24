@@ -1,6 +1,6 @@
 import { msg, Var } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { useAuth } from "@clerk/react";
+import { useCloudAuth } from "~/cloud/cloudAuth";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
@@ -12,7 +12,10 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import {
+  isUcsdConnectLabsToggleAvailable,
+  useCloudConnectEnabled,
+} from "~/cloud/useCloudConnectEnabled";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -40,12 +43,14 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();
+  const cloudConnectEnabled = useCloudConnectEnabled();
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
+        {isUcsdConnectLabsToggleAvailable() ? <TritonConnectBetaRow /> : null}
         <BoringSidebarRow />
         {/* Harness: Guest links need T3 Connect, so builds without it hide the row. */}
-        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : null}
+        {cloudConnectEnabled ? <GuestLinksRowWithSignIn /> : null}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
@@ -56,6 +61,32 @@ export function LabsSettingsPanel() {
       </SettingsSection>
       {isFeatureAvailable("guidedTour") ? <ExperimentalFeaturesSection /> : null}
     </SettingsPageContainer>
+  );
+}
+
+function TritonConnectBetaRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("triton-connect-beta")}
+      devicePreference
+      description={gt(
+        "Link your machines over the UC San Diego {connect} beta relay using your UC San Diego sign-in. While off, this device hides {connect} controls and makes no relay requests.",
+        { connect: TRITONAI_CONNECT_NAME },
+      )}
+      control={
+        <Switch
+          checked={settings.tritonConnectBetaEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ tritonConnectBetaEnabled: Boolean(checked) })
+          }
+          aria-label={TRITONAI_CONNECT_NAME}
+        />
+      }
+    />
   );
 }
 
@@ -118,10 +149,9 @@ function BoringSidebarMultilineRow() {
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn } = useCloudAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  // `isSignedIn` is undefined until Clerk loads.
-  if (isSignedIn !== false) return <GuestLinksRow />;
+  if (!isLoaded || isSignedIn) return <GuestLinksRow />;
   return (
     <SettingsRow
       {...searchableSetting("guest-links")}

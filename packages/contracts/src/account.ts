@@ -25,6 +25,15 @@ export const AccountStatus = Schema.Struct({
 });
 export type AccountStatus = typeof AccountStatus.Type;
 
+/** Short-lived relay-audience JWT minted by TritonAI Accounts for T3 Connect. */
+export const AccountRelayToken = Schema.Struct({
+  token: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16_384)),
+  expiresAt: Schema.Int,
+  sub: AccountText,
+  profile: AccountProfile,
+});
+export type AccountRelayToken = typeof AccountRelayToken.Type;
+
 export class ServerAccountError extends Schema.TaggedError<ServerAccountError>()(
   "ServerAccountError",
   {

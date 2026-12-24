@@ -1,5 +1,6 @@
 import type { getClerkInstance } from "@clerk/expo";
 import {
+  type CloudAccountSource,
   createCloudAccountService,
   ManagedRelay,
   setManagedRelaySession,
@@ -24,12 +25,31 @@ import {
   unregisterAgentAwarenessDeviceForCurrentUser,
 } from "../agent-awareness/remoteRegistration";
 import { removeCloudEnvironments } from "./cloud-drafts";
+import { startConnectAutoLink, stopConnectAutoLink } from "./connectAutoLink";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
+/** Whoever is signed in, from either provider, and how to get a relay token for them. */
+export interface MobileCloudAccountSource extends CloudAccountSource {
+  readonly readRelayToken: () => Promise<string | null>;
+  /** Returns a relay token captured for a departing account before sign-out cleared its session. */
+  readonly readCleanupRelayToken?: (accountId: string | null) => Promise<string | null>;
+  /** Saves the account's linked machines on this phone without asking for each one. */
+  readonly autoConnectEnvironments?: boolean;
+}
+
+export function clerkAccountSource(clerk: ClerkInstance): MobileCloudAccountSource {
+  return {
+    addListener: (listener) => clerk.addListener(listener),
+    readRelayToken: async () =>
+      clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null,
+  };
+}
+
 export function deactivateCloudRelayAccount(): void {
+  void stopConnectAutoLink();
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
 }
@@ -45,21 +65,27 @@ export function activateCloudRelayAccount(
   });
 }
 
-function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
-  return async () =>
-    clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null;
-}
-
 const cleanUpCloudAccount = async (
-  clerk: ClerkInstance,
+  source: MobileCloudAccountSource,
   accountId: string | null,
   wasActive: boolean,
 ) => {
+  // Capture the departing account's cleanup token immediately so a subsequent sign-in or
+  // environment-removal error cannot drop push unregistration.
+  const capturedCleanupToken =
+    wasActive && source.readCleanupRelayToken
+      ? await source.readCleanupRelayToken(accountId).catch(() => null)
+      : null;
+  const readUnregisterToken = source.readCleanupRelayToken
+    ? () => Promise.resolve(capturedCleanupToken)
+    : source.readRelayToken;
+
+  // Drain any in-flight auto-link registration before snapshotting and removing environments.
+  await stopConnectAutoLink();
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,
   });
-  if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
   const results = await Promise.all([
     settleAsyncResult(() =>
       runtime.runPromiseExit(
@@ -70,7 +96,7 @@ const cleanUpCloudAccount = async (
       ? [
           settleAsyncResult(() =>
             runtime.runPromiseExit(
-              unregisterAgentAwarenessDeviceForCurrentUser(clerkTokenReader(clerk)),
+              unregisterAgentAwarenessDeviceForCurrentUser(readUnregisterToken),
             ),
           ),
         ]
@@ -79,13 +105,15 @@ const cleanUpCloudAccount = async (
   for (const result of results) {
     reportAtomCommandResult(result, { label: "cloud account cleanup" });
   }
+  if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
 };
 
-export const cloudAccountService = createCloudAccountService<ClerkInstance>({
+export const cloudAccountService = createCloudAccountService<MobileCloudAccountSource>({
   deactivate: deactivateCloudRelayAccount,
   // Detaching is not a sign-out: the user is usually still signed in, so keep
   // lock-screen activities and the persisted registration for the next attach.
   detach: () => {
+    void stopConnectAutoLink();
     releaseAgentAwarenessRelayTokenProvider();
     setManagedRelaySession(appAtomRegistry, null);
   },
@@ -101,7 +129,8 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     await restoreCloudComposerDrafts(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
-    activateCloudRelayAccount(accountId, clerkTokenReader(source));
+    activateCloudRelayAccount(accountId, source.readRelayToken);
+    if (source.autoConnectEnvironments) startConnectAutoLink({ accountId, isAccountTransition });
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },
