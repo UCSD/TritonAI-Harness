@@ -64,7 +64,8 @@ function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm:
   });
 }
 
-export function T3ConnectProfilePage() {
+/** `header` scrolls with the list, for a host without an account page of its own. */
+export function T3ConnectProfilePage(props: { readonly header?: ReactNode }) {
   const gt = useGT();
   const m = useMessages();
   const environmentsState = useManagedRelayEnvironments();
@@ -167,6 +168,7 @@ export function T3ConnectProfilePage() {
         />
       }
     >
+      {props.header}
       <ClerkSectionHeader>{gt("Registered servers")}</ClerkSectionHeader>
 
       {environmentsState.error ? (
