@@ -27,8 +27,19 @@ export function useTeamMemoryCopies(environmentId: EnvironmentId): TeamMemoryCop
   useEffect(() => {
     void apply({ action: "mirror-list" });
   }, [apply]);
+  const awaitingCopy = mirrors?.some(isAwaitingCopy) ?? false;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The server syncs copies on its own clock; look again until each first copy has arrived.
+  useEffect(() => {
+    if (!awaitingCopy || busy) return;
+    const timer = setTimeout(() => void apply({ action: "mirror-list" }), FIRST_COPY_CHECK_MS);
+    return () => clearTimeout(timer);
+  }, [apply, awaitingCopy, busy]);
   return { mirrors, busy, error, apply };
 }
+
+const FIRST_COPY_CHECK_MS = 10_000;
+const isAwaitingCopy = (mirror: TeamMemoryMirror) =>
+  mirror.state === "mirrored" && mirror.lastSyncedAt === null && mirror.message === null;
 
 function describeTeamCopy(mirror: TeamMemoryMirror): string {
   if (mirror.state === "detached") return mirror.message ?? "Detached. The local copy was removed.";

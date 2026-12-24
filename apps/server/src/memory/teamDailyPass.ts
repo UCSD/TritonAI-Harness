@@ -837,9 +837,11 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
     state: "held",
     message: "Experimental Teams is off, so background sharing is paused.",
   } as const;
-  const pausedStatus = input.settings.getSettings.pipe(
-    Effect.map((settings) => (settings.experimentalTeamsEnabled ? memoryOff : paused)),
-  );
+  /** Never recorded while Teams is off, where it would outlive the pause. */
+  const reportMemoryOff = (teamId: string) =>
+    teamsEnabled.pipe(
+      Effect.flatMap((enabled) => (enabled ? setStatus(teamId, memoryOff) : Effect.void)),
+    );
 
   const pass = Effect.gen(function* () {
     const attached = yield* Ref.get(source);
@@ -851,7 +853,6 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       const threads = yield* provide(
         threadsNow([...new Set(records.flatMap((day) => Object.keys(day.sections)))]),
       );
-      for (const teamId of Object.keys(stored.value.teams)) yield* setStatus(teamId, paused);
       const owed =
         Object.values(stored.value.teams).some((team) => team.marker?.privacyCleanup === true) ||
         records.some((day) =>
@@ -928,7 +929,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       const enabled = yield* sharingEnabled;
       let held = !enabled;
       if (!enabled) {
-        yield* setStatus(teamId, yield* pausedStatus);
+        yield* reportMemoryOff(teamId);
       } else {
         const summarized = yield* summarizeTeam(
           attached,
@@ -957,10 +958,9 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
         statuses.delete(teamId);
       } else if (outcome === "done" && !held) {
         // Memory may have been turned off while this pass ran.
-        yield* setStatus(
-          teamId,
-          (yield* sharingEnabled) ? { state: "sharing", message: null } : yield* pausedStatus,
-        );
+        yield* (yield* sharingEnabled)
+          ? setStatus(teamId, { state: "sharing", message: null })
+          : reportMemoryOff(teamId);
       }
     }
     yield* writeState(state);
@@ -974,8 +974,10 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
     attach: Effect.fn("TeamDailyHost.attach")((next: TeamDailySource) => Ref.set(source, next)),
     /** One pass, after any pass in progress. */
     run: lock.withPermits(1)(pass),
-    status: Effect.fn("TeamDailyHost.status")((teamId: string) =>
-      Effect.sync(() => statuses.get(teamId) ?? null),
-    ),
+    status: Effect.fn("TeamDailyHost.status")(function* (teamId: string) {
+      const current = statuses.get(teamId) ?? null;
+      if (yield* teamsEnabled) return current;
+      return { ...paused, lastPublishedAt: current?.lastPublishedAt ?? null };
+    }),
   };
 });
