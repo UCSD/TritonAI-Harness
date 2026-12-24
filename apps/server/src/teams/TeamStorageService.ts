@@ -69,6 +69,11 @@ const DEVICE_SIGN_IN_PAGES = new Set([
   "https://microsoft.com/devicelogin",
   "https://www.microsoft.com/devicelogin",
 ]);
+/**
+ * Reads sent together after one membership check. The account service has a small request rate
+ * shared by everyone, so a wide listing batches its checks instead of running them side by side.
+ */
+const READ_BATCH = 8;
 /** Narrows a storage command for callers that hold their own server-side team binding. */
 export interface TeamStorageScope {
   /** The exact root recorded at binding time; any other root for the team is refused. */
@@ -447,10 +452,9 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
           const who = yield* signIn.account;
           if (!who?.accountId) return yield* withLookup(empty("disconnected"));
           const connected = { ...empty("connected"), account: who.account };
-          const send = Effect.fn("TeamStorageService.send")(function* (
+          const transmit = Effect.fn("TeamStorageService.transmit")(function* (
             request: HttpClientRequest.HttpClientRequest,
           ) {
-            yield* verifyCurrent;
             const token = yield* signIn.accessToken.pipe(
               Effect.mapError((error) =>
                 error._tag === "MemorySyncSignInRequired"
@@ -496,6 +500,16 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
             }
             return response;
           });
+          const send = (request: HttpClientRequest.HttpClientRequest) =>
+            verifyCurrent.pipe(Effect.andThen(transmit(request)));
+          const sendReads = (urls: readonly string[]) =>
+            verifyCurrent.pipe(
+              Effect.andThen(
+                Effect.forEach(urls, (url) => transmit(HttpClientRequest.get(url)), {
+                  concurrency: READ_BATCH,
+                }),
+              ),
+            );
           if (
             command.action === "daily-write" ||
             command.action === "publish" ||
@@ -515,6 +529,7 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
               canWrite: team.role !== "reader" || team.canManage,
               canManage: team.canManage,
               send,
+              sendReads,
               verifyCurrent,
             }).pipe(Effect.provideService(HttpClient.HttpClient, http));
             return { ...connected, ...result };
@@ -571,85 +586,102 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
               return yield* failure("A shared folder moved. Refresh the team before continuing.");
             queue[0] = { id: item.id, path: scope.listRoot, depth: 1 };
           }
-          const verifyFolder = Effect.fn("TeamStorageService.verifyFolder")(function* (parent: {
-            id: string;
-            path: string;
-          }) {
-            if (!parent.path) return;
-            const response = yield* send(
-              HttpClientRequest.get(
-                `${folderEndpoint(parent.path)}?$select=id,name,parentReference,folder,remoteItem`,
+          const verifyFolders = Effect.fn("TeamStorageService.verifyFolders")(function* (
+            batch: typeof queue,
+          ) {
+            const nested = batch.filter((folder) => folder.path);
+            if (!nested.length) return;
+            const responses = yield* sendReads(
+              nested.map(
+                ({ path }) =>
+                  `${folderEndpoint(path)}?$select=id,name,parentReference,folder,remoteItem`,
               ),
             );
-            if (response.status !== 200)
-              return yield* failure("A shared folder moved. Refresh the team before continuing.");
-            const item = yield* response.json.pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(Item)),
-              Effect.mapError(() => failure("Shared storage returned invalid folder metadata.")),
-            );
-            if (item.id !== parent.id || item.folder === undefined || item.remoteItem !== undefined)
-              return yield* failure("A shared folder moved. Refresh the team before continuing.");
-          });
-          for (let cursor = 0; cursor < queue.length; cursor++) {
-            const parent = queue[cursor]!;
-            if (visited.has(parent.id) || parent.depth > 8 || visited.size > 1000)
-              return yield* failure("This team's shared folder is too large to list safely.");
-            visited.add(parent.id);
-            yield* verifyFolder(parent);
-            const endpoint = `${folderEndpoint(parent.path)}${parent.path ? ":" : ""}/children`;
-            let url: string | undefined =
-              `${endpoint}?$select=id,name,eTag,size,folder,file,parentReference,remoteItem&$top=200`;
-            const pages = new Set<string>();
-            while (url) {
-              const next = new URL(url);
-              if (
-                next.origin !== "https://graph.microsoft.com" ||
-                next.pathname !== new URL(endpoint).pathname ||
-                next.username ||
-                next.password ||
-                pages.has(url)
-              )
-                return yield* failure("Shared storage returned an invalid continuation.");
-              pages.add(url);
-              if (pages.size > 20)
-                return yield* failure("This team has too many shared files to display.");
-              yield* verifyCurrent;
-              const response: HttpClientResponse.HttpClientResponse = yield* send(
-                HttpClientRequest.get(url),
-              );
-              const lost = parent.path ? null : lostFolder(response.status);
-              if (lost) return yield* lost;
+            for (const [index, response] of responses.entries()) {
               if (response.status !== 200)
-                return yield* failure(
-                  "Shared storage access could not be verified. Refresh your team membership.",
-                );
-              const page: typeof Page.Type = yield* response.json.pipe(
-                Effect.flatMap(decodePage),
-                Effect.mapError(() => failure("Shared storage returned an invalid file list.")),
+                return yield* failure("A shared folder moved. Refresh the team before continuing.");
+              const item = yield* response.json.pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(Item)),
+                Effect.mapError(() => failure("Shared storage returned invalid folder metadata.")),
               );
-              for (const item of page.value) {
-                if (
-                  item.parentReference.id !== parent.id ||
-                  item.remoteItem !== undefined ||
-                  /[\u0000-\u001f\\/]/u.test(item.name) ||
-                  [".", ".."].includes(item.name)
-                )
-                  return yield* failure("Shared storage contained an unexpected item.");
-                const path = parent.path ? `${parent.path}/${item.name}` : item.name;
-                if (item.folder !== undefined) {
-                  if (scope?.descend && !scope.descend(path)) scope.skipped?.push(path);
-                  else queue.push({ id: item.id, path, depth: parent.depth + 1 });
-                } else if (item.file !== undefined && item.eTag) {
-                  files.push({ id: item.id, path, etag: item.eTag, size: item.size ?? 0 });
-                  parents.set(path, parent.id);
+              if (
+                item.id !== nested[index]!.id ||
+                item.folder === undefined ||
+                item.remoteItem !== undefined
+              )
+                return yield* failure("A shared folder moved. Refresh the team before continuing.");
+            }
+          });
+          const childrenEndpoint = (path: string) =>
+            `${folderEndpoint(path)}${path ? ":" : ""}/children`;
+          for (let cursor = 0; cursor < queue.length;) {
+            const batch = queue.slice(cursor, cursor + READ_BATCH);
+            cursor += batch.length;
+            for (const parent of batch) {
+              if (visited.has(parent.id) || parent.depth > 8 || visited.size > 1000)
+                return yield* failure("This team's shared folder is too large to list safely.");
+              visited.add(parent.id);
+            }
+            yield* verifyFolders(batch);
+            const firstPages = yield* sendReads(
+              batch.map(
+                ({ path }) =>
+                  `${childrenEndpoint(path)}?$select=id,name,eTag,size,folder,file,parentReference,remoteItem&$top=200`,
+              ),
+            );
+            for (const [index, parent] of batch.entries()) {
+              const pages = new Set<string>();
+              let response: HttpClientResponse.HttpClientResponse = firstPages[index]!;
+              while (true) {
+                const lost = parent.path ? null : lostFolder(response.status);
+                if (lost) return yield* lost;
+                if (response.status !== 200)
+                  return yield* failure(
+                    "Shared storage access could not be verified. Refresh your team membership.",
+                  );
+                const page: typeof Page.Type = yield* response.json.pipe(
+                  Effect.flatMap(decodePage),
+                  Effect.mapError(() => failure("Shared storage returned an invalid file list.")),
+                );
+                for (const item of page.value) {
+                  if (
+                    item.parentReference.id !== parent.id ||
+                    item.remoteItem !== undefined ||
+                    /[\u0000-\u001f\\/]/u.test(item.name) ||
+                    [".", ".."].includes(item.name)
+                  )
+                    return yield* failure("Shared storage contained an unexpected item.");
+                  const path = parent.path ? `${parent.path}/${item.name}` : item.name;
+                  if (item.folder !== undefined) {
+                    if (scope?.descend && !scope.descend(path)) scope.skipped?.push(path);
+                    else queue.push({ id: item.id, path, depth: parent.depth + 1 });
+                  } else if (item.file !== undefined && item.eTag) {
+                    files.push({ id: item.id, path, etag: item.eTag, size: item.size ?? 0 });
+                    parents.set(path, parent.id);
+                  }
+                  if (files.length + queue.length > 4000)
+                    return yield* failure("This team has too many shared files to display.");
                 }
-                if (files.length + queue.length > 4000)
+                const url = page["@odata.nextLink"];
+                if (!url) break;
+                const next = new URL(url);
+                if (
+                  next.origin !== "https://graph.microsoft.com" ||
+                  next.pathname !== new URL(childrenEndpoint(parent.path)).pathname ||
+                  next.username ||
+                  next.password ||
+                  pages.has(url)
+                )
+                  return yield* failure("Shared storage returned an invalid continuation.");
+                pages.add(url);
+                if (pages.size >= 20)
                   return yield* failure("This team has too many shared files to display.");
+                response = yield* send(HttpClientRequest.get(url));
               }
-              url = page["@odata.nextLink"];
             }
           }
-          for (const parent of queue) yield* verifyFolder(parent);
+          for (let cursor = 0; cursor < queue.length; cursor += READ_BATCH)
+            yield* verifyFolders(queue.slice(cursor, cursor + READ_BATCH));
           const summarized = files
             .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
             .slice(0, scope?.summaries ?? 0);

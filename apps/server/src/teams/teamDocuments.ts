@@ -200,6 +200,10 @@ type DocumentResult = Pick<TeamStorageStatus, "document" | "history" | "priorVer
 type Send = (
   request: HttpClientRequest.HttpClientRequest,
 ) => Effect.Effect<HttpClientResponse.HttpClientResponse, TeamsError>;
+/** Sends a few reads at once behind one membership check. */
+type SendReads = (
+  urls: readonly string[],
+) => Effect.Effect<readonly HttpClientResponse.HttpClientResponse[], TeamsError>;
 
 /**
  * Documents are read for the team's local copy and the Teams page, never written into a provider
@@ -214,9 +218,10 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
     canWrite: boolean;
     canManage: boolean;
     send: Send;
+    sendReads: SendReads;
     verifyCurrent: Effect.Effect<void, TeamsError>;
   }) {
-    const { command, storage, send, verifyCurrent } = input;
+    const { command, storage, send, sendReads, verifyCurrent } = input;
     const http = yield* HttpClient.HttpClient;
     const reading =
       command.action === "read-file" ||
@@ -255,15 +260,29 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
         );
       return Effect.succeed(item);
     };
+    const itemUrl = (names: readonly string[]) =>
+      `${endpoint(storage.folderId)}:/${names.map(encodeURIComponent).join("/")}`;
+    const accept = Effect.fnUntraced(function* (
+      response: HttpClientResponse.HttpClientResponse,
+      parentId: string,
+      name: string,
+      folder: boolean,
+    ) {
+      if (response.status !== 200 && response.status !== 201)
+        return yield* new TeamsError({
+          code: response.status === 404 ? "not_found" : "unavailable",
+          message: "The team document is unavailable. Refresh your membership and files.",
+        });
+      return yield* checked(yield* parse(response), parentId, name, folder);
+    });
     const child = Effect.fn("teamDocuments.child")(function* (
       parentId: string,
       names: string[],
       folder: boolean,
       create: boolean,
     ) {
-      yield* verifyCurrent;
       const name = names.at(-1)!;
-      const url = `${endpoint(storage.folderId)}:/${names.map(encodeURIComponent).join("/")}`;
+      const url = itemUrl(names);
       const lookup = send(HttpClientRequest.get(url));
       let response = yield* lookup;
       if (response.status === 404 && folder && create) {
@@ -282,12 +301,7 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
         );
         if (response.status === 409) response = yield* lookup;
       }
-      if (response.status !== 200 && response.status !== 201)
-        return yield* new TeamsError({
-          code: response.status === 404 ? "not_found" : "unavailable",
-          message: "The team document is unavailable. Refresh your membership and files.",
-        });
-      return yield* checked(yield* parse(response), parentId, name, folder);
+      return yield* accept(response, parentId, name, folder);
     });
     const path =
       command.action === "publish"
@@ -330,7 +344,20 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
         });
     }
     const parts = path.split("/");
+    /** Resolves the document's folders, and the document with `file`, from the team root. */
+    const resolve = Effect.fn("teamDocuments.resolve")(function* (file: boolean) {
+      const names = file ? parts : parts.slice(0, -1);
+      const responses = yield* sendReads(
+        names.map((_, index) => itemUrl(parts.slice(0, index + 1))),
+      );
+      let parentId = storage.folderId;
+      for (const [index, name] of parts.slice(0, -1).entries())
+        parentId = (yield* accept(responses[index]!, parentId, name, true)).id;
+      const item = file ? yield* accept(responses.at(-1)!, parentId, parts.at(-1)!, false) : null;
+      return { parentId, item };
+    });
     const locateParent = Effect.fn("teamDocuments.locateParent")(function* (create: boolean) {
+      if (!create) return (yield* resolve(false)).parentId;
       let id = storage.folderId;
       for (let depth = 1; depth < parts.length; depth++)
         id = (yield* child(id, parts.slice(0, depth), true, create)).id;
@@ -435,9 +462,14 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       return yield* unavailable("The daily note could not be saved. Harness will try again.");
     }
     const parentId = yield* locateParent(command.action === "publish");
+    /** The document, still in the folder this request first resolved. */
+    const resolveIn = Effect.fnUntraced(function* (expectedParent: string) {
+      const { parentId: current, item } = yield* resolve(true);
+      if (current !== expectedParent || !item) return yield* conflict();
+      return item;
+    });
     const read = Effect.fn("teamDocuments.read")(function* () {
-      if ((yield* locateParent(false)) !== parentId) return yield* conflict();
-      const item = yield* child(parentId, parts, false, false);
+      const item = yield* resolveIn(parentId);
       if (!item.eTag || item.size === undefined || item.size < 0 || item.size > MAX_BYTES)
         return yield* unavailable("The document is missing a version or exceeds 64 KB.");
       const response = yield* download(yield* downloadUrl(item, storage));
@@ -446,8 +478,7 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
           "The document download expired or was redirected. Refresh and try again.",
         );
       const text = yield* readText(response);
-      if ((yield* locateParent(false)) !== parentId) return yield* conflict();
-      const latest = yield* child(parentId, parts, false, false);
+      const latest = yield* resolveIn(parentId);
       if (latest.id !== item.id || latest.eTag !== item.eTag) return yield* conflict();
       yield* verifyCurrent;
       return withChange({ path, etag: item.eTag, text }, item) satisfies TeamDocument;
@@ -458,8 +489,7 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       // resolved again, so a document moved or replaced meanwhile is refused.
       const item = yield* child(parentId, parts, false, false);
       const stillHere = Effect.gen(function* () {
-        if ((yield* locateParent(false)) !== parentId) return yield* conflict();
-        if ((yield* child(parentId, parts, false, false)).id !== item.id) return yield* conflict();
+        if ((yield* resolveIn(parentId)).id !== item.id) return yield* conflict();
         yield* verifyCurrent;
       });
       const versions = `${endpoint(item.id)}/versions`;

@@ -174,6 +174,7 @@ function fixture() {
       canWrite,
       canManage: false,
       send,
+      sendReads: (urls) => Effect.forEach(urls, (url) => send(HttpClientRequest.get(url))),
       verifyCurrent: Effect.suspend(() =>
         allowed
           ? Effect.void

@@ -40,6 +40,10 @@ function fixture() {
   const graphWrites: string[] = [];
   const values = new Map<string, Uint8Array>();
   const graphRequests: string[] = [];
+  let folders: string[] = [];
+  let onGraphRequest = () => {};
+  /** Graph requests sent after each membership read. */
+  const readsPerCheck: number[] = [];
   const status = (): AccountStatus => ({
     configured: true,
     status: signedIn ? "signed-in" : "signed-out",
@@ -87,6 +91,7 @@ function fixture() {
       Effect.gen(function* () {
         if (!member)
           return yield* new TeamsError({ code: "not_found", message: "Team unavailable" });
+        readsPerCheck.push(0);
         // Both campus identities belong to this team; a switch cannot be detected
         // from the team's identical revision, role, or folder.
         const answer = { ...teams, team: { ...teams.team!, ...teamOverride } };
@@ -129,6 +134,8 @@ function fixture() {
       }
       if (path.includes("/drives/")) {
         graphRequests.push(request.url);
+        readsPerCheck[readsPerCheck.length - 1]!++;
+        onGraphRequest();
         if (request.method !== "GET") graphWrites.push(`${request.method} ${request.url}`);
         // A concurrent owner action demotes the caller after the operation has started.
         if (demoteOnGraph) teamOverride = { role: "reader", canManage: false, revision: 3 };
@@ -173,6 +180,33 @@ function fixture() {
               folder: {},
             }),
           );
+      }
+      const folder = folders.find((name) => path.includes(`/items/root:/${name}`));
+      if (folders.length && path.includes("/drives/")) {
+        const asFolder = (name: string) => ({
+          id: `id-${name}`,
+          name,
+          parentReference: { id: "root" },
+          folder: {},
+        });
+        const file = {
+          id: `file-${folder}`,
+          name: "summary.md",
+          parentReference: { id: `id-${folder}` },
+          file: {},
+          eTag: "v1",
+          size: 1,
+        };
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            !folder
+              ? { value: folders.map(asFolder) }
+              : path.endsWith("/children")
+                ? { value: [file] }
+                : asFolder(folder),
+          ),
+        );
       }
       if (documentReplies && path.startsWith("/v1.0/drives/drive/items/root:/")) {
         const relative = decodeURIComponent(path.split("root:/")[1]!).replace(/:\/content$/u, "");
@@ -281,6 +315,13 @@ function fixture() {
     values,
     graphRequests,
     graphWrites,
+    readsPerCheck,
+    setFolders: (names: string[]) => {
+      folders = names;
+    },
+    onGraphRequest: (hook: () => void) => {
+      onGraphRequest = hook;
+    },
     enableDocumentReplies: () => {
       documentReplies = true;
     },
@@ -467,6 +508,40 @@ it.effect("anchors nested listings and discards metadata when a folder moves bef
     expect(f.graphRequests.some((url) => url.includes("/items/root:/Nested:/children"))).toBe(true);
   }),
 );
+
+describe("wide team listings", () => {
+  const names = Array.from({ length: 20 }, (_, index) => `Folder-${index + 10}`);
+
+  it.effect("shares one membership check between a bounded batch of folder reads", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const service = yield* f.make;
+      yield* f.connect(service);
+      f.setFolders(names);
+      f.readsPerCheck.length = 0;
+      const { files } = yield* service.execute("a", { action: "list-files", teamId });
+      expect(files).toHaveLength(names.length);
+      expect(Math.max(...f.readsPerCheck)).toBe(8);
+      expect(f.readsPerCheck.length).toBeLessThan(names.length);
+    }),
+  );
+
+  it.effect("stops at the next batch and returns nothing when access is lost mid-walk", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const service = yield* f.make;
+      yield* f.connect(service);
+      f.setFolders(names);
+      f.onGraphRequest(() => {
+        if (f.graphRequests.length === 5) f.revoke();
+      });
+      expect(
+        (yield* Effect.flip(service.execute("a", { action: "list-files", teamId }))).code,
+      ).toBe("not_found");
+      expect(f.graphRequests.length).toBeLessThanOrEqual(9);
+    }),
+  );
+});
 
 describe("Teams storage role and team binding", () => {
   const recordId = "33333333-3333-4333-a333-333333333333";
