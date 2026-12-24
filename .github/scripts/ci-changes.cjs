@@ -29,13 +29,18 @@ const EXTRA_OWNERS = [
   [/^native\/libghostty-vt\//, ["@t3tools/web"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
+  // apps/mobile/app.config.test.ts imports the app link files.
+  [/^apps\/web\/public\/\.well-known\//, ["@t3tools/mobile"]],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
-  // Evals import the server's source to test its real model-facing text.
-  "@t3tools/evals": ["t3"],
+  // ThreadLiveEventCoalescer.test.ts applies events with the client's projection.
+  t3: ["@t3tools/client-runtime"],
+  // Evals import the server's source to test its real model-facing text, and the client's
+  // file lookup to grade links.
+  "@t3tools/evals": ["t3", "@t3tools/client-runtime"],
   "@t3tools/provider-pi": ["@t3tools/client-runtime"],
   "@t3tools/scripts": [
     "@t3tools/desktop",
@@ -66,7 +71,7 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/mobile", "@t3tools/monorepo"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -182,6 +187,7 @@ function decide(files, packages, full) {
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@t3tools/web"),
+      test_mobile: has("@t3tools/mobile"),
       test_server: has("t3"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
