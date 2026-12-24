@@ -1,6 +1,8 @@
 export const TRITONAI_APP_BASE_NAME = "TritonAI Harness";
 export const TRITONAI_APP_ID_BASE = "edu.ucsd.tritonai.harness";
 export const TRITONAI_CONNECT_NAME = "TritonAI Connect";
+// Only for factual references to the upstream project, never for this app.
+export const UPSTREAM_APP_NAME = "T3 Code";
 
 export const TRITONAI_HOME_ENV = "TRITONAI_HOME";
 export const LEGACY_T3CODE_HOME_ENV = "T3CODE_HOME";
@@ -35,6 +37,7 @@ export const DEFAULT_TRITONAI_AI_BASE_URL = "https://tritonai-api.ucsd.edu/v1";
 
 export const TRITONAI_CODEX_MODEL_PROVIDER_ID = "ucsd";
 export const TRITONAI_CODEX_MODEL_PROVIDER_NAME = "UCSD TritonAI";
-export const DEFAULT_TRITONAI_CODEX_MODEL = "api-glm-5.3-flash";
-export const DEFAULT_TRITONAI_CODEX_MODEL_DISPLAY_NAME = "GLM 5.3 Flash";
-export const TRITONAI_IMAGE_CONTEXT_MODEL = "api-glm-5.3-flash";
+export const DEFAULT_TRITONAI_CODEX_MODEL = "api-default";
+export const DEFAULT_TRITONAI_CODEX_MODEL_DISPLAY_NAME = "Default";
+export const TRITONAI_IMAGE_CONTEXT_MODEL = "api-default";
+export const TRITONAI_MODEL_HUB_URL = "https://tritonai-api.ucsd.edu/public/model_hub";

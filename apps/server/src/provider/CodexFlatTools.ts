@@ -3,11 +3,18 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as Integrations from "../integrations/IntegrationRegistry.ts";
 import { integrationToolJsonSchema } from "../integrations/IntegrationTool.ts";
 import { IntegrationToolUnavailableError } from "../integrations/IntegrationToolFailure.ts";
+import {
+  awaitRegistryToolAvailability,
+  integrationToolInvocationContext,
+  integrationToolUnavailableError,
+  registryToolAvailability,
+} from "../integrations/IntegrationToolGate.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import {
   invokeTritonAiCommonsTool,
@@ -72,6 +79,58 @@ export function deferredPluginTool(
   return { namespace, deferLoading: true };
 }
 
+const SCHEMA_MAP_KEYWORDS = new Set(["$defs", "definitions", "patternProperties", "properties"]);
+const SCHEMA_LIST_KEYWORDS = new Set(["allOf", "anyOf", "oneOf"]);
+const SCHEMA_VALUE_KEYWORDS = new Set(["additionalProperties", "items"]);
+
+const codexSubschema = (schema: unknown): unknown =>
+  Predicate.isObject(schema) ? codexPluginInputSchema(schema) : schema;
+
+/**
+ * Codex's tool schema has no `patternProperties` and drops it, so an object that names its keys
+ * only by pattern reached the model as one that allows no keys. Advertise those values under
+ * `additionalProperties`, which Codex keeps. Each call still decodes the plugin's exact schema.
+ */
+function codexPluginInputSchema(
+  schema: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const lowered = Object.fromEntries(
+    Object.entries(schema).map(([keyword, value]) => [
+      keyword,
+      SCHEMA_MAP_KEYWORDS.has(keyword) && Predicate.isObject(value)
+        ? Object.fromEntries(
+            Object.entries(value).map(([name, child]) => [name, codexSubschema(child)]),
+          )
+        : SCHEMA_LIST_KEYWORDS.has(keyword) && Array.isArray(value)
+          ? value.map(codexSubschema)
+          : SCHEMA_VALUE_KEYWORDS.has(keyword)
+            ? codexSubschema(value)
+            : value,
+    ]),
+  );
+  const { patternProperties, additionalProperties, ...rest } = lowered;
+  // Only a closed object loses its keys; any other still accepts them once Codex drops the patterns.
+  if (!Predicate.isObject(patternProperties) || additionalProperties !== false) return lowered;
+  const allowed = Object.entries(patternProperties).filter(([, value]) => value !== false);
+  if (allowed.length === 0) return lowered;
+  const values = allowed.map(([, value]) => value);
+  const named = Predicate.isObject(rest.properties) && Object.keys(rest.properties).length > 0;
+  const patterns = allowed.map(([pattern]) => `\`${pattern}\``).join(" or ");
+  const keys = `${named ? "Other keys" : "Keys"} must match ${patterns}.`;
+  return {
+    ...rest,
+    description:
+      typeof rest.description === "string" && rest.description.trim()
+        ? `${rest.description} ${keys}`
+        : keys,
+    additionalProperties: values.includes(true)
+      ? true
+      : values.length === 1
+        ? values[0]
+        : { anyOf: values },
+  };
+}
+
 /** A native thread's disclosed catalog; each invocation still checks the live grant. */
 export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(function* (input: {
   readonly threadId: ThreadId;
@@ -89,6 +148,19 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
   const runPromise = Effect.runPromiseWith(context);
   const registry = Integrations.getIntegrationRegistryOptional();
   const integrationAccess = session?.capabilities?.has("integrations.invoke") === true;
+  // Codex fixes direct names at thread creation. Recheck withdrawals before that first disclosure.
+  const newDirect =
+    registry &&
+    integrationAccess &&
+    input.disclosedToolNames === undefined &&
+    !input.deferPluginTools;
+  if (newDirect) {
+    yield* Effect.tryPromise({
+      try: (signal) => registry.refreshServiceRestrictions({ signal }),
+      catch: (cause) =>
+        new CodexFlatToolSetupError({ detail: "Could not check plugin tools.", cause }),
+    });
+  }
   const pluginRuntime =
     registry && integrationAccess
       ? yield* Effect.acquireRelease(
@@ -106,6 +178,7 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
               : Effect.void,
         )
       : null;
+  const directRestrictions = newDirect ? registry.getServiceRestrictedToolNamesSync() : undefined;
   const bindings =
     registry && integrationAccess
       ? registry.toolDefinitions().flatMap((definition) => {
@@ -114,10 +187,9 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
           // works in this thread, and a call before then gets the reason. The campus gateway turns
           // a call to an unlisted tool into a listed one (a reply draft became a mail read).
           if (
-            input.disclosedToolNames === undefined &&
-            input.deferPluginTools !== true &&
-            !definition.readOnly &&
-            !registry.isToolAvailableSync(definition.name)
+            directRestrictions &&
+            (directRestrictions.has(definition.name) ||
+              (!definition.readOnly && !registry.isToolAvailableSync(definition.name)))
           )
             return [];
           return [
@@ -125,7 +197,7 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
               canonicalName: definition.name,
               name: dynamicName,
               description: `${definition.description} Integration plugin tool: ${definition.name}.`,
-              inputSchema: integrationToolJsonSchema(definition),
+              inputSchema: codexPluginInputSchema(integrationToolJsonSchema(definition)),
               requiresApproval: registry.toolRequiresApprovalSync?.(definition.name) ?? false,
               ...deferredPluginTool(definition.name, input.deferPluginTools === true),
             },
@@ -189,10 +261,7 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
         reason: "unknown_tool",
         detail: "No included plugin provides this tool.",
       };
-    const current = registry.toolAvailabilitySync(canonicalName);
-    return current.available
-      ? { available: true, canonicalName }
-      : { ...current, canonicalName, transient: current.reason === "connection_changing" };
+    return registryToolAvailability(registry, canonicalName);
   };
   const options: CodexDynamicToolOptions = {
     threadId: input.threadId,
@@ -207,7 +276,7 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
         return unavailable("This thread's provider credential is no longer active.");
       const canonicalName = byName.get(name);
       return canonicalName && registry
-        ? { ...(await registry.awaitToolAvailability(canonicalName, { signal })), canonicalName }
+        ? awaitRegistryToolAvailability(registry, canonicalName, { signal })
         : availability(name);
     },
     invokeDynamicTool: async ({
@@ -225,7 +294,14 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
       if (name === PLUGIN_TOOL_DISCOVERY_NAME && pluginBrowser) {
         if (!current.capabilities?.has("integrations.invoke"))
           throw new IntegrationToolUnavailableError("This provider session cannot use plugins.");
-        return pluginBrowser.browse(args);
+        // Keep registered names stable for this thread, but hide withdrawn operations from search.
+        await registry?.refreshServiceRestrictions({ signal });
+        const restricted = registry?.getServiceRestrictedToolNamesSync();
+        return pluginBrowser.browse(args, (toolName) => {
+          const status = availability(toolName);
+          if (!status.canonicalName || restricted?.has(status.canonicalName)) return false;
+          return status.available || !status.transient || status.disclosable === true;
+        });
       }
       if (name === TRITONAI_COMMONS_SUBMIT_TOOL_NAME) {
         if (!current.capabilities?.has("integrations.invoke"))
@@ -253,20 +329,24 @@ export const makeCodexFlatToolCatalog = Effect.fn("makeCodexFlatToolCatalog")(fu
         throw new IntegrationToolUnavailableError(
           "This provider session cannot use that plugin tool.",
         );
-      const currentAvailability = await registry.awaitToolAvailability(canonicalName, { signal });
+      const currentAvailability = await awaitRegistryToolAvailability(registry, canonicalName, {
+        signal,
+      });
       if (!currentAvailability.available)
-        throw new IntegrationToolUnavailableError("The plugin tool is unavailable.", {
+        throw integrationToolUnavailableError({
           toolName: canonicalName,
           reason: currentAvailability.reason,
-          detail: currentAvailability.detail,
+          ...(currentAvailability.detail ? { detail: currentAvailability.detail } : {}),
         });
-      return registry.invokeTool(canonicalName, args, {
-        signal,
-        ...(writeApproved ? { writeApproved: true } : {}),
-        ...(serviceEnvironment === undefined
-          ? {}
-          : { expectedServiceEnvironment: serviceEnvironment }),
-      });
+      return registry.invokeTool(
+        canonicalName,
+        args,
+        integrationToolInvocationContext({
+          signal,
+          writeApproved: writeApproved === true,
+          expectedServiceEnvironment: serviceEnvironment,
+        }),
+      );
     },
   };
   return {

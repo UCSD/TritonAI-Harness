@@ -81,6 +81,9 @@ export interface SyncPlanInput {
   readonly local: ReadonlyMap<string, LocalFile>;
   readonly cloud: ReadonlyMap<string, CloudFile>;
   readonly synced: ReadonlyMap<string, SyncedFile>;
+  readonly inboxMoves?: Readonly<
+    Record<string, { readonly path: string; readonly sha256: string }>
+  >;
   /** Vault-relative paths Harness has written and not removed, from `written.json`. */
   readonly written: ReadonlySet<string>;
 }
@@ -93,10 +96,18 @@ function isPendingOwnInboxNote(path: string, device: SyncDevice): boolean {
 /** Whether Harness took this file away itself rather than losing it. */
 function removedOnPurpose(path: string, input: SyncPlanInput): boolean {
   // A consumed inbox note moved to `processed/<day>/`; its name may have
-  // gained a suffix to avoid a collision. Require the original contents.
+  // gained a suffix to avoid a collision. Edited notes need an exact move record.
   if (isPendingOwnInboxNote(path, input.device)) {
     const original = input.synced.get(path);
     const prefix = `Inbox/${input.device.shortId}/processed/`;
+    const moved = input.inboxMoves?.[path];
+    if (moved) {
+      return (
+        moved.path.startsWith(prefix) &&
+        moved.path.split("/").length === 5 &&
+        input.local.get(moved.path)?.sha256 === moved.sha256
+      );
+    }
     return (
       original !== undefined &&
       [...input.local].some(

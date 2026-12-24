@@ -10,7 +10,7 @@ const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { createRequire } = require("node:module");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
 const net = require("node:net");
 const { verifyPluginArchive } = require("./managed-plugins/verify-plugin-archive.cjs");
@@ -19,16 +19,173 @@ const failureExitCode = (error) =>
 const { measureSync } = require("./release-timing.cjs");
 
 const APP_NAME = "TritonAI Harness";
+const MAC_LEGACY_SIGNING_TEAM_ID = "DTZW32QN7F";
+const MAC_STABLE_LEGACY_UPDATER_FILE = "latest-mac.yml";
+const MAC_STABLE_UCSD_UPDATER_FILE = "latest-ucsd-mac.yml";
+const MAC_LEGACY_BRIDGE_MANIFEST_RELPATH = path.join(
+  ".github",
+  "release",
+  "macos-legacy-bridge-manifest.yml",
+);
+
+function parseStableSemver(version) {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareStableSemver(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] - right[index];
+  }
+  return 0;
+}
+
+function parseYamlDocument(raw) {
+  const { parse } = createRequire(path.resolve(__dirname, "../../scripts/package.json"))("yaml");
+  return parse(raw);
+}
+
 function macReleaseIdentity(version) {
   const core = "(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)";
   const nightly = new RegExp(`^${core}-nightly\\.\\d{8}\\.[1-9]\\d*$`).test(version);
   if (!nightly && !new RegExp(`^${core}$`).test(version))
     throw new Error("A stable or dated nightly release version is required.");
   return {
+    nightly,
     productName: nightly ? `${APP_NAME} (Nightly)` : APP_NAME,
-    updaterFile: nightly ? "nightly-mac.yml" : "latest-mac.yml",
+    updaterFile: nightly ? "nightly-mac.yml" : MAC_STABLE_UCSD_UPDATER_FILE,
+    legacyUpdaterFile: nightly ? null : MAC_STABLE_LEGACY_UPDATER_FILE,
     rendererUrl: nightly ? "tritonai-harness-nightly://app/" : "t3code://app/",
   };
+}
+
+// Squirrel.Mac rejects updates that fail the installed app's designated requirement, so
+// releases accept every team listed here. DTZW32QN7F signed before UC San Diego (G789749RTK).
+// A team must be listed in a shipped release before it signs one.
+const MAC_UPDATE_SIGNING_TEAM_IDS = [MAC_LEGACY_SIGNING_TEAM_ID, "G789749RTK"];
+
+function macUpdateRequirement(bundleIdentifier) {
+  if (typeof bundleIdentifier !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(bundleIdentifier))
+    throw new Error("The kept macOS stage needs a valid appId for its signing requirement.");
+  const teams = MAC_UPDATE_SIGNING_TEAM_IDS.map((team) => `certificate leaf[subject.OU] = ${team}`);
+  return [
+    `designated => identifier "${bundleIdentifier}"`,
+    "anchor apple generic",
+    // Apple's Developer ID intermediate and leaf markers, as in codesign's default requirement.
+    "certificate 1[field.1.2.840.113635.100.6.2.6]",
+    "certificate leaf[field.1.2.840.113635.100.6.1.13]",
+    teams.length === 1 ? teams[0] : `(${teams.join(" or ")})`,
+  ].join(" and ");
+}
+
+// codesign prints the requirement with `/* exists */` annotations.
+const normalizeRequirement = (text) =>
+  text
+    .replace(/\/\*.*?\*\//g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+function assertListedSigningTeam(identity) {
+  const team = /\(([A-Z0-9]{10})\)$/.exec(identity)?.[1];
+  if (!team || !MAC_UPDATE_SIGNING_TEAM_IDS.includes(team)) {
+    throw new Error(
+      "DEVELOPER_ID_APPLICATION must name a team in MAC_UPDATE_SIGNING_TEAM_IDS. Ship a release that lists a new team before that team signs.",
+    );
+  }
+  return team;
+}
+
+function validateLegacyBridgeManifest(raw, currentVersion) {
+  let manifest;
+  try {
+    manifest = parseYamlDocument(raw);
+  } catch {
+    throw new Error(`Invalid YAML in ${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH}.`);
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new Error(`${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} must define a YAML mapping.`);
+  }
+  const pinSemver =
+    typeof manifest.version === "string" ? parseStableSemver(manifest.version) : null;
+  const currentSemver = parseStableSemver(currentVersion);
+  if (!pinSemver || !currentSemver || compareStableSemver(pinSemver, currentSemver) >= 0) {
+    throw new Error(
+      `${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} must pin a stable bridge version older than ${currentVersion}.`,
+    );
+  }
+  const expectedZip = `../v${manifest.version}/TritonAI-Harness-${manifest.version}-arm64.zip`;
+  const expectedDmg = `../v${manifest.version}/TritonAI-Harness-${manifest.version}-arm64.dmg`;
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
+    throw new Error(`${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} must list the bridge release files.`);
+  }
+  const allowedUrls = new Set([expectedZip, expectedDmg]);
+  let zipEntry = null;
+  for (const entry of manifest.files) {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      typeof entry.url !== "string" ||
+      !allowedUrls.has(entry.url) ||
+      typeof entry.sha512 !== "string" ||
+      entry.sha512.trim().length === 0 ||
+      typeof entry.size !== "number" ||
+      !Number.isInteger(entry.size) ||
+      entry.size <= 0
+    ) {
+      throw new Error(
+        `${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} contains an invalid bridge artifact entry.`,
+      );
+    }
+    if (entry.url === expectedZip) zipEntry = entry;
+  }
+  if (!zipEntry || manifest.path !== expectedZip || manifest.sha512 !== zipEntry.sha512) {
+    throw new Error(
+      `${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} must point path and sha512 to ${expectedZip}.`,
+    );
+  }
+  if (manifest.releaseName !== `v${manifest.version}`) {
+    throw new Error(
+      `${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} must set releaseName to v${manifest.version}.`,
+    );
+  }
+  return raw;
+}
+
+function resolveLegacyBridgeManifest(
+  harnessRoot,
+  currentVersion,
+  signingTeam,
+  listedTeams = MAC_UPDATE_SIGNING_TEAM_IDS,
+) {
+  const pinPath = path.join(harnessRoot, MAC_LEGACY_BRIDGE_MANIFEST_RELPATH);
+  const pinExists = fs.existsSync(pinPath);
+  const legacyTeamBridged = listedTeams.includes(MAC_LEGACY_SIGNING_TEAM_ID);
+
+  if (!legacyTeamBridged) {
+    if (pinExists) {
+      throw new Error(
+        `Remove ${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} when ${MAC_LEGACY_SIGNING_TEAM_ID} is no longer listed in MAC_UPDATE_SIGNING_TEAM_IDS.`,
+      );
+    }
+    return null;
+  }
+
+  if (!pinExists) {
+    if (signingTeam !== MAC_LEGACY_SIGNING_TEAM_ID) {
+      throw new Error(
+        `Signing Stable with a new team while ${MAC_LEGACY_SIGNING_TEAM_ID} is bridged requires ${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH}. Commit the shipped personally-signed bridge manifest before flipping Stable signing.`,
+      );
+    }
+    return null;
+  }
+
+  if (!fs.lstatSync(pinPath).isFile()) {
+    throw new Error(`${MAC_LEGACY_BRIDGE_MANIFEST_RELPATH} must be a regular file.`);
+  }
+  // Match verify-desktop-assets.ts: whenever the committed bridge pin is present, emit it to
+  // latest-mac.yml regardless of whether secrets have rotated yet.
+  return validateLegacyBridgeManifest(fs.readFileSync(pinPath, "utf8"), currentVersion);
 }
 
 const PROOF_NAME = "tritonai-plugin-composition-mac-arm64.json";
@@ -97,10 +254,8 @@ function getNotaryConfig(
   configPath = path.join(os.homedir(), ".agents", "secrets", "appstore", "config.json"),
 ) {
   let config = {};
-  if (
-    !(env.APPLE_API_KEY && env.APPLE_API_KEY_ID && env.APPLE_API_ISSUER) &&
-    fs.existsSync(configPath)
-  ) {
+  // An individual key is complete without an issuer. Never borrow one from a local team key.
+  if (!(env.APPLE_API_KEY && env.APPLE_API_KEY_ID) && fs.existsSync(configPath)) {
     try {
       config = JSON.parse(fs.readFileSync(configPath, "utf8"));
     } catch {
@@ -111,9 +266,10 @@ function getNotaryConfig(
     env.APPLE_API_KEY || (config.keyFile && path.resolve(path.dirname(configPath), config.keyFile));
   const keyId = env.APPLE_API_KEY_ID || config.keyId;
   const issuer = env.APPLE_API_ISSUER || config.issuerId;
-  if (![key, keyId, issuer].every((value) => typeof value === "string" && value.trim())) {
+  const credentials = issuer == null || issuer === "" ? [key, keyId] : [key, keyId, issuer];
+  if (!credentials.every((value) => typeof value === "string" && value.trim())) {
     throw new Error(
-      "Set APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER, or configure ~/.agents/secrets/appstore/config.json.",
+      "Set APPLE_API_KEY and APPLE_API_KEY_ID, or configure ~/.agents/secrets/appstore/config.json. Team keys also require APPLE_API_ISSUER.",
     );
   }
   regularFile(key);
@@ -134,11 +290,11 @@ function resolvePackagingTools(harnessRoot) {
     buildBlockMap: libraryRequire("./out/targets/blockmap/blockmap.js").buildBlockMap,
     // The same 7za archiver Electron Builder used for the original updater ZIP.
     archive: libraryRequire("./out/targets/archive.js").archive,
-    electron: desktopRequire("playwright-core")._electron,
+    chromium: desktopRequire("playwright-core").chromium,
   };
 }
 
-function verifySignedApp(app, identity, runCommand) {
+function verifySignedApp(app, { identity, requirement }, runCommand) {
   runCommand("codesign", ["--verify", "--deep", "--strict", "--verbose=4", app], {
     label: "Verify candidate app signature",
   });
@@ -150,6 +306,18 @@ function verifySignedApp(app, identity, runCommand) {
   if (!details.split(/\r?\n/).includes(`Authority=Developer ID Application: ${identity}`)) {
     throw new Error(
       "Packaged Harness app was not signed by the pinned Developer ID Application identity.",
+    );
+  }
+  const requirements = runCommand("codesign", ["--display", "--requirements", "-", app], {
+    capture: true,
+    label: "Verify update signing requirement",
+  });
+  const designated = `${requirements.stdout || ""}\n${requirements.stderr || ""}`
+    .split(/\r?\n/)
+    .find((line) => line.startsWith("designated => "));
+  if (!designated || normalizeRequirement(designated) !== normalizeRequirement(requirement)) {
+    throw new Error(
+      "Packaged Harness app does not accept updates from every team in MAC_UPDATE_SIGNING_TEAM_IDS.",
     );
   }
 }
@@ -165,8 +333,7 @@ function notarize(file, label, notary, exec) {
       notary.key,
       "--key-id",
       notary.keyId,
-      "--issuer",
-      notary.issuer,
+      ...(notary.issuer ? ["--issuer", notary.issuer] : []),
       "--wait",
       "--timeout",
       "45m",
@@ -260,8 +427,8 @@ function verifyPluginPayload(appPath, composition, asar, version, parseImports) 
   const metadata = JSON.parse(read("package.json").toString("utf8"));
   if (metadata.version !== version)
     throw new Error("Packaged Harness app version does not match the candidate.");
-  // Harness packages plugin files; the frozen manifest is an external proof.
-  // Share exact inventory/hash checks across both platform artifact formats.
+  // Harness packages plugin files; the external manifest records source and package identity.
+  // Verify the expected plugin directories, manifests, and entrypoints in the archive.
   const verified = verifyPluginArchive(
     archive,
     asar,
@@ -408,11 +575,11 @@ function ownsProcess(pid, ancestor, runCommand) {
   return false;
 }
 
-function availablePort() {
+function availablePort(requestedPort = 0) {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(requestedPort, "127.0.0.1", () => {
       const port = server.address().port;
       server.close((error) => (error ? reject(error) : resolve(port)));
     });
@@ -570,7 +737,106 @@ function trackBootProcesses(child, readSnapshot, signalGroup, receipt, freezeTim
   return tracker;
 }
 
-async function closeBootApplication(application, tracker, milliseconds) {
+function listenerPids(port, runCommand) {
+  const output = runCommand("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"], {
+    capture: true,
+    timeout: 2000,
+    label: "Verify candidate listener",
+  }).stdout;
+  return [...new Set([...output.matchAll(/^p(\d+)$/gm)].map((match) => Number(match[1])))];
+}
+
+// Packaged Electron disables the Node inspector. Only attach to the loopback
+// Chromium endpoint announced by this launch, after checking its listener.
+async function bootEndpoint(child, runCommand, timeout) {
+  const endpoint = Promise.withResolvers();
+  let pending = "";
+  const onData = (chunk) => {
+    pending += chunk.toString();
+    const match =
+      /^DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[\da-f-]+)\r?\n/m.exec(
+        pending,
+      );
+    if (match) endpoint.resolve({ url: match[1], port: match[2] });
+    pending = pending.slice(-512);
+  };
+  const failed = () =>
+    endpoint.reject(new Error("Packaged Harness exited before Chromium opened."));
+  child.stderr.on("data", onData);
+  child.once("exit", failed);
+  child.once("error", failed);
+  try {
+    const { url, port } = await bounded(endpoint.promise, timeout, "Chromium endpoint");
+    const owners = listenerPids(port, runCommand);
+    if (owners.length !== 1 || owners[0] !== child.pid)
+      throw new Error("Chromium listener does not belong to the candidate process.");
+    return url;
+  } finally {
+    child.stderr.off("data", onData);
+    child.off("exit", failed);
+    child.off("error", failed);
+  }
+}
+
+// During splash handoff more than one renderer can exist. Only accept a
+// single owned renderer and its actual Electron profile, not the switch
+// passed to the parent (Harness can override that path on startup).
+function bootRendererPid(owned, parentPid, home, runCommand) {
+  const children = owned.filter((p) => p.ppid === parentPid).map((p) => p.pid);
+  if (!children.length) return;
+  const output = runCommand("/bin/ps", ["-ww", "-p", children.join(","), "-o", "pid=,command="], {
+    capture: true,
+    timeout: 2000,
+    label: "Verify candidate renderer and profile",
+  }).stdout;
+  const renderers = output.split("\n").filter((line) => line.includes(" --type=renderer "));
+  if (renderers.length !== 1) return;
+  const pid = Number(renderers[0].trim().split(/\s/, 1)[0]);
+  const profile = / --user-data-dir=(.+?)(?= --|$)/.exec(renderers[0])?.[1];
+  if (
+    !children.includes(pid) ||
+    !profile ||
+    !fs.realpathSync(profile).startsWith(fs.realpathSync(home) + path.sep)
+  )
+    throw new Error("Packaged Harness did not use the isolated candidate profile.");
+  return pid;
+}
+
+// Harness disables background throttling, so a hidden BrowserWindow can
+// report a visible document. Ask WindowServer about this process only.
+// This uses window metadata, without screen capture or UI automation.
+function visibleWindowId(pid, runCommand) {
+  const script = `function run([pid]) {
+    ObjC.import("CoreGraphics");
+    const windows = $.CGWindowListCopyWindowInfo(
+      $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID);
+    return JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject(windows))
+      .filter(w => w.kCGWindowOwnerPID === Number(pid) && w.kCGWindowLayer === 0 &&
+        w.kCGWindowIsOnscreen && w.kCGWindowAlpha > 0 &&
+        w.kCGWindowBounds.Width > 0 && w.kCGWindowBounds.Height > 0)
+      .map(w => w.kCGWindowNumber));
+  }`;
+  const windows = JSON.parse(
+    runCommand("/usr/bin/osascript", ["-l", "JavaScript", "-e", script, String(pid)], {
+      capture: true,
+      timeout: 5000,
+      label: "Verify on-screen candidate window",
+    }).stdout,
+  );
+  return windows.length === 1 && windows[0];
+}
+
+async function readWindow(page) {
+  return page.evaluate(async () => ({
+    ready:
+      document.visibilityState === "visible" &&
+      document.readyState === "complete" &&
+      Boolean(document.body?.innerText.trim()),
+    version: (await window.desktopBridge.getUpdateState()).currentVersion,
+  }));
+}
+
+async function closeBootApplication(child, browser, tracker, milliseconds) {
   let ownershipError;
   try {
     tracker.capture();
@@ -578,7 +844,11 @@ async function closeBootApplication(application, tracker, milliseconds) {
     ownershipError = error;
   }
   try {
-    await bounded(application.close(), milliseconds, "Packaged Harness shutdown");
+    if (browser) await bounded(browser.close(), milliseconds, "Packaged Harness shutdown");
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      if (child.kill("SIGTERM")) await bounded(exited, milliseconds, "Packaged Harness exit");
+    }
   } finally {
     tracker.forceStop();
     await tracker.waitForExit(milliseconds);
@@ -590,7 +860,9 @@ async function verifyPackagedBoot({
   appPath,
   stageRoot,
   version,
-  electron,
+  chromium,
+  spawnApp = spawn,
+  launchTimeoutMs = 60_000,
   env,
   runCommand = run,
   wait = sleep,
@@ -612,7 +884,8 @@ async function verifyPackagedBoot({
   const bootLog = `${scratch}.log`;
   const pluginReportPath = path.join(scratch, "managed-plugins.json");
   fs.mkdirSync(home);
-  let application;
+  let backendPort;
+  let browser;
   let child;
   let processes;
   let bootError;
@@ -645,29 +918,32 @@ async function verifyPackagedBoot({
   const interrupt = () => onInterruption("SIGINT");
   const terminate = () => onInterruption("SIGTERM");
   try {
-    const backendPort = await selectPort();
+    backendPort = await selectPort();
     runCommand("/usr/bin/ditto", ["--noextattr", "--noqtn", appPath, installedApp], {
       label: "Install exact candidate in isolated boot directory",
     });
-    application = await electron.launch({
-      executablePath: path.join(installedApp, "Contents", "MacOS", productName),
-      env: {
-        ...isolatedBootEnvironment(home, env),
-        T3CODE_PORT: String(backendPort),
-        TRITONAI_PLUGIN_BOOT_REPORT_PATH: pluginReportPath,
-      },
-      cwd: home,
-      timeout: 60_000,
-      // executablePath skips Playwright's Electron loader, including its normal
-      // mock-keychain switch. This credential-free fixture must not initialize
-      // or prompt for a login keychain in the disposable HOME.
-      args: [
+    regularFile(path.join(installedApp, "Contents", "Resources", "app.asar"));
+    fs.writeFileSync(bootLog, "", { flag: "wx", mode: 0o600 });
+    child = spawnApp(
+      path.join(installedApp, "Contents", "MacOS", productName),
+      [
+        "--remote-debugging-port=0",
         "--remote-debugging-address=127.0.0.1",
         "--use-mock-keychain",
         `--user-data-dir=${path.join(home, "Library", "Application Support", "tritonai-harness")}`,
       ],
-    });
-    child = application.process();
+      {
+        env: {
+          ...isolatedBootEnvironment(home, env),
+          T3CODE_PORT: String(backendPort),
+          TRITONAI_PLUGIN_BOOT_REPORT_PATH: pluginReportPath,
+        },
+        cwd: home,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (!child.pid) await new Promise((_, reject) => child.once("error", reject));
     processes = trackBootProcesses(
       child,
       readProcessSnapshot,
@@ -675,7 +951,6 @@ async function verifyPackagedBoot({
       `${scratch}.processes.json`,
     );
     processes.capture();
-    fs.writeFileSync(bootLog, "", { flag: "wx", mode: 0o600 });
     child.stdout?.on("data", captureOutput);
     child.stderr?.on("data", captureOutput);
     signals.on("SIGINT", interrupt);
@@ -683,50 +958,30 @@ async function verifyPackagedBoot({
     process.stdout.write(
       `[harness-mac] Isolated packaged boot process ${child.pid}; log ${bootLog}\n`,
     );
+    const endpoint = await bootEndpoint(child, runCommand, launchTimeoutMs);
+    browser = await chromium.connectOverCDP(endpoint, { timeout: operationTimeoutMs });
     const deadline = Date.now() + 60_000;
     let result;
+    let page;
+    let windowId;
     while (Date.now() < deadline) {
       if (interruption) throw interruption;
-      processes.capture();
-      const state = await bounded(
-        application.evaluate(({ app, BrowserWindow }) => ({
-          version: app.getVersion(),
-          packaged: app.isPackaged,
-          userData: app.getPath("userData"),
-          windows: BrowserWindow.getAllWindows()
-            .filter((window) => !window.isDestroyed())
-            .map((window) => ({
-              visible: window.isVisible(),
-              url: window.webContents.getURL(),
-              rendererPid: window.webContents.getOSProcessId(),
-            })),
-        })),
-        operationTimeoutMs,
-        "Packaged Harness main-process evaluation",
-      );
-      if (
-        state.version !== version ||
-        !state.packaged ||
-        !state.userData.startsWith(`${home}${path.sep}`)
-      )
-        throw new Error(
-          "Packaged Harness boot did not use the isolated candidate version/user-data directory.",
+      const owned = processes.capture();
+      page = browser
+        .contexts()
+        .flatMap((context) => context.pages())
+        .find((p) => p.url().startsWith(rendererUrl));
+      if (page) {
+        const state = await bounded(
+          readWindow(page),
+          operationTimeoutMs,
+          "Packaged Harness renderer evaluation",
         );
-      const window = state.windows.find(
-        (entry) => entry.visible && entry.url.startsWith(rendererUrl) && entry.rendererPid > 0,
-      );
-      if (window) {
-        const page = application.windows().find((entry) => entry.url() === window.url);
-        if (
-          page &&
-          (await bounded(
-            page.evaluate(
-              () => document.readyState === "complete" && Boolean(document.body?.innerText.trim()),
-            ),
-            operationTimeoutMs,
-            "Packaged Harness renderer evaluation",
-          ))
-        ) {
+        if (state.version !== version)
+          throw new Error("Packaged Harness did not use the isolated candidate version.");
+        const rendererPid = state.ready && bootRendererPid(owned, child.pid, home, runCommand);
+        windowId = rendererPid && visibleWindowId(child.pid, runCommand);
+        if (windowId) {
           // Harness serves the client through its channel-specific protocol and exposes
           // this unauthenticated readiness descriptor on its separate backend.
           const response = await fetchResponse(
@@ -736,28 +991,20 @@ async function verifyPackagedBoot({
           if (!response.ok)
             throw new Error("Packaged Harness backend did not return a healthy renderer response.");
           await response.body?.cancel();
-          const listeners = runCommand(
-            "/usr/sbin/lsof",
-            ["-nP", `-iTCP:${backendPort}`, "-sTCP:LISTEN", "-Fp"],
-            { capture: true, label: "Verify live candidate backend process" },
-          ).stdout;
-          const backendPids = [
-            ...new Set([...listeners.matchAll(/^p(\d+)$/gm)].map((match) => Number(match[1]))),
-          ];
-          const backendPid = backendPids.find(
+          const backendPid = listenerPids(backendPort, runCommand).find(
             (pid) => pid !== child.pid && ownsProcess(pid, child.pid, runCommand),
           );
           if (!backendPid)
             throw new Error(
               "Candidate backend listener is not a child of the packaged Harness process.",
             );
-          assertAlive(window.rendererPid);
+          assertAlive(rendererPid);
           result = {
             version,
             packaged: true,
             visibleWindow: true,
             rendererReady: true,
-            rendererPid: window.rendererPid,
+            rendererPid,
             backendPid,
             backendPort,
             isolatedUserData: true,
@@ -774,21 +1021,18 @@ async function verifyPackagedBoot({
     await wait(5000);
     assertAlive(result.rendererPid);
     assertAlive(result.backendPid);
-    const stillVisible = await bounded(
-      application.evaluate(
-        ({ BrowserWindow }, rendererPid) =>
-          BrowserWindow.getAllWindows().some(
-            (window) =>
-              !window.isDestroyed() &&
-              window.isVisible() &&
-              window.webContents.getOSProcessId() === rendererPid,
-          ),
-        result.rendererPid,
-      ),
+    const stable = await bounded(
+      readWindow(page),
       operationTimeoutMs,
       "Packaged Harness window stability evaluation",
     );
-    if (!stillVisible)
+    if (
+      !stable.ready ||
+      visibleWindowId(child.pid, runCommand) !== windowId ||
+      stable.version !== version ||
+      !page.url().startsWith(rendererUrl) ||
+      bootRendererPid(processes.capture(), child.pid, home, runCommand) !== result.rendererPid
+    )
       throw new Error("Packaged Harness window disappeared during the boot stability check.");
     if (interruption) throw interruption;
     let pluginIds = [];
@@ -822,8 +1066,7 @@ async function verifyPackagedBoot({
     bootError = error;
   } finally {
     try {
-      if (application && processes)
-        await closeBootApplication(application, processes, closeTimeoutMs);
+      if (processes) await closeBootApplication(child, browser, processes, closeTimeoutMs);
     } catch (error) {
       cleanupError = error;
     }
@@ -832,8 +1075,16 @@ async function verifyPackagedBoot({
       signals.off("SIGTERM", terminate);
       child?.stdout?.off("data", captureOutput);
       child?.stderr?.off("data", captureOutput);
-      // Preserve the owned installation if termination itself failed.
-      if (!child || processes?.stopped) fs.rmSync(scratch, { recursive: true, force: true });
+      // A backend can outlive an early launcher exit before we record its PID.
+      // Require the loopback port to be free, without signaling an unknown owner.
+      if (processes?.stopped) {
+        await availablePort(backendPort).catch((cause) => {
+          throw new Error("Could not confirm backend shutdown. Retained the boot fixture.", {
+            cause,
+          });
+        });
+      }
+      if (!child?.pid || processes?.stopped) fs.rmSync(scratch, { recursive: true, force: true });
     } catch (error) {
       cleanupError ||= error;
     }
@@ -861,7 +1112,7 @@ async function finalizeMacRelease({
   wait = sleep,
 }) {
   if (platform !== "darwin") throw new Error("Harness macOS finalization must run on macOS.");
-  const { productName, updaterFile } = macReleaseIdentity(version);
+  const { nightly, productName, updaterFile, legacyUpdaterFile } = macReleaseIdentity(version);
   harnessRoot = fs.realpathSync(harnessRoot);
   stageRoot = fs.realpathSync(stageRoot);
   const stageApp = findKeptStage(stageRoot, version);
@@ -870,6 +1121,11 @@ async function finalizeMacRelease({
     "",
   ).trim();
   if (!identity) throw new Error("DEVELOPER_ID_APPLICATION must pin the signing identity.");
+  const signingTeam = assertListedSigningTeam(identity);
+  // Fail before signing/notarizing if the committed bridge pin state disagrees with the release.
+  const legacyBridgeManifest = nightly
+    ? null
+    : resolveLegacyBridgeManifest(harnessRoot, version, signingTeam);
   const notary = getNotaryConfig(env, configPath);
   const output = path.resolve(
     outputDir || env.T3CODE_DESKTOP_OUTPUT_DIR || path.join(harnessRoot, "release"),
@@ -904,6 +1160,7 @@ async function finalizeMacRelease({
   ).packageManager;
   if (!/^pnpm@\d+\.\d+\.\d+$/.test(packageManager))
     throw new Error("Expected the pinned Harness pnpm version.");
+  const signer = { identity, requirement: macUpdateRequirement(stageMetadata.build.appId) };
   stageMetadata.build.mac.sign = path.join(harnessRoot, "scripts/sign-macos.ts");
   fs.writeFileSync(
     path.join(stageApp, "package.json"),
@@ -913,6 +1170,8 @@ async function finalizeMacRelease({
     ...env,
     CSC_IDENTITY_AUTO_DISCOVERY: "true",
     CSC_NAME: identity,
+    // scripts/sign-macos.ts applies this to the app bundle.
+    TRITONAI_MAC_DESIGNATED_REQUIREMENT: signer.requirement,
     npm_config_user_agent: packageManager.replace("@", "/"),
   };
   for (const key of [
@@ -944,7 +1203,7 @@ async function finalizeMacRelease({
     label: "Verify signed Harness update configuration and native binaries",
   });
   const signedApp = path.join(dist, "mac-arm64", `${productName}.app`);
-  verifySignedApp(signedApp, identity, exec);
+  verifySignedApp(signedApp, signer, exec);
   const stagedProof = verifyPluginPayload(
     signedApp,
     composition,
@@ -967,7 +1226,7 @@ async function finalizeMacRelease({
   );
   await stapleAccepted(signedApp, appReceipt, "Staple accepted signed app", exec, wait);
   await validateAccepted(signedApp, appReceipt, "Validate stapled app notarization", exec, wait);
-  verifySignedApp(signedApp, identity, exec);
+  verifySignedApp(signedApp, signer, exec);
   // Electron Builder's ZIP predates the staple; rebuild it (and its blockmap) from the stapled app.
   fs.rmSync(zip, { force: true });
   await tools.archive("zip", zip, signedApp, {
@@ -982,7 +1241,7 @@ async function finalizeMacRelease({
     stageRoot,
     exec,
     (app) => {
-      verifySignedApp(app, identity, exec);
+      verifySignedApp(app, signer, exec);
       verifyPluginPayload(app, composition, tools.asar, version, tools.parseImports);
     },
     productName,
@@ -1011,14 +1270,14 @@ async function finalizeMacRelease({
     stageRoot,
     exec,
     async (app) => {
-      verifySignedApp(app, identity, exec);
+      verifySignedApp(app, signer, exec);
       await validateAccepted(app, appReceipt, "Validate stapled app inside final DMG", exec, wait);
       verifyPluginPayload(app, composition, tools.asar, version, tools.parseImports);
       return verifyBoot({
         appPath: app,
         stageRoot,
         version,
-        electron: tools.electron,
+        chromium: tools.chromium,
         expectedPluginIds: composition.packages.map(({ id }) => id),
         env,
         runCommand: exec,
@@ -1032,7 +1291,7 @@ async function finalizeMacRelease({
       label: "Extract final updater ZIP for verification",
     });
     const zipApp = path.join(zipScratch, `${productName}.app`);
-    verifySignedApp(zipApp, identity, exec);
+    verifySignedApp(zipApp, signer, exec);
     await validateAccepted(
       zipApp,
       appReceipt,
@@ -1081,6 +1340,9 @@ async function finalizeMacRelease({
   }
   regularFile(`${dmg}.blockmap`);
   fs.writeFileSync(path.join(output, updaterFile), latest);
+  if (legacyUpdaterFile !== null) {
+    fs.writeFileSync(path.join(output, legacyUpdaterFile), legacyBridgeManifest ?? latest);
+  }
   const report = {
     schemaVersion: 1,
     version,
@@ -1104,6 +1366,14 @@ async function finalizeMacRelease({
 module.exports = {
   failureExitCode,
   macReleaseIdentity,
+  MAC_LEGACY_SIGNING_TEAM_ID,
+  MAC_STABLE_LEGACY_UPDATER_FILE,
+  MAC_STABLE_UCSD_UPDATER_FILE,
+  MAC_LEGACY_BRIDGE_MANIFEST_RELPATH,
+  MAC_UPDATE_SIGNING_TEAM_IDS,
+  macUpdateRequirement,
+  validateLegacyBridgeManifest,
+  resolveLegacyBridgeManifest,
   findKeptStage,
   getNotaryConfig,
   resolvePackagingTools,

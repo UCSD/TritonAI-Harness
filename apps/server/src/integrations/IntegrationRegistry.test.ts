@@ -4887,10 +4887,12 @@ describe("IntegrationRegistry lifecycle", () => {
         NodePath.join(root, "state.json"),
         JSON.stringify({
           version: 1,
+          futureTopLevelKey: true,
           installed: {
             [fixtureManifest.id]: {
               version: "1.0.0-01",
               enabled: true,
+              futurePluginKey: "ignored",
             },
           },
           removing: {},
@@ -4902,6 +4904,90 @@ describe("IntegrationRegistry lifecycle", () => {
       await expect(registry.list()).rejects.toThrow(/Invalid installed integration state/u);
       expect(await NodeFSP.readFile(marker, "utf8")).toBe("preserve me");
     } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores unknown keys in persisted state while preserving known fields", async () => {
+    const root = await NodeFSP.mkdtemp(
+      NodePath.join(NodeOS.tmpdir(), "tritonai-state-unknown-keys-"),
+    );
+    const connectedState: ProviderState = {
+      status: {
+        state: "connected",
+        accountLabel: "Test User",
+        grantedCapabilities: ["records.read", "events.read"],
+        message: null,
+      },
+      credential: "present",
+      disconnectFails: false,
+    };
+    const fixtureState: ProviderState = {
+      status: {
+        state: "not_connected",
+        accountLabel: null,
+        grantedCapabilities: [],
+        message: null,
+      },
+      credential: null,
+      disconnectFails: false,
+    };
+    const tombstoneName = `${fixtureManifest.id}.downgrade-tombstone`;
+    let registry: RegistryRuntime | undefined;
+    try {
+      await NodeFSP.mkdir(NodePath.join(root, "installed", connectedManifest.id), {
+        recursive: true,
+      });
+      await NodeFSP.mkdir(NodePath.join(root, ".trash", tombstoneName), { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(root, "state.json"),
+        JSON.stringify({
+          version: 1,
+          futureTopLevelMetadata: { writtenBy: "nightly", build: 999 },
+          installed: {
+            [connectedManifest.id]: {
+              version: connectedManifest.version,
+              enabled: true,
+              enabledCapabilities: ["records.read"],
+              futurePluginSetting: { mode: "experimental" },
+            },
+          },
+          removing: {
+            [fixtureManifest.id]: {
+              version: fixtureManifest.version,
+              tombstone: tombstoneName,
+              futureRemovalReason: "channel-switch",
+            },
+          },
+          uninstalled: ["retired-plugin"],
+        }),
+      );
+      registry = new RegistryRuntime(root, [
+        packaged(connectedManifest, provider("test-connected-provider", connectedState)),
+        packaged(fixtureManifest, provider("test-fixture-provider", fixtureState)),
+      ]);
+      const listed = await registry.list();
+      const cloud = listed.integrations.find(({ id }) => id === connectedManifest.id);
+      const removed = listed.integrations.find(({ id }) => id === fixtureManifest.id);
+      expect(cloud).toMatchObject({
+        installed: true,
+        enabled: true,
+        capabilities: [
+          { id: "records.read", enabled: true },
+          { id: "events.read", enabled: false },
+        ],
+      });
+      expect(removed).toMatchObject({ installed: false, enabled: false });
+      await expect(NodeFSP.access(NodePath.join(root, ".trash"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      const persisted = JSON.parse(
+        await NodeFSP.readFile(NodePath.join(root, "state.json"), "utf8"),
+      ) as Record<string, unknown>;
+      expect(persisted.futureTopLevelMetadata).toBeUndefined();
+      expect(persisted.uninstalled).toEqual(["retired-plugin", fixtureManifest.id].toSorted());
+    } finally {
+      await registry?.close();
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
   });
@@ -6399,6 +6485,166 @@ describe("IntegrationRegistry tool availability reasons", () => {
       },
     };
   };
+
+  // regression: #521 A connected service can pause or withdraw individual tools.
+  it("blocks only unavailable tools and recovers when the service restores them", async () => {
+    const state = connectedState(["records.read", "events.read"]);
+    const implementation = provider("test-connected-provider", state);
+    const invoke = vi.spyOn(implementation, "invoke");
+    await withRegistry(
+      "tritonai-tool-inventory-",
+      [packaged(connectedManifest, implementation)],
+      async (registry) => {
+        await registry.install(connectedManifest.id);
+        const connected = state.status;
+        for (const reason of ["paused", "not_offered"] as const) {
+          state.status = { ...connected, unavailableTools: { "test.records.list": reason } };
+          const summary = (await registry.list()).integrations[0]!;
+          expect(summary.tools[0]).toMatchObject({ available: false, unavailableReason: reason });
+          expect(summary.tools[1]?.available).toBe(true);
+          expect(registry.isToolDisclosableSync("test.records.list")).toBe(false);
+          expect(registry.toolAvailabilitySync("test.records.list")).toMatchObject({
+            available: false,
+            reason,
+          });
+          await expect(registry.invokeTool("test.records.list", {})).rejects.toMatchObject({
+            code: "operation_failed",
+          });
+          expect(invoke).not.toHaveBeenCalled();
+        }
+        state.status = connected;
+        await registry.list();
+        expect(registry.isToolDisclosableSync("test.records.list")).toBe(true);
+        await expect(registry.invokeTool("test.records.list", {})).resolves.toMatchObject({
+          toolName: "test.records.list",
+        });
+      },
+    );
+  });
+
+  // regression: #521 A restriction on one tool must not shadow a valid sibling.
+  it("allows an unrestricted tool named constructor", async () => {
+    const state = connectedState(["records.read", "events.read"]);
+    state.status = { ...state.status, unavailableTools: { "test.events.list": "paused" } };
+    const rename = <T extends { name: string }>(tool: T) =>
+      tool.name === "test.records.list" ? { ...tool, name: "constructor" } : tool;
+    const implementation = provider("test-connected-provider", state);
+    await withRegistry(
+      "tritonai-tool-own-name-",
+      [
+        packaged(
+          { ...connectedManifest, tools: connectedManifest.tools.map(rename) },
+          { ...implementation, tools: implementation.tools.map(rename) },
+        ),
+      ],
+      async (registry) => {
+        await registry.install(connectedManifest.id);
+        expect(registry.isToolAvailableSync("constructor")).toBe(true);
+        await expect(registry.invokeTool("constructor", {})).resolves.toMatchObject({
+          toolName: "constructor",
+        });
+        expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set(["test.events.list"]));
+      },
+    );
+  });
+
+  // regression: #521 A failed check cannot restore a tool, and a retry needs no Settings visit.
+  it("keeps restrictions through a status failure and rechecks them once per retry", async () => {
+    const state = connectedState(["records.read", "events.read"]);
+    const connected = state.status;
+    const name = "test.records.list";
+    const implementation = provider("test-connected-provider", state);
+    const status = vi.spyOn(implementation, "status");
+    await withRegistry(
+      "tritonai-tool-retry-",
+      [packaged(connectedManifest, implementation)],
+      async (registry) => {
+        await registry.install(connectedManifest.id);
+        for (const reason of ["paused", "not_offered"] as const) {
+          state.status = { ...connected, unavailableTools: { [name]: reason } };
+          await registry.list();
+          status.mockClear();
+          await expect(registry.awaitToolAvailability(name)).resolves.toMatchObject({
+            available: false,
+            reason,
+          });
+          expect(status).toHaveBeenCalledTimes(1);
+          status.mockRejectedValueOnce(new Error("status unavailable"));
+          expect((await registry.list()).integrations[0]?.connectionState).toBe("error");
+          expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set([name]));
+          expect(registry.isToolDisclosableSync(name)).toBe(false);
+          state.status = connected;
+          status.mockClear();
+          const retry = () => registry.awaitToolAvailability(name);
+          await expect(Promise.all([retry(), retry()])).resolves.toEqual([
+            { available: true },
+            { available: true },
+          ]);
+          expect(status).toHaveBeenCalledTimes(1);
+          expect(registry.getServiceRestrictedToolNamesSync().size).toBe(0);
+        }
+      },
+    );
+  });
+
+  // regression: #521 Discovery must honor service restrictions independently of local access.
+  it("keeps service restrictions when a capability is off or ungranted", async () => {
+    const state = connectedState(["records.read"]);
+    const connected = state.status;
+    const name = "test.events.list";
+    await withRegistry(
+      "tritonai-tool-restrictions-",
+      [packaged(optInEventsManifest, provider("test-connected-provider", state))],
+      async (registry) => {
+        state.status = { ...connected, unavailableTools: { [name]: "paused" } };
+        await registry.install(optInEventsManifest.id);
+        expect(registry.toolAvailabilitySync(name)).toMatchObject({
+          reason: "capability_not_selected",
+        });
+        expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set([name]));
+
+        state.status = { ...connected, unavailableTools: { [name]: "not_offered" } };
+        await registry.setCapabilityEnabled(optInEventsManifest.id, "events.read", true);
+        expect(registry.toolAvailabilitySync(name)).toMatchObject({
+          reason: "capability_not_granted",
+        });
+        expect(registry.getServiceRestrictedToolNamesSync()).toEqual(new Set([name]));
+
+        state.status = connected;
+        await registry.list();
+        expect(registry.getServiceRestrictedToolNamesSync().size).toBe(0);
+        expect(registry.isToolAvailableSync(name)).toBe(false);
+      },
+    );
+  });
+
+  it("updates discovery when preparing one call reveals a paused sibling", async () => {
+    const state = connectedState(["records.read", "events.read"]);
+    const connected = state.status;
+    let restrict = false;
+    const implementation = {
+      ...provider("test-connected-provider", state),
+      prepare: async () => {
+        state.status = restrict
+          ? { ...connected, unavailableTools: { "test.records.list": "paused" } }
+          : connected;
+      },
+    };
+    await withRegistry(
+      "tritonai-tool-refresh-",
+      [packaged(connectedManifest, implementation)],
+      async (registry) => {
+        await registry.install(connectedManifest.id);
+        for (const pause of [true, false]) {
+          restrict = pause;
+          await registry.invokeTool("test.events.list", {});
+          await vi.waitFor(() => {
+            expect(registry.isToolDisclosableSync("test.records.list")).toBe(!pause);
+          });
+        }
+      },
+    );
+  });
 
   // regression: #328 fix(integrations): explain dynamic tool rejections and wait out credential refresh
   it("names the capability that is not selected and the one that is not granted", async () => {

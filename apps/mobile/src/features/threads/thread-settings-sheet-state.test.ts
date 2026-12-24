@@ -11,7 +11,12 @@ import {
   rememberModelOptions,
   withRememberedModelOptions,
 } from "../../state/use-model-option-memory";
-import { canCommitPendingModel, pendingModelAfterPress } from "./thread-settings-sheet-state";
+import {
+  canCommitPendingModel,
+  modelMatchesCatalogQuery,
+  pendingModelAfterPress,
+  visibleCatalogModels,
+} from "./thread-settings-sheet-state";
 
 function modelOption(
   model: string,
@@ -156,6 +161,44 @@ describe("thread settings sheet state", () => {
           models: [{ ...pending, isUnavailable: true }],
         },
       ]),
+    ).toBe(false);
+  });
+
+  it("finds legacy models by search without enabling Show legacy models", () => {
+    const current = modelOption("gpt-next");
+    const legacy = { ...modelOption("claude-opus-4-8"), label: "Claude Opus 4.8", isLegacy: true };
+    const visible = (query: string) =>
+      visibleCatalogModels({
+        models: [current, legacy],
+        providerLabel: "Codex",
+        query,
+        favoriteKeys: new Set(),
+        favoritesOnly: false,
+        showLegacy: false,
+        isDisplayed: () => false,
+      }).map((model) => model.label);
+
+    expect(visible("")).toEqual(["gpt-next"]);
+    expect(visible("   ")).toEqual(["gpt-next"]);
+    expect(visible("Claude Opus 4.8")).toEqual(["Claude Opus 4.8"]);
+  });
+
+  it("matches models by visible roleHint queries", () => {
+    const heavy: ModelOption = {
+      ...modelOption("api-heavy"),
+      label: "Heavy",
+      roleHint: "Build / Code",
+      subtitle: "DeepSeek 4.1",
+    };
+
+    expect(
+      modelMatchesCatalogQuery({ model: heavy, providerLabel: "TritonAI", query: "Build" }),
+    ).toBe(true);
+    expect(
+      modelMatchesCatalogQuery({ model: heavy, providerLabel: "TritonAI", query: "code" }),
+    ).toBe(true);
+    expect(
+      modelMatchesCatalogQuery({ model: heavy, providerLabel: "TritonAI", query: "tasks" }),
     ).toBe(false);
   });
 });

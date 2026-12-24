@@ -273,7 +273,7 @@ describe("managed plugin release composition", () => {
       NodeFS.writeFileSync(markerPath, "untouched");
 
       expect(() => snapshotManagedPluginComposition(sourceRoot, snapshotRoot)).toThrow(
-        /file paths must be safe/iu,
+        /cannot contain node_modules/iu,
       );
       expect(NodeFS.readFileSync(markerPath, "utf8")).toBe("untouched");
     }
@@ -288,21 +288,26 @@ describe("managed plugin release composition", () => {
     expect(() => readManagedPluginComposition(sourceRoot)).toThrow(/directory limit/iu);
   });
 
-  it("finalizes distinct macOS and Windows proofs from final artifact bytes", async () => {
+  it("finalizes distinct desktop proofs from final artifact bytes", async () => {
     const sourceRoot = makeCompositionFixture();
     const composition = readManagedPluginComposition(sourceRoot);
     const outputDir = makeTemporaryDirectory();
     const targets = [
       { platform: "mac" as const, arch: "arm64", extension: "dmg" },
       { platform: "win" as const, arch: "x64", extension: "exe" },
+      { platform: "linux" as const, arch: "x64", extension: "deb" },
     ];
 
     for (const target of targets) {
       const artifactPath = NodePath.join(
         outputDir,
-        `TritonAI-Harness-0.3.0-${target.arch}.${target.extension}`,
+        `TritonAI-Harness-0.3.0-${target.platform === "linux" ? "amd64" : target.arch}.${target.extension}`,
       );
-      NodeFS.writeFileSync(artifactPath, `final signed ${target.platform} bytes`);
+      const files = [artifactPath];
+      if (target.platform === "linux")
+        files.push(NodePath.join(outputDir, "TritonAI-Harness-x86_64.AppImage"));
+      for (const file of files)
+        NodeFS.writeFileSync(file, `final ${NodePath.basename(file)} bytes`);
       NodeFS.writeFileSync(
         NodePath.join(outputDir, managedPluginProofInputFileName(target.platform, target.arch)),
         JSON.stringify(composition),
@@ -324,13 +329,13 @@ describe("managed plugin release composition", () => {
       expect(NodePath.basename(proofPath)).toBe(
         managedPluginProofFileName(target.platform, target.arch),
       );
-      expect(proof.artifacts).toEqual([
-        {
-          fileName: NodePath.basename(artifactPath),
-          size: NodeFS.statSync(artifactPath).size,
-          sha512: sha512(artifactPath),
-        },
-      ]);
+      expect(proof.artifacts).toEqual(
+        files.map((file) => ({
+          fileName: NodePath.basename(file),
+          size: NodeFS.statSync(file).size,
+          sha512: sha512(file),
+        })),
+      );
       expect(
         NodeFS.existsSync(
           NodePath.join(outputDir, managedPluginProofInputFileName(target.platform, target.arch)),
@@ -431,25 +436,10 @@ function makeCompositionFixture(
     NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
     NodeFS.writeFileSync(target, contents);
   }
-  const described = [...files]
-    .map(([relativePath]) => {
-      const contents = NodeFS.readFileSync(NodePath.join(packageRoot, relativePath));
-      return { path: relativePath, size: contents.length, sha256: sha256(contents) };
-    })
-    .sort((left, right) => left.path.localeCompare(right.path));
-  const digest = NodeCrypto.createHash("sha256");
-  for (const file of described) {
-    digest.update(file.path, "utf8");
-    digest.update("\0");
-    digest.update(String(file.size), "utf8");
-    digest.update("\0");
-    digest.update(NodeFS.readFileSync(NodePath.join(packageRoot, file.path)));
-    digest.update("\0");
-  }
   NodeFS.writeFileSync(
     NodePath.join(sourceRoot, "manifest.json"),
     JSON.stringify({
-      version: 1,
+      version: 2,
       kind: "tritonai-harness-plugin-composition",
       source: {
         repository: "https://github.com/dbalders/TritonAI-Plugins.git",
@@ -461,8 +451,6 @@ function makeCompositionFixture(
           id: pluginId,
           name: `@tritonai/plugin-${pluginId}`,
           version: "1.0.1",
-          digest: digest.digest("hex"),
-          files: described,
         },
       ],
     }),
@@ -547,22 +535,10 @@ function makeSdkCompositionFixture(
     NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
     NodeFS.writeFileSync(target, contents);
   }
-  const described = [...payloads]
-    .map(([path, contents]) => ({ path, sha256: sha256(contents), size: contents.byteLength }))
-    .sort((left, right) => left.path.localeCompare(right.path));
-  const digest = NodeCrypto.createHash("sha256");
-  for (const file of described) {
-    digest.update(file.path, "utf8");
-    digest.update("\0");
-    digest.update(String(file.size), "utf8");
-    digest.update("\0");
-    digest.update(payloads.get(file.path)!);
-    digest.update("\0");
-  }
   NodeFS.writeFileSync(
     NodePath.join(sourceRoot, "manifest.json"),
     JSON.stringify({
-      version: 1,
+      version: 2,
       kind: "tritonai-harness-plugin-composition",
       source: {
         repository: "https://github.com/dbalders/TritonAI-Plugins.git",
@@ -574,8 +550,6 @@ function makeSdkCompositionFixture(
           id,
           name: `@tritonai/plugin-${id}`,
           version,
-          digest: digest.digest("hex"),
-          files: described,
         },
       ],
     }),

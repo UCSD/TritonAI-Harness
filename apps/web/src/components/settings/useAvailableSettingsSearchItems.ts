@@ -1,3 +1,6 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
+import { useMessages } from "gt-react";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   resolveSidebarStageBackdropVariant,
   useEnvironmentStageLabel,
@@ -20,6 +23,16 @@ import {
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
 
+/** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
+export function useHasSecretProvidersEnvironment() {
+  const { environments } = useEnvironments();
+  return environments.some(
+    (environment) =>
+      environment.serverConfig?.customCredentials === true ||
+      hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+}
+
 export function useAvailableSettingsSearchItems() {
   const stageLabel = useEnvironmentStageLabel();
   const { environments } = useEnvironments();
@@ -40,12 +53,24 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
     ) === true;
+  const hasAgentFeedbackEnvironment =
+    environments.some(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.agentFeedback === true,
+    ) === true;
   const hasTextGeneratorsEnvironment =
     environments.some(
       (environment) =>
         environment.serverConfig !== null &&
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
+  const hasSecretProvidersEnvironment = environments.some((environment) =>
+    hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+  const hasCustomCredentials = environments.some(
+    (environment) => environment.serverConfig?.customCredentials === true,
+  );
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -60,12 +85,14 @@ export function useAvailableSettingsSearchItems() {
   const canManageLocalBackend = !localEnvironmentDisabled && canMaintain;
   const desktopWsl = useEnvironmentQuery(
     isElectron && canManageLocalBackend ? desktopWslStateAtom : null,
+    useMessages(),
   );
   const cloudPublicConfig = hasCloudPublicConfig() === true;
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
   return filterAvailableSettingsSearchItems({
+    developerMode: useDeveloperMode(),
     localEnvironmentDisabled,
     hasStageArtwork: resolveSidebarStageBackdropVariant(stageLabel) !== null,
     hasCloudPublicConfig: cloudPublicConfig,
@@ -77,7 +104,10 @@ export function useAvailableSettingsSearchItems() {
     managedTunnelActive,
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
+    hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
+    hasSecretProvidersEnvironment,
+    hasCustomCredentials,
   });
 }

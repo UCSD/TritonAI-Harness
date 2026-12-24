@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
-const { EventEmitter } = require("node:events");
+const { EventEmitter, once } = require("node:events");
+const net = require("node:net");
 
 const { test } = require("node:test");
 const { createRequire } = require("node:module");
@@ -13,7 +14,12 @@ const { initSync, parse } = createRequire(
 )("es-module-lexer");
 initSync();
 const parseImports = (source) => parse(source)[0];
-const { failureExitCode } = require("./finalize-macos-release.cjs");
+const {
+  failureExitCode,
+  MAC_UPDATE_SIGNING_TEAM_IDS,
+  macUpdateRequirement,
+  resolveLegacyBridgeManifest,
+} = require("./finalize-macos-release.cjs");
 const {
   macReleaseIdentity,
   findKeptStage,
@@ -48,35 +54,18 @@ function fixture(t, version = "0.3.4") {
     JSON.stringify({
       version,
       t3codeCommitHash: "b".repeat(12),
-      build: { productName, mac: { target: ["zip"] } },
+      build: { appId: "edu.ucsd.tritonai.harness", productName, mac: { target: ["zip"] } },
     }),
   );
-  const bytes = Buffer.from("plugin implementation");
-  const file = {
-    path: "index.js",
-    size: bytes.length,
-    sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
-  };
-  const digest = crypto
-    .createHash("sha256")
-    .update(file.path)
-    .update("\0")
-    .update(String(file.size))
-    .update("\0")
-    .update(bytes)
-    .update("\0")
-    .digest("hex");
   const composition = {
-    version: 1,
+    version: 2,
     kind: "tritonai-harness-plugin-composition",
     source: {
       repository: "https://github.com/dbalders/TritonAI-Plugins.git",
       ref: "refs/tags/v0.1.0",
       commit: "a".repeat(40),
     },
-    packages: [
-      { id: "github", name: "@tritonai/plugin-github", version: "0.1.0", digest, files: [file] },
-    ],
+    packages: [{ id: "github", name: "@tritonai/plugin-github", version: "0.1.0" }],
   };
   const pluginsPath = "apps/server/dist/production-integrations";
   const entries = {
@@ -84,7 +73,12 @@ function fixture(t, version = "0.3.4") {
     "apps/server/dist/bin.mjs": Buffer.from(
       'export const plugins = "github production-integrations tritonai-harness-plugin-composition";',
     ),
-    [`${pluginsPath}/packages/github/index.js`]: bytes,
+    [`${pluginsPath}/packages/github/.tritonai-plugin/plugin.json`]: Buffer.from(
+      JSON.stringify({ id: "github", version: "0.1.0" }),
+    ),
+    [`${pluginsPath}/packages/github/package.json`]: Buffer.from(
+      JSON.stringify({ name: "@tritonai/plugin-github", version: "0.1.0" }),
+    ),
   };
   const archivePaths = () => {
     const names = new Set(Object.keys(entries));
@@ -121,7 +115,7 @@ function fixture(t, version = "0.3.4") {
   const key = path.join(root, "AuthKey.p8");
   fs.writeFileSync(key, "test-key");
   const env = {
-    DEVELOPER_ID_APPLICATION: "Developer ID Application: Fixture (TEAM)",
+    DEVELOPER_ID_APPLICATION: "Developer ID Application: Fixture (DTZW32QN7F)",
     APPLE_API_KEY: key,
     APPLE_API_KEY_ID: "KEY",
     APPLE_API_ISSUER: "ISSUER",
@@ -149,12 +143,16 @@ test("selects only the unique exact candidate stage with matching version", (t) 
   assert.throws(() => findKeptStage(f.stageRoot, "0.3.4"), /found 2/);
 });
 
-test("checks ASAR plugin bytes against the external proof without requiring an embedded manifest", (t) => {
+test("checks ASAR plugin manifests against the external composition without requiring an embedded manifest", (t) => {
   const f = fixture(t);
-  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 1);
-  const pluginFile = "apps/server/dist/production-integrations/packages/github/index.js";
-  f.entries[pluginFile] = Buffer.from("corrupted implementation");
-  assert.throws(() => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"), /file differs/);
+  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 2);
+  const pluginManifest =
+    "apps/server/dist/production-integrations/packages/github/.tritonai-plugin/plugin.json";
+  f.entries[pluginManifest] = Buffer.from(JSON.stringify({ id: "github", version: "9.9.9" }));
+  assert.throws(
+    () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
+    /manifest differs/,
+  );
 });
 
 test("verifies plugin markers through reachable lazy and re-exported backend chunks", (t) => {
@@ -167,7 +165,7 @@ test("verifies plugin markers through reachable lazy and re-exported backend chu
 const example = 'import("./missing.mjs")'; const cli = await import("./binCli-candidate.mjs"); cli.run();`);
   f.entries[cli] = Buffer.from('export { run } from "./production-builtins.mjs";');
   f.entries[builtins] = Buffer.from(`import "./binCli-candidate.mjs";\n${markers}`);
-  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 1);
+  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 2);
   delete f.entries[builtins];
   assert.throws(
     () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
@@ -205,19 +203,19 @@ test("rejects backend imports that escape the packaged server directory", (t) =>
   );
 });
 
-test("rejects unlisted packaged plugin files and different manifests", (t) => {
+test("rejects unlisted packaged plugins and different manifests", (t) => {
   const f = fixture(t);
-  f.entries["apps/server/dist/production-integrations/packages/github/unlisted.js"] =
+  f.entries["apps/server/dist/production-integrations/packages/unselected/index.js"] =
     Buffer.from("extra");
   assert.throws(
     () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
     /Unexpected packaged plugin entry/,
   );
-  delete f.entries["apps/server/dist/production-integrations/packages/github/unlisted.js"];
+  delete f.entries["apps/server/dist/production-integrations/packages/unselected/index.js"];
   f.entries["apps/server/dist/production-integrations/manifest.json"] = Buffer.from(
     JSON.stringify(f.composition),
   );
-  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 1);
+  assert.equal(verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4").fileCount, 2);
   f.entries["apps/server/dist/production-integrations/manifest.json"] = Buffer.from("{}");
   assert.throws(
     () => verifyPluginPayload(f.app, f.composition, f.asar, "0.3.4"),
@@ -266,6 +264,12 @@ function bootMocks(
     version = "0.3.4",
     rendererUrl = "t3code://app/",
     unsafeUserData = false,
+    foreignListener = false,
+    noEndpoint = false,
+    changedRenderer = false,
+    hidden = false,
+    exitEarly = false,
+    multipleRenderers = false,
     hungEvaluation = false,
     hungClose = false,
     stuckBackend = false,
@@ -288,30 +292,16 @@ function bootMocks(
     { pid: 300, ppid: 100, pgid: 100, status: "S", started: "Wed Sep 9 16:00:02 2026" },
     { pid: 900, ppid: 50, pgid: 900, status: "S", started: "Wed Sep 9 16:00:00 2026" },
   ];
-  const page = { url: () => rendererUrl, evaluate: async () => true };
-  const application = {
-    process: () => child,
-    evaluate: async (_callback, argument) => {
+  let stable = false;
+  const page = {
+    url: () => rendererUrl,
+    evaluate: async () => {
       evaluationReceipt.resolve();
-      return hungEvaluation
-        ? new Promise(() => {})
-        : argument
-          ? true
-          : {
-              version,
-              packaged: true,
-              userData: unsafeUserData
-                ? "/Users/live/Library/Application Support/tritonai-harness"
-                : path.join(
-                    launchOptions.env.HOME,
-                    "Library",
-                    "Application Support",
-                    "tritonai-harness",
-                  ),
-              windows: [{ visible: true, rendererPid: 300, url: page.url() }],
-            };
+      return hungEvaluation ? new Promise(() => {}) : { version, ready: true };
     },
-    windows: () => [page],
+  };
+  const browser = {
+    contexts: () => [{ pages: () => [page] }],
     close: async () => {
       closed = true;
       if (closeSignal) signals.emit(closeSignal);
@@ -327,21 +317,74 @@ function bootMocks(
   };
   return {
     evaluationStarted: evaluationReceipt.promise,
-    electron: {
-      launch: async (options) => {
-        launchOptions = options;
-        return application;
+    spawnApp: (executablePath, args, options) => {
+      launchOptions = { executablePath, args, ...options };
+      child.stderr = new EventEmitter();
+      child.kill = (signal) => {
+        assert.equal(signal, "SIGTERM");
+        child.signalCode = signal;
+        processes = processes.filter((p) => p.pid === 900);
+        child.emit("exit", null, signal);
+        return true;
+      };
+      queueMicrotask(() => {
+        if (exitEarly) {
+          processes = processes.filter((p) => p.pid === 900);
+          child.exitCode = 1;
+          child.emit("exit", 1);
+          return;
+        }
+        if (noEndpoint) return;
+        child.stderr.emit("data", "DevTools listening on ws://127.0.0.1:52345/devtools/browser/ab");
+        child.stderr.emit("data", "cd-1234\n");
+      });
+      return child;
+    },
+    chromium: {
+      connectOverCDP: async (endpoint) => {
+        assert.equal(endpoint, "ws://127.0.0.1:52345/devtools/browser/abcd-1234");
+        return browser;
       },
     },
     runCommand: (command, args) => {
       if (command.endsWith("ditto")) fs.cpSync(args.at(-2), args.at(-1), { recursive: true });
-      return { stdout: command.endsWith("lsof") ? "p200\n" : "100\n" };
+      if (command.endsWith("osascript")) {
+        assert.equal(args.at(-1), "100");
+        return { stdout: hidden === true || (stable && hidden === "later") ? "[]" : "[88]" };
+      }
+      if (command.endsWith("lsof")) {
+        if (args.includes("-iTCP:52345"))
+          return { stdout: foreignListener ? "p900\n" : "p100\nf12\n" };
+        return { stdout: "p200\n" };
+      }
+      if (args.includes("pid=,command=")) {
+        if (multipleRenderers)
+          return { stdout: "300 Helper --type=renderer --x\n200 Helper --type=renderer --x\n" };
+        const profile = path.join(
+          launchOptions.env.HOME,
+          "Library",
+          "Application Support",
+          "tritonai-harness",
+        );
+        fs.mkdirSync(profile, { recursive: true });
+        return {
+          stdout: `  ${stable && changedRenderer ? 301 : 300} Helper --type=renderer --user-data-dir=${unsafeUserData ? f.root : profile} --lang=en-US\n`,
+        };
+      }
+      return { stdout: "100\n" };
     },
-    wait: async () => {},
-    selectPort: async () => 43123,
+    wait: async (ms) => {
+      if (ms === 5000) {
+        stable = true;
+        if (changedRenderer) processes.find((entry) => entry.pid === 300).pid = 301;
+      }
+    },
     assertAlive: () => {},
     fetchResponse: async (url) => {
-      assert.equal(url, "http://127.0.0.1:43123/.well-known/t3/environment");
+      assert.equal(
+        url,
+        `http://127.0.0.1:${launchOptions.env.T3CODE_PORT}/.well-known/t3/environment`,
+      );
       return { ok: true };
     },
     readProcessSnapshot: () => structuredClone(processes),
@@ -395,6 +438,107 @@ function bootMocks(
       processes,
     }),
   };
+}
+
+test("boot the isolated package through Chromium without the Electron Node inspector", async (t) => {
+  const f = fixture(t);
+  const mock = bootMocks(f);
+  const result = await verifyPackagedBoot({
+    appPath: f.app,
+    stageRoot: f.stageRoot,
+    version: f.version,
+    env: f.env,
+    ...mock,
+  });
+  const { launchOptions, closed } = mock.getState();
+  assert.equal(launchOptions.detached, true);
+  assert(launchOptions.args.includes("--remote-debugging-port=0"));
+  assert(launchOptions.args.includes("--remote-debugging-address=127.0.0.1"));
+  assert(launchOptions.args.includes("--use-mock-keychain"));
+  assert(!launchOptions.args.some((arg) => arg.startsWith("--inspect")));
+  assert.equal(launchOptions.env.APPLE_API_KEY, undefined);
+  assert.equal(result.rendererPid, 300);
+  assert.equal(result.backendPid, 200);
+  assert.equal(closed, true);
+});
+
+test("an early exit preserves the profile while an untracked backend still listens", async (t) => {
+  const f = fixture(t);
+  const mock = bootMocks(f, { exitEarly: true });
+  const backend = net.createServer();
+  backend.listen(0, "127.0.0.1");
+  await once(backend, "listening");
+  t.after(() => backend.close());
+
+  await assert.rejects(
+    verifyPackagedBoot({
+      appPath: f.app,
+      stageRoot: f.stageRoot,
+      version: f.version,
+      env: f.env,
+      ...mock,
+      selectPort: async () => backend.address().port,
+    }),
+    /exited before Chromium opened/,
+  );
+  assert(fs.existsSync(mock.getState().launchOptions.env.HOME));
+  assert(backend.listening);
+  assert.deepEqual(mock.getState().signaledGroups, []);
+});
+
+for (const [name, options, failure] of [
+  ["missing Chromium endpoint", { noEndpoint: true }, /Chromium endpoint timed out/],
+  ["another process's endpoint", { foreignListener: true }, /candidate process/],
+  ["an early exit", { exitEarly: true }, /exited before Chromium opened/],
+  ["a window hidden after startup", { hidden: "later" }, /window disappeared/],
+  ["a replaced renderer", { changedRenderer: true }, /window disappeared/],
+  ["the wrong app version", { version: "0.3.5" }, /isolated candidate/],
+]) {
+  test(`boot gate rejects ${name} and cleans up the candidate`, async (t) => {
+    const f = fixture(t);
+    const mock = bootMocks(f, options);
+    await assert.rejects(
+      verifyPackagedBoot({
+        appPath: f.app,
+        stageRoot: f.stageRoot,
+        version: f.version,
+        env: f.env,
+        ...mock,
+        launchTimeoutMs: 50,
+      }),
+      failure,
+    );
+    assert(!fs.existsSync(mock.getState().launchOptions.env.HOME));
+    assert.deepEqual(
+      mock.getState().processes.map((p) => p.pid),
+      [900],
+    );
+  });
+}
+
+for (const [name, options] of [
+  ["a hidden native window even when the DOM reports visible", { hidden: true }],
+  ["multiple candidate renderers", { multipleRenderers: true }],
+]) {
+  test(`boot gate waits for a single on-screen window with ${name}`, async (t) => {
+    const f = fixture(t);
+    const mock = bootMocks(f, options);
+    await assert.rejects(
+      verifyPackagedBoot({
+        appPath: f.app,
+        stageRoot: f.stageRoot,
+        version: f.version,
+        env: f.env,
+        ...mock,
+        wait: async (ms) => {
+          assert.equal(ms, 500);
+          throw new Error("still waiting for a visible renderer");
+        },
+        fetchResponse: async () => assert.fail("must not verify the backend yet"),
+      }),
+      /still waiting for a visible renderer/,
+    );
+  });
 }
 
 for (const [version, rendererUrl] of [
@@ -464,7 +608,7 @@ test("forced cleanup repeatedly freezes detached descendants born between discov
       operationTimeoutMs: 10,
       closeTimeoutMs: 10,
     }),
-    /main-process evaluation timed out/,
+    /renderer evaluation timed out/,
   );
   assert.deepEqual(mock.getState().killedGroups, [500, 400, 200, 100]);
   assert.deepEqual(
@@ -542,7 +686,7 @@ test("forced cleanup rejects reused backend PIDs and preserves unrelated process
       operationTimeoutMs: 10,
       closeTimeoutMs: 10,
     }),
-    /main-process evaluation timed out/,
+    /renderer evaluation timed out/,
   );
   assert.deepEqual(mock.getState().killedGroups, [100]);
   assert.deepEqual(
@@ -567,14 +711,30 @@ test("boot gate fails closed if Electron resolves the live user-data directory",
   assert.equal(mock.getState().closed, true);
 });
 
+// codesign's rendering of the release requirement, checked on macOS 27 (2026-12-18).
+const DECOMPILED_REQUIREMENT =
+  'designated => identifier "edu.ucsd.tritonai.harness" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and (certificate leaf[subject.OU] = DTZW32QN7F or certificate leaf[subject.OU] = G789749RTK)';
+
+test("release requirement lets installs accept updates from the personal and UC San Diego teams", () => {
+  assert.deepEqual(MAC_UPDATE_SIGNING_TEAM_IDS, ["DTZW32QN7F", "G789749RTK"]);
+  assert.equal(
+    macUpdateRequirement("edu.ucsd.tritonai.harness"),
+    DECOMPILED_REQUIREMENT.replaceAll(" /* exists */", ""),
+  );
+  assert.throws(() => macUpdateRequirement(undefined), /valid appId/);
+  assert.throws(() => macUpdateRequirement('x" or anchor trusted'), /valid appId/);
+});
+
 function packagingMocks(f, status = "Accepted") {
   const calls = [];
   const signedApp = path.join(f.stageApp, "dist", "mac-arm64", `${f.productName}.app`);
   const command = (program, args, options = {}) => {
     calls.push({ program, args, options });
     if (program === "git") return { stdout: "b".repeat(40) };
+    if (program === "codesign" && args[0] === "--display" && args[1] === "--requirements")
+      return { stdout: `${DECOMPILED_REQUIREMENT}\n` };
     if (program === "codesign" && args[0] === "--display")
-      return { stderr: "Authority=Developer ID Application: Fixture (TEAM)\n" };
+      return { stderr: "Authority=Developer ID Application: Fixture (DTZW32QN7F)\n" };
     if (program === "vp") {
       fs.cpSync(f.app, signedApp, { recursive: true });
       fs.writeFileSync(
@@ -680,7 +840,17 @@ test("full finalization binds metadata after stapling, verifies payload and boot
     new RegExp(`size: ${"dmg-stapled".length}`),
   );
   const signing = mock.calls.find((call) => call.program === "vp");
-  assert.equal(signing.options.env.CSC_NAME, "Fixture (TEAM)");
+  assert.equal(signing.options.env.CSC_NAME, "Fixture (DTZW32QN7F)");
+  assert.equal(
+    signing.options.env.TRITONAI_MAC_DESIGNATED_REQUIREMENT,
+    macUpdateRequirement("edu.ucsd.tritonai.harness"),
+  );
+  assert.equal(
+    mock.calls.filter((call) => call.program === "codesign" && call.args[1] === "--requirements")
+      .length,
+    mock.calls.filter((call) => call.program === "codesign" && call.args[0] === "--verify").length,
+    "every verified app must carry the update signing requirement",
+  );
   assert.equal(signing.options.env.npm_config_user_agent, "pnpm/11.10.0");
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(f.stageApp, "package.json"))).build.mac.sign,
@@ -695,6 +865,8 @@ test("full finalization binds metadata after stapling, verifies payload and boot
     (call) => call.program === "xcrun" && call.args[0] === "notarytool",
   );
   assert(validation > 0 && validation < notarization);
+  const teamArgs = mock.calls[notarization].args;
+  assert.equal(teamArgs[teamArgs.indexOf("--issuer") + 1], "ISSUER");
   const finalizer = mock.calls.find((call) => call.args.includes("--artifact"));
   assert.equal(finalizer.args.at(-1), f.release);
   assert.equal(report.appNotarization.status, "Accepted");
@@ -735,8 +907,121 @@ test("full finalization binds metadata after stapling, verifies payload and boot
     "signed, DMG, and ZIP apps must all validate",
   );
   assert.match(
-    fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"),
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
     new RegExp(`size: ${"zip-from-app-stapled".length}`),
+  );
+  assert.equal(
+    fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"),
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
+  );
+});
+
+test("UCSD-signed Stable finalization refuses to sign without a committed legacy bridge pin", async (t) => {
+  const f = fixture(t);
+  const mock = packagingMocks(f);
+  await assert.rejects(
+    finalizeMacRelease({
+      harnessRoot: f.root,
+      stageRoot: f.stageRoot,
+      version: "0.3.4",
+      outputDir: f.release,
+      env: {
+        ...f.env,
+        DEVELOPER_ID_APPLICATION: "Developer ID Application: University of California (G789749RTK)",
+      },
+      platform: "darwin",
+      packagingTools: mock.tools,
+      runCommand: mock.command,
+    }),
+    /macos-legacy-bridge-manifest\.yml/,
+  );
+  assert(!mock.calls.some((call) => call.program === "vp"));
+});
+
+test("UCSD-signed Stable finalization emits latest-ucsd-mac.yml for the release and pins latest-mac.yml to the bridge", async (t) => {
+  const f = fixture(t);
+  const ucsdIdentity = "University of California (G789749RTK)";
+  const env = {
+    ...f.env,
+    DEVELOPER_ID_APPLICATION: `Developer ID Application: ${ucsdIdentity}`,
+  };
+  const mock = packagingMocks({ ...f, env });
+  const pinDir = path.join(f.root, ".github", "release");
+  fs.mkdirSync(pinDir, { recursive: true });
+  const bridgePin = [
+    "version: 0.3.3",
+    "files:",
+    "  - url: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "    sha512: bridgeZipSha512==",
+    "    size: 123456",
+    "path: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "sha512: bridgeZipSha512==",
+    "releaseName: v0.3.3",
+    "releaseNotes: Bridge update for UC San Diego signing transition.",
+    "releaseDate: '2026-12-18T00:00:00.000Z'",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(pinDir, "macos-legacy-bridge-manifest.yml"), bridgePin);
+  await finalizeMacRelease({
+    harnessRoot: f.root,
+    stageRoot: f.stageRoot,
+    version: "0.3.4",
+    outputDir: f.release,
+    env,
+    platform: "darwin",
+    runCommand: (program, args, options) => {
+      if (program === "codesign" && args[0] === "--display" && args[1] === "--verbose=4") {
+        return { stdout: `Authority=Developer ID Application: ${ucsdIdentity}\n` };
+      }
+      return mock.command(program, args, options);
+    },
+    packagingTools: mock.tools,
+    verifyBoot: async () => ({ healthyForMs: 5000 }),
+  });
+  assert.match(
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
+    /^version: 0\.3\.4\b/m,
+  );
+  assert.equal(fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"), bridgePin);
+});
+
+test("personally-signed Stable finalization also emits the committed bridge pin when present, matching asset verification", async (t) => {
+  const f = fixture(t);
+  const mock = packagingMocks(f);
+  const pinDir = path.join(f.root, ".github", "release");
+  fs.mkdirSync(pinDir, { recursive: true });
+  const bridgePin = [
+    "version: 0.3.3",
+    "files:",
+    "  - url: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "    sha512: bridgeZipSha512==",
+    "    size: 123456",
+    "path: ../v0.3.3/TritonAI-Harness-0.3.3-arm64.zip",
+    "sha512: bridgeZipSha512==",
+    "releaseName: v0.3.3",
+    "releaseNotes: Bridge update for UC San Diego signing transition.",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(pinDir, "macos-legacy-bridge-manifest.yml"), bridgePin);
+  await finalizeMacRelease({
+    harnessRoot: f.root,
+    stageRoot: f.stageRoot,
+    version: "0.3.4",
+    outputDir: f.release,
+    env: f.env,
+    platform: "darwin",
+    runCommand: mock.command,
+    packagingTools: mock.tools,
+    verifyBoot: async () => ({ healthyForMs: 5000 }),
+  });
+  assert.match(
+    fs.readFileSync(path.join(f.release, "latest-ucsd-mac.yml"), "utf8"),
+    /^version: 0\.3\.4\b/m,
+  );
+  assert.equal(fs.readFileSync(path.join(f.release, "latest-mac.yml"), "utf8"), bridgePin);
+  assert.throws(
+    () => resolveLegacyBridgeManifest(f.root, "0.3.4", "G789749RTK", ["G789749RTK"]),
+    /Remove \.github\/release\/macos-legacy-bridge-manifest\.yml/,
   );
 });
 
@@ -1138,16 +1423,64 @@ test("signed payload validation failure stops before ZIP copying, notarization, 
   assert(!fs.existsSync(path.join(f.release, "harness-mac-verification.json")));
 });
 
+test("finalization refuses a signing team that installs would not accept before signing", async (t) => {
+  const f = fixture(t),
+    mock = packagingMocks(f);
+  await assert.rejects(
+    finalizeMacRelease({
+      harnessRoot: f.root,
+      stageRoot: f.stageRoot,
+      version: "0.3.4",
+      outputDir: f.release,
+      env: { ...f.env, DEVELOPER_ID_APPLICATION: "Developer ID Application: Other (ABCDE12345)" },
+      platform: "darwin",
+      packagingTools: mock.tools,
+      runCommand: mock.command,
+    }),
+    /MAC_UPDATE_SIGNING_TEAM_IDS/,
+  );
+  assert(!mock.calls.some((call) => call.program === "vp"));
+});
+
+test("a signed app without the update requirement stops before notarization", async (t) => {
+  const f = fixture(t),
+    mock = packagingMocks(f);
+  await assert.rejects(
+    finalizeMacRelease({
+      harnessRoot: f.root,
+      stageRoot: f.stageRoot,
+      version: "0.3.4",
+      outputDir: f.release,
+      env: f.env,
+      platform: "darwin",
+      packagingTools: mock.tools,
+      runCommand: (program, args, options) => {
+        if (program === "codesign" && args[1] === "--requirements")
+          return {
+            stdout:
+              'designated => identifier "edu.ucsd.tritonai.harness" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = DTZW32QN7F\n',
+          };
+        return mock.command(program, args, options);
+      },
+    }),
+    /does not accept updates from every team/,
+  );
+  assert(!mock.calls.some((call) => call.program === "xcrun" && call.args[0] === "notarytool"));
+});
+
 test("nightly finalization preserves product identity and writes only the nightly updater", async (t) => {
   const version = "0.3.4-nightly.20260912.42";
   const f = fixture(t, version);
   const mock = packagingMocks(f);
+  const configPath = path.join(f.root, "config.json");
+  fs.writeFileSync(configPath, JSON.stringify({ issuerId: "UNRELATED-TEAM" }));
   const report = await finalizeMacRelease({
     harnessRoot: f.root,
     stageRoot: f.stageRoot,
     version,
     outputDir: f.release,
-    env: f.env,
+    env: { ...f.env, APPLE_API_ISSUER: "" },
+    configPath,
     platform: "darwin",
     runCommand: mock.command,
     packagingTools: mock.tools,
@@ -1157,11 +1490,18 @@ test("nightly finalization preserves product identity and writes only the nightl
     },
   });
   assert.equal(report.version, version);
+  const submissions = mock.calls.filter((call) => call.args[0] === "notarytool");
+  assert.equal(submissions.length, 2);
+  for (const { args } of submissions) {
+    assert.equal(args[args.indexOf("--key-id") + 1], "KEY");
+    assert(!args.includes("--issuer"));
+  }
   assert.match(
     fs.readFileSync(path.join(f.release, "nightly-mac.yml"), "utf8"),
     /0\.3\.4-nightly\.20260912\.42/,
   );
   assert.equal(fs.existsSync(path.join(f.release, "latest-mac.yml")), false);
+  assert.equal(fs.existsSync(path.join(f.release, "latest-ucsd-mac.yml")), false);
   assert(mock.calls.some((c) => c.args.includes("TritonAI Harness (Nightly)")));
   for (const invalid of ["0.3.4-nightly", "0.3.4-nightly.20260912", "0.3.4-rc.1"])
     assert.throws(() => macReleaseIdentity(invalid), /release version/);

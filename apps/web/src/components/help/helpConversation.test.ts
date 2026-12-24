@@ -157,7 +157,7 @@ describe("Help input and output boundaries", () => {
     });
     expect(resolveHelpLink("/settings/general#computer-use")).toEqual({
       kind: "internal",
-      to: "/settings/maintenance",
+      to: "/settings/general",
       hash: "computer-use",
     });
     expect(resolveHelpLink("/settings/appearance")).toEqual({

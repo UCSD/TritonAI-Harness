@@ -46,10 +46,12 @@ import {
 import {
   decodeIntegrationToolInput,
   describeIntegrationToolInputIssues,
-  integrationToolJsonSchema,
-  prepareIntegrationToolInput,
   type IntegrationProviderTool,
 } from "./IntegrationTool.ts";
+import {
+  codexDynamicIntegrationToolName,
+  validateIntegrationPackageContract,
+} from "./packageContract.ts";
 
 import {
   makeDocumentTextExtractor,
@@ -58,9 +60,13 @@ import {
   type IntegrationDocumentTextExtractor,
 } from "./IntegrationDocumentText.ts";
 
+export { codexDynamicIntegrationToolName } from "./packageContract.ts";
 export type { IntegrationProviderTool } from "./IntegrationTool.ts";
 
+type ProviderToolReason = NonNullable<IntegrationSummary["tools"][number]["unavailableReason"]>;
+
 export interface IntegrationProviderStatus {
+  readonly unavailableTools?: Readonly<Record<string, ProviderToolReason>>;
   readonly state: "not_connected" | "connecting" | "connected" | "error";
   readonly accountLabel: string | null;
   readonly grantedCapabilities: ReadonlyArray<string>;
@@ -267,6 +273,7 @@ const logProviderFault = (fault: IntegrationProviderFault) =>
  * and `awaitToolAvailability` waits it out.
  */
 export type IntegrationToolUnavailableReason =
+  | ProviderToolReason
   | "registry_closing"
   | "unknown_tool"
   | "not_installed"
@@ -423,10 +430,10 @@ function withoutOwnKey<A>(
   return copy;
 }
 
-function hasOnlyKeys(value: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
-  return Object.keys(value).every((key) => keys.has(key));
-}
-
+/**
+ * Unknown keys are ignored so older builds (such as Stable after Nightly) can still load v1 state;
+ * any future field that restricts access or changes existing semantics must bump `version` instead.
+ */
 function decodePersistedState(value: unknown): PersistedIntegrationState {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Integration state must be an object.");
@@ -434,7 +441,6 @@ function decodePersistedState(value: unknown): PersistedIntegrationState {
   const state = value as Record<string, unknown>;
   if (
     state.version !== 1 ||
-    !hasOnlyKeys(state, new Set(["version", "installed", "removing", "uninstalled"])) ||
     !state.installed ||
     typeof state.installed !== "object" ||
     Array.isArray(state.installed) ||
@@ -457,16 +463,6 @@ function decodePersistedState(value: unknown): PersistedIntegrationState {
     const enabledCapabilities = entry.enabledCapabilities;
     const serviceEnvironment = entry.serviceEnvironment;
     if (
-      !hasOnlyKeys(
-        entry,
-        new Set([
-          "version",
-          "enabled",
-          "enabledCapabilities",
-          "serviceEnvironment",
-          "disabledSkills",
-        ]),
-      ) ||
       (serviceEnvironment !== undefined &&
         !isIntegrationServiceEnvironmentId(serviceEnvironment)) ||
       !isIntegrationVersion(entry.version) ||
@@ -505,7 +501,6 @@ function decodePersistedState(value: unknown): PersistedIntegrationState {
     }
     const entry = raw as Record<string, unknown>;
     if (
-      !hasOnlyKeys(entry, new Set(["version", "tombstone"])) ||
       !isIntegrationVersion(entry.version) ||
       typeof entry.tombstone !== "string" ||
       NodePath.basename(entry.tombstone) !== entry.tombstone ||
@@ -632,11 +627,34 @@ interface ProviderStatusAttempt {
   timedOut: boolean;
 }
 
-function validateProviderStatus(value: unknown): IntegrationProviderStatus {
+function toolRestrictionDetail(plugin: string, reason: ProviderToolReason): string {
+  return reason === "paused"
+    ? `${plugin} changed this tool. It is paused until the plugin is updated.`
+    : `${plugin} does not offer this tool on the current connection. Check the connection in ${PLUGIN_SETTINGS} before retrying.`;
+}
+
+export function validateProviderStatus(
+  value: unknown,
+  tools: ReadonlyArray<IntegrationProviderTool>,
+): IntegrationProviderStatus {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ProviderStatusContractError();
   }
   const status = value as Record<string, unknown>;
+  const unavailableTools = emptyRecord<ProviderToolReason>();
+  if (Object.hasOwn(status, "unavailableTools")) {
+    const reported = status.unavailableTools;
+    if (!reported || typeof reported !== "object" || Array.isArray(reported)) {
+      throw new ProviderStatusContractError();
+    }
+    const known = new Set(tools.map(({ name }) => name));
+    for (const [name, reason] of Object.entries(reported)) {
+      if (!known.has(name) || (reason !== "paused" && reason !== "not_offered")) {
+        throw new ProviderStatusContractError();
+      }
+      unavailableTools[name] = reason;
+    }
+  }
   const accountLabel =
     typeof status.accountLabel === "string" ? status.accountLabel.trim() : status.accountLabel;
   const message = typeof status.message === "string" ? status.message.trim() : status.message;
@@ -653,6 +671,7 @@ function validateProviderStatus(value: unknown): IntegrationProviderStatus {
     throw new ProviderStatusContractError();
   }
   return {
+    ...(Object.keys(unavailableTools).length ? { unavailableTools } : {}),
     state: status.state as IntegrationProviderStatus["state"],
     accountLabel: accountLabel as string | null,
     grantedCapabilities: [
@@ -662,10 +681,6 @@ function validateProviderStatus(value: unknown): IntegrationProviderStatus {
     ],
     message: message as string | null,
   };
-}
-
-export function codexDynamicIntegrationToolName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9_-]/gu, "_");
 }
 
 function operationError(
@@ -1059,64 +1074,22 @@ export class RegistryRuntime {
 
   #register(integration: IntegrationPackage): void {
     if (this.#closing) throw new Error("Integration registry is closing.");
-    const manifest = validateIntegrationManifest(integration.manifest);
+    const manifest = validateIntegrationPackageContract(integration);
     if (this.#catalog.has(manifest.id)) {
       throw new Error(`Integration ${manifest.id} is already registered.`);
     }
-    if (integration.sourceRoot !== undefined && integration.bundledFiles !== undefined) {
-      throw new Error(`Integration ${manifest.id} cannot declare two package sources.`);
-    }
-    if (manifest.provider === undefined && integration.provider !== undefined) {
-      throw new Error(`Integration ${manifest.id} supplies an undeclared provider.`);
-    }
-    if (manifest.provider !== undefined && integration.provider === undefined) {
-      throw new Error(
-        `Integration ${manifest.id} declares provider ${manifest.provider} but none was supplied.`,
-      );
-    }
-    if (manifest.provider !== undefined && manifest.provider !== integration.provider?.id) {
-      throw new Error(
-        `Manifest provider ${manifest.provider} does not match ${integration.provider?.id}.`,
-      );
-    }
     const provider = integration.provider;
-    if (provider) {
-      const hasConnect = typeof provider.connect === "function";
-      const hasPoll = typeof provider.poll === "function";
-      const hasDisconnect = typeof provider.disconnect === "function";
-      if ((hasConnect || hasPoll || hasDisconnect) && (!hasConnect || !hasDisconnect)) {
-        throw new Error(
-          `Provider ${provider.id} must implement connect and disconnect together; polling is optional.`,
-        );
-      }
-      if (
-        manifest.tools.some(({ effect }) => effect === "write") &&
-        !hasConnectionLifecycle(provider)
-      ) {
-        throw new Error(
-          `Provider ${provider.id} must implement connect and disconnect to offer write tools.`,
-        );
-      }
-      if (
-        manifest.capabilities.some(({ access }) => access === "authorization") &&
-        !hasConnectionLifecycle(provider)
-      ) {
-        throw new Error(
-          `Provider ${provider.id} must implement connect and disconnect for provider-authorized capabilities.`,
-        );
-      }
-      if ([...this.#catalog.values()].some((entry) => entry.provider?.id === provider.id)) {
-        throw new Error(`Integration provider ${provider.id} is already registered.`);
-      }
+    if (
+      provider &&
+      [...this.#catalog.values()].some((entry) => entry.provider?.id === provider.id)
+    ) {
+      throw new Error(`Integration provider ${provider.id} is already registered.`);
     }
     const toolNames = new Set(manifest.tools.map(({ name }) => name));
     const skillNames = new Set(manifest.skills.map(({ name }) => name));
     const dynamicToolNames = new Map(
       manifest.tools.map(({ name }) => [codexDynamicIntegrationToolName(name), name] as const),
     );
-    if (dynamicToolNames.size !== manifest.tools.length) {
-      throw new Error("Integration " + manifest.id + " has colliding Codex function names.");
-    }
     for (const registered of this.#catalog.values()) {
       const toolCollision = registered.manifest.tools.find(({ name }) => toolNames.has(name));
       if (toolCollision) {
@@ -1152,40 +1125,7 @@ export class RegistryRuntime {
         }
       }
     }
-    const manifestToolNames = new Set(manifest.tools.map(({ name }) => name));
-    const providerTools = integration.provider?.tools ?? [];
-    const providerToolNames = new Set(providerTools.map(({ name }) => name));
-    if (
-      providerTools.length !== providerToolNames.size ||
-      manifestToolNames.size !== providerToolNames.size ||
-      [...manifestToolNames].some((name) => !providerToolNames.has(name))
-    ) {
-      throw new Error(
-        `Provider ${integration.provider?.id ?? "none"} tool definitions do not match its manifest.`,
-      );
-    }
-    for (const definition of providerTools) {
-      // Compile externally supplied schemas at registration so an incompatible host runtime
-      // fails before any plugin tool is advertised.
-      prepareIntegrationToolInput(definition);
-      const inputSchema = integrationToolJsonSchema(definition);
-      const manifestTool = manifest.tools.find(({ name }) => name === definition.name)!;
-      if (
-        typeof definition.description !== "string" ||
-        !definition.description.trim() ||
-        typeof definition.readOnly !== "boolean" ||
-        typeof definition.openWorld !== "boolean" ||
-        (definition.destructive !== undefined && typeof definition.destructive !== "boolean") ||
-        (definition.idempotent !== undefined && typeof definition.idempotent !== "boolean") ||
-        inputSchema.type !== "object"
-      ) {
-        throw new Error(`Integration tool ${definition.name} has an invalid provider contract.`);
-      }
-      if ((manifestTool.effect !== "write") !== definition.readOnly) {
-        throw new Error(
-          `Integration tool ${definition.name} effect does not match its provider safety contract.`,
-        );
-      }
+    for (const definition of provider?.tools ?? []) {
       for (const existing of this.#catalog.values()) {
         if (existing.provider?.tools.some(({ name }) => name === definition.name)) {
           throw new Error(`Integration tool ${definition.name} is already registered.`);
@@ -1815,7 +1755,7 @@ export class RegistryRuntime {
           ...this.#serviceEnvironmentContext(provider),
         });
       })
-      .then(validateProviderStatus);
+      .then((value) => validateProviderStatus(value, provider.tools));
     this.#activeStatusWork.add(statusWork);
     const attempt: ProviderStatusAttempt = {
       controller,
@@ -2124,6 +2064,9 @@ export class RegistryRuntime {
     const catalogCurrent = installed?.version === manifest.version;
     const provider = this.#catalog.get(manifest.id)?.provider;
     const providerSettling = provider ? this.#activeProviderLifecycleWork.has(provider) : false;
+    // A failed status check is not evidence that a withdrawn operation was restored.
+    const lastTools =
+      providerStatus.state === "error" ? this.#summaries.get(manifest.id)?.tools : undefined;
     const available = (capability: string) =>
       Boolean(
         installed &&
@@ -2155,14 +2098,21 @@ export class RegistryRuntime {
         granted: providerStatus.grantedCapabilities.includes(capability.id),
         available: available(capability.id),
       })),
-      tools: manifest.tools.map((tool) => ({
-        name: tool.name,
-        displayName: tool.displayName,
-        description: tool.description,
-        capabilities: dependencyCapabilityIds(tool),
-        effect: tool.effect,
-        available: dependencyCapabilityIds(tool).some(available),
-      })),
+      tools: manifest.tools.map((tool) => {
+        const capabilities = dependencyCapabilityIds(tool);
+        const unavailableReason =
+          providerStatus.unavailableTools?.[tool.name] ??
+          lastTools?.find((previous) => previous.name === tool.name)?.unavailableReason;
+        return {
+          name: tool.name,
+          displayName: tool.displayName,
+          description: tool.description,
+          capabilities,
+          effect: tool.effect,
+          available: !unavailableReason && capabilities.some(available),
+          ...(unavailableReason ? { unavailableReason } : {}),
+        };
+      }),
       skills: manifest.skills.map((skill) => ({
         name: skill.name,
         description: skill.description,
@@ -2471,6 +2421,33 @@ export class RegistryRuntime {
   }
 
   /**
+   * True when a tool is available now or only transiently unavailable (`connection_changing`)
+   * while its capability was already granted on the last confirmed connection. Keeps ungranted
+   * or disconnected tools hidden from MCP disclosure during a refresh or write on the provider.
+   */
+  isToolDisclosableSync(name: string): boolean {
+    const availability = this.toolAvailabilitySync(name);
+    if (availability.available) return true;
+    if (availability.reason !== "connection_changing") return false;
+    const integration = [...this.#catalog.values()].find(({ manifest }) =>
+      manifest.tools.some((candidate) => candidate.name === name),
+    );
+    const tool = integration?.manifest.tools.find((candidate) => candidate.name === name);
+    if (!integration || !tool) return false;
+    const { manifest } = integration;
+    const installed = ownRecordValue(this.#state.installed, manifest.id);
+    if (persistedToolUnavailability(manifest, tool, installed)) return false;
+    const summary = this.#summaries.get(manifest.id);
+    if (!summary || summary.connectionState !== "connected") return false;
+    if (summary.tools.find((candidate) => candidate.name === name)?.unavailableReason) return false;
+    const selected = selectedCapabilityIds(manifest, installed);
+    const granted = new Set(
+      summary.capabilities.filter((capability) => capability.granted).map(({ id }) => id),
+    );
+    return dependencyCapabilityIds(tool).some((id) => selected.has(id) && granted.has(id));
+  }
+
+  /**
    * Explains whether a tool can be called right now. Availability itself is exactly the cached
    * gate `isToolAvailableSync` has always applied; the reason only describes a refusal.
    */
@@ -2520,6 +2497,15 @@ export class RegistryRuntime {
     );
     if (settling) return changing;
     const summary = this.#summaries.get(manifest.id);
+    const restriction = summary?.tools.find(
+      (candidate) => candidate.name === name,
+    )?.unavailableReason;
+    if (restriction && summary?.connectionState === "error") {
+      return unavailable(
+        restriction,
+        `${manifest.name} could not confirm tool availability. Try again shortly.`,
+      );
+    }
     if (!summary || summary.connectionState !== "connected") {
       return unavailable(
         "not_connected",
@@ -2535,6 +2521,8 @@ export class RegistryRuntime {
         `the ${capabilityNames(manifest, selectedToolCapabilities)} capability is enabled but not granted. Reconnect ${manifest.name} in ${PLUGIN_SETTINGS} to authorize it.`,
       );
     }
+    if (restriction)
+      return unavailable(restriction, toolRestrictionDetail(manifest.name, restriction));
     // Entitled by every durable check, so the cached summary is behind: it was sampled while the
     // provider was settling or before a durable change, and its refresh has not landed yet.
     return changing;
@@ -2551,7 +2539,12 @@ export class RegistryRuntime {
     options: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
   ): Promise<IntegrationToolAvailability> {
     const initial = this.toolAvailabilitySync(name);
-    if (initial.available || initial.reason !== "connection_changing") return initial;
+    if (initial.available) return initial;
+    if (initial.reason === "paused" || initial.reason === "not_offered") {
+      await this.refreshServiceRestrictions({ ...options, name });
+      return this.toolAvailabilitySync(name);
+    }
+    if (initial.reason !== "connection_changing") return initial;
     const integration = [...this.#catalog.values()].find(({ manifest }) =>
       manifest.tools.some((candidate) => candidate.name === name),
     );
@@ -2654,6 +2647,53 @@ export class RegistryRuntime {
 
   toolDefinitions(): ReadonlyArray<IntegrationProviderTool> {
     return [...this.#catalog.values()].flatMap(({ provider }) => provider?.tools ?? []);
+  }
+
+  /** Recheck only providers with a cached withdrawal. Share a single sample across concurrent
+   * retries and searches, and leave the previous restriction in force if the wait times out. */
+  async refreshServiceRestrictions(options: {
+    readonly name?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  }): Promise<void> {
+    if (this.#closing) return;
+    const restricted = [...this.#summaries.values()].filter(
+      (summary) =>
+        summary.enabled &&
+        summary.tools.some(
+          (tool) =>
+            tool.unavailableReason && (options.name === undefined || tool.name === options.name),
+        ),
+    );
+    if (!restricted.length) return;
+    const deadline = AbortSignal.timeout(options.timeoutMs ?? this.#providerStatusTimeoutMs);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    const samples = restricted.map((summary) =>
+      this.#serializeIntegration(summary.id, async () => {
+        if (signal.aborted || this.#closing || this.#isRevoking(summary.id)) return;
+        if (this.#summaries.get(summary.id) !== summary) return;
+        const integration = this.#catalog.get(summary.id);
+        if (!integration?.provider || this.#activeProviderLifecycleWork.has(integration.provider))
+          return;
+        await this.#summarize(integration);
+      }),
+    );
+    try {
+      await awaitWithSignal(Promise.all(samples), signal);
+    } catch (error) {
+      if (!deadline.aborted || options.signal?.aborted) throw error;
+    }
+  }
+
+  /** Service restrictions remain relevant to discovery even when a permission check fails first. */
+  getServiceRestrictedToolNamesSync(): ReadonlySet<string> {
+    const names = new Set<string>();
+    for (const summary of this.#summaries.values()) {
+      for (const tool of summary.tools) {
+        if (tool.unavailableReason) names.add(tool.name);
+      }
+    }
+    return names;
   }
 
   getAvailableToolDefinitionsSync(): ReadonlyArray<IntegrationProviderTool> {
@@ -3621,6 +3661,15 @@ export class RegistryRuntime {
           );
         }
         const status = await this.#providerStatus(provider, signal);
+        // Preparation can discover changes to other tools while refreshing a remote session.
+        const cached = this.#summaries.get(manifest.id);
+        if (
+          cached?.tools.some(
+            (item) => item.unavailableReason !== status.unavailableTools?.[item.name],
+          )
+        ) {
+          this.#refreshSummaryAfterProviderSettlement(this.#package(manifest.id), provider);
+        }
         this.#activeInvocationGrantedCapabilities.set(
           controller,
           new Set(status.grantedCapabilities),
@@ -3647,6 +3696,13 @@ export class RegistryRuntime {
           throw operationError(
             "capability_required",
             `${tool.displayName} requires enabled access to ${toolCapabilities.join(" or ")}.`,
+          );
+        }
+        const restriction = status.unavailableTools?.[name];
+        if (restriction) {
+          throw operationError(
+            "operation_failed",
+            toolRestrictionDetail(manifest.name, restriction),
           );
         }
         const definition = provider.tools.find((candidate) => candidate.name === name);

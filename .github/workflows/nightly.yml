@@ -132,11 +132,11 @@ jobs:
           node-version-file: package.json
           cache: true
           run-install: true
-      - name: Prepare pinned managed plugin composition
+      - name: Prepare Nightly managed plugin composition
         shell: bash
         run: |-
           set -euo pipefail
-          node .github/scripts/prepare-managed-plugins.cjs --production --nightly
+          node .github/scripts/prepare-managed-plugins.cjs --production --nightly --follow-ref
       - name: Upload exact pinned composition before provider execution
         uses: actions/upload-artifact@v7
         with:
@@ -231,7 +231,7 @@ jobs:
           set -euo pipefail
           node scripts/update-release-package-versions.ts "$RELEASE_VERSION"
           vp run --filter t3 build
-          VP_NODE_VERSION=26.12.1 node apps/server/scripts/cli.ts build-exe --verbose
+          VP_NODE_VERSION=26.13.1 node apps/server/scripts/cli.ts build-exe --verbose
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
           mkdir -p cli-resource-monitor/linux-x64
           cp native/resource-monitor/target/release/t3-resource-monitor cli-resource-monitor/linux-x64/
@@ -327,22 +327,6 @@ jobs:
         with:
           name: wsl-runtime-x64
           path: wsl-runtime
-      - name: Install Spectre-mitigated MSVC libs
-        if: matrix.platform == 'win'
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $installPath = & $vswhere -products * -latest -property installationPath
-          $setupExe = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
-          $proc = Start-Process -FilePath $setupExe `
-            -ArgumentList "modify", "--installPath", "`"$installPath`"", "--add", `
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64.Spectre", "--quiet", "--norestart" `
-            -Wait -PassThru -NoNewWindow
-          if ($null -eq $proc -or $proc.ExitCode -ne 0) {
-            $code = if ($null -ne $proc) { $proc.ExitCode } else { 1 }
-            Write-Error "Visual Studio Installer failed with exit code $code"
-            exit $code
-          }
       - name: Sign in to Azure with GitHub OIDC
         uses: azure/login@935127ca5bb3c4b02c9c2c10060028383878f33f # v3
         with:
@@ -513,13 +497,26 @@ jobs:
           path: release-publish/*
           if-no-files-found: error
           retention-days: 3
+  linux:
+    needs: [preflight, validate_managed_plugins]
+    if: needs.preflight.outputs.build == 'true'
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      ref: ${{ needs.preflight.outputs.ref }}
+      version: ${{ needs.preflight.outputs.version }}
+      nightly: true
+    secrets:
+      plugin_configuration: ${{ secrets.NIGHTLY_PLUGIN_CONFIGURATION_JSON }}
+      api_base_url: ${{ secrets.NIGHTLY_UCSD_AI_BASE_URL }}
+
   mac:
     name: Build signed macOS nightly
     needs:
       - preflight
       - validate_managed_plugins
     if: needs.preflight.outputs.build == 'true'
-    runs-on: macos-15
+    # The packaged Apple Speech helper needs the macOS 26 SDK (Xcode 26+).
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Checkout exact source
@@ -668,13 +665,15 @@ jobs:
       nightly_tag: ${{ needs.preflight.outputs.tag }}
       source_sha: ${{ needs.preflight.outputs.ref }}
   verify:
-    name: Verify both nightly artifact sets
+    name: Verify all desktop nightly artifacts
     needs:
       - preflight
       - quality
       - build
       - mac
+      - linux
       - test
+      - test_web
       - test_server
     if: needs.preflight.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -706,24 +705,60 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   test:
-    name: Test non-server packages
+    name: ${{ matrix.name }}
     needs:
       - preflight
     if: needs.preflight.outputs.build == 'true'
     runs-on: ubuntu-24.04
     # Include browser/native setup and the expanded workspace suite, as CI does.
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Test non-server packages
+            suite: packages
+          - name: Test mobile shard 1
+            suite: mobile
+            shard: 1/2
+          - name: Test mobile shard 2
+            suite: mobile
+            shard: 2/2
     steps:
       - *a2
       - *a3
       - name: Ensure Electron
+        if: matrix.suite == 'packages'
         run: vp run --filter @t3tools/desktop ensure:electron
       - name: Install browser secret helper build libraries
+        if: matrix.suite == 'packages'
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
+      - name: Test
+        if: matrix.suite == 'packages'
+        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile' test
+      - name: Test Mobile
+        if: matrix.suite == 'mobile'
+        run: vp run --filter @t3tools/mobile test --shard ${{ matrix.shard }}
+  # Run browser tests separately, as in PR CI. Sharing a runner with the other
+  # packages can cause both the browser and SSH launcher tests to time out.
+  test_web:
+    name: Test web shard ${{ matrix.shard }}
+    needs:
+      - preflight
+    if: needs.preflight.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - *a2
+      - *a3
       - name: Install Chromium for web browser tests
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' test
+        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
   test_server:
     name: Test server shard ${{ matrix.shard }}
     needs:
@@ -735,10 +770,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          - 1
-          - 2
-          - 3
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - *a2
       - *a3
@@ -758,10 +790,12 @@ jobs:
       - build_wsl_runtime
       - build
       - mac
+      - linux
       - publish
       - mobile_testflight
       - verify
       - test
+      - test_web
       - test_server
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-24.04
