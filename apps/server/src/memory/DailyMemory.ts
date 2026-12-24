@@ -61,10 +61,12 @@ import {
   removeGeneratedFile,
   removeMemorySkill,
   renderMemorySkill,
+  sha256Bytes,
   writeGeneratedFile,
   writePartialProgress,
   writeSummaryProgress,
 } from "./memoryVault.ts";
+import { syncStateStore } from "./sync/memorySyncState.ts";
 
 const MAX_CATCH_UP_DAYS = 7;
 const CHECK_INTERVAL = Duration.hours(1);
@@ -333,11 +335,30 @@ const planInboxMoves = Effect.fn("memory.planInboxMoves")(function* (
   return moves;
 });
 
-const applyInboxMoves = Effect.fn("memory.applyInboxMoves")(function* (
+export const applyInboxMoves = Effect.fn("memory.applyInboxMoves")(function* (
   moves: ReadonlyArray<InboxMove>,
+  vault: GeneralVaultPaths,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  if (moves.length === 0) return;
+  const { readState, writeState } = syncStateStore(fs, path, vault.root);
+  const state = yield* readState;
+  if (state) {
+    // An edit can happen after the last upload. Record its destination before
+    // renaming so a crash cannot turn the move into an apparent lost note.
+    let changed = false;
+    for (const move of moves) {
+      const source = path.relative(vault.root, move.from).split(path.sep).join("/");
+      if (!state.synced[source] && !state.pendingUploads[source]) continue;
+      state.inboxMoves[source] = {
+        path: move.link + ".md",
+        sha256: sha256Bytes(yield* fs.readFile(move.from)),
+      };
+      changed = true;
+    }
+    if (changed) yield* writeState(state);
+  }
   for (const move of moves) {
     yield* fs.makeDirectory(path.dirname(move.to), { recursive: true });
     yield* fs.rename(move.from, move.to);
@@ -638,7 +659,7 @@ export const make = Effect.gen(function* () {
       }),
     );
     // Moved only after the note that links them is safely written.
-    yield* provide(applyInboxMoves(inboxMoves));
+    yield* provide(applyInboxMoves(inboxMoves, vault));
 
     // The model is given the resolved note names, so match them exactly.
     const recentByNoteName = new Map(

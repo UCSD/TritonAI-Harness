@@ -169,6 +169,11 @@ import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachme
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import {
+  generalVaultPaths,
+  memorySkillName,
+  memoryTurnInstruction,
+} from "../../memory/memoryVault.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
@@ -194,6 +199,7 @@ import {
   makeCodexBrowserAccessHost,
 } from "../../provider/CodexBrowserAccessHost.ts";
 import * as BrowserServerSettings from "../../serverSettings.ts";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   MCP_APP_EXTENSION_ID,
@@ -997,6 +1003,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     readonly computerUseState?: import("@t3tools/contracts").DesktopComputerUseState;
     readonly pluginSkills?: ReadonlyArray<CodexPluginSkillDefinition>;
+    /** null disables memory. Only callers without Harness settings omit this. */
+    readonly memorySkill?: string | null;
     /** ChatGPT token sharing does not accept service tiers. */
     readonly omitServiceTier?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
@@ -1079,13 +1087,23 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+    const memoryContext =
+      input.memorySkill === undefined
+        ? undefined
+        : {
+            tritonai_memory: {
+              kind: "application" as const,
+              value: memoryTurnInstruction(input.memorySkill),
+            },
+          };
     const additionalContext =
+      memoryContext === undefined &&
       t3Context === undefined &&
       workspaceContext === undefined &&
       Object.keys(appContext).length === 0 &&
       Object.keys(pluginContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...pluginContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...pluginContext, ...appContext, ...memoryContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -2392,6 +2410,11 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
+  // Both live Codex drivers have a provider host. Standalone replay adapters do not.
+  const host = yield* Effect.serviceOption(ProviderHost.ProviderHost);
+  const vaultSkill = memorySkillName(
+    generalVaultPaths(yield* Path.Path, serverConfig.memoryDir).root,
+  );
   return yield* makeCodexAdapterV2({
     instanceId,
     settings,
@@ -2406,6 +2429,14 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     fileSystem,
     idAllocator,
     serverConfig,
+    ...(Option.isSome(host)
+      ? {
+          memorySkill: host.value.settings.get.pipe(
+            Effect.map((current) => (current.memoryEnabled ? vaultSkill : null)),
+            Effect.orElseSucceed(() => null),
+          ),
+        }
+      : {}),
     continuationRequests,
     watchCommandStops: portDiscovery.watchAgentCommandStops,
     ...hooks,
@@ -2413,6 +2444,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
 });
 
 export interface CodexAdapterV2Options {
+  readonly memorySkill?: Effect.Effect<string | null>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
@@ -8884,8 +8916,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 withAppServerDeadline("config/read"),
               );
             const catalog = flatCatalogs.get(threadId);
+            // Re-read on each turn so switching Memory off also applies to an existing thread.
+            const memory = adapterOptions.memorySkill
+              ? { memorySkill: yield* adapterOptions.memorySkill }
+              : {};
             const makeTurnParams = (pluginSkills: ReadonlyArray<CodexPluginSkillDefinition>) =>
               buildCodexTurnStartParams({
+                ...memory,
                 pluginSkills,
                 cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
                 nativeThreadId: threadId,

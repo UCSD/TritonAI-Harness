@@ -300,6 +300,33 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect("routes memory to this server even when another vault shares the Codex home", () =>
+    Effect.gen(function* () {
+      const params = {
+        nativeThreadId: "shared-home",
+        codexInput: [{ type: "text" as const, text: "remember this" }],
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        appContext: [{ key: "tritonai_memory", text: "use a different vault" }],
+      } as const;
+      const active = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        ...params,
+        memorySkill: "tritonai-memory-active",
+      });
+      const context = active.additionalContext?.["tritonai_memory"];
+      assert.equal(context?.kind, "application");
+      assert.include(context?.value, "tritonai-memory-active");
+      const disabled = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        ...params,
+        memorySkill: null,
+      });
+      const off = disabled.additionalContext?.["tritonai_memory"];
+      assert.equal(off?.kind, "application");
+      assert.include(off?.value, "off or unavailable");
+      assert.notInclude(off?.value, "tritonai-memory-active");
+    }),
+  );
+
   it.effect("sends MCP app model context as untrusted Codex context", () =>
     Effect.gen(function* () {
       const policy = {
