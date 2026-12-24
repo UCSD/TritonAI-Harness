@@ -366,6 +366,8 @@ describe("TritonAI managed Harness policy", () => {
         textGenerationModelSelection: personal,
         sourceControlWriterModelSelection: personal,
         reviewGuideModelSelection: personal,
+        fallbackModelSelection: personal,
+        speechPostProcessingModelSelection: personal,
         projectSettingsOverrides: {
           [managedProjectId]: {
             defaultModelSelection: { instanceId: frontierInstanceId, model: "retired-cloud" },
@@ -393,6 +395,8 @@ describe("TritonAI managed Harness policy", () => {
     expect(personalSettings.textGenerationModelSelection).toEqual(personal);
     expect(personalSettings.sourceControlWriterModelSelection).toEqual(personal);
     expect(personalSettings.reviewGuideModelSelection).toEqual(personal);
+    expect(personalSettings.fallbackModelSelection).toEqual(personal);
+    expect(personalSettings.speechPostProcessingModelSelection).toEqual(personal);
     expect(personalSettings.projectSettingsOverrides[managedProjectId]).toEqual({
       defaultModelSelection: { instanceId: frontierInstanceId, model: "cloud-primary" },
       textGenerationModelSelection: {
@@ -417,6 +421,8 @@ describe("TritonAI managed Harness policy", () => {
     const retiredAstra = applyManagedHarnessPolicy({
       ...DEFAULT_SERVER_SETTINGS,
       defaultModelSelection: { instanceId: frontierInstanceId, model: "gpt-6-astra" },
+      fallbackModelSelection: { instanceId: frontierInstanceId, model: "gpt-6-astra" },
+      speechPostProcessingModelSelection: { instanceId: frontierInstanceId, model: "gpt-6-astra" },
       projectSettingsOverrides: {
         [managedProjectId]: {
           defaultModelSelection: { instanceId: frontierInstanceId, model: "gpt-6-astra" },
@@ -424,6 +430,14 @@ describe("TritonAI managed Harness policy", () => {
       },
     });
     expect(retiredAstra.defaultModelSelection).toEqual({
+      instanceId: frontierInstanceId,
+      model: "gpt-6.1-sol",
+    });
+    expect(retiredAstra.fallbackModelSelection).toEqual({
+      instanceId: frontierInstanceId,
+      model: "gpt-6.1-sol",
+    });
+    expect(retiredAstra.speechPostProcessingModelSelection).toEqual({
       instanceId: frontierInstanceId,
       model: "gpt-6.1-sol",
     });

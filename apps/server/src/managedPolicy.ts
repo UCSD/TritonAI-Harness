@@ -511,6 +511,12 @@ export function applyManagedHarnessPolicy(
     defaultModelSelection: persisted.defaultModelSelection
       ? resolvePersistedSelection(persisted.defaultModelSelection)
       : null,
+    fallbackModelSelection: persisted.fallbackModelSelection
+      ? resolvePersistedSelection(persisted.fallbackModelSelection)
+      : null,
+    speechPostProcessingModelSelection: persisted.speechPostProcessingModelSelection
+      ? resolvePersistedSelection(persisted.speechPostProcessingModelSelection)
+      : null,
     projectSettingsOverrides,
   };
 }
