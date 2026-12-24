@@ -70,16 +70,22 @@ const cleanUpCloudAccount = async (
   accountId: string | null,
   wasActive: boolean,
 ) => {
+  // Capture the departing account's cleanup token immediately so a subsequent sign-in or
+  // environment-removal error cannot drop push unregistration.
+  const capturedCleanupToken =
+    wasActive && source.readCleanupRelayToken
+      ? await source.readCleanupRelayToken(accountId).catch(() => null)
+      : null;
+  const readUnregisterToken = source.readCleanupRelayToken
+    ? () => Promise.resolve(capturedCleanupToken)
+    : source.readRelayToken;
+
   // Drain any in-flight auto-link registration before snapshotting and removing environments.
   await stopConnectAutoLink();
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,
   });
-  if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
-  const readUnregisterToken = source.readCleanupRelayToken
-    ? () => source.readCleanupRelayToken!(accountId)
-    : source.readRelayToken;
   const results = await Promise.all([
     settleAsyncResult(() =>
       runtime.runPromiseExit(
@@ -99,6 +105,7 @@ const cleanUpCloudAccount = async (
   for (const result of results) {
     reportAtomCommandResult(result, { label: "cloud account cleanup" });
   }
+  if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
 };
 
 export const cloudAccountService = createCloudAccountService<MobileCloudAccountSource>({

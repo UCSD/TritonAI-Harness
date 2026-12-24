@@ -124,7 +124,7 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
   let account: StoredAccount | null = null;
   let pending: PendingLogin | null = null;
   let relayToken: AccountRelayToken | null = null;
-  let departingCleanupToken: { readonly accountId: string; readonly token: string } | null = null;
+  const departingCleanupTokens = new Map<string, string>();
   // Bumped whenever the account changes hands, so late responses for the old one are dropped.
   let generation = 0;
   let restoring: Promise<void> | null = null;
@@ -337,6 +337,7 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
       // The next token read learns the id again if this write is lost.
       void save(account).catch(() => undefined);
     }
+    departingCleanupTokens.delete(minted.sub);
     if (state.relaySubject !== minted.sub || state.error !== null) {
       publish({ relaySubject: minted.sub, error: null });
     }
@@ -428,7 +429,6 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
         await revoke(credential);
         return;
       }
-      departingCleanupToken = null;
       pending = null;
       account = next;
       deps.closeBrowser();
@@ -511,14 +511,22 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
     const current = account;
     const credential = current?.credential;
     const departingAccountId = current?.relaySubject ?? null;
-    // Capture a relay token for the departing account before clearing it, so push
-    // notification unregistration can authenticate as the account that just signed out.
+    // Capture a relay token for the departing account without mutating session state so a
+    // storage-removal failure never leaves the UI falsely signed out.
     let cleanupToken: string | null = null;
     if (departingAccountId !== null) {
       if (relayToken && relayToken.expiresAt > nowSeconds()) {
         cleanupToken = relayToken.token;
-      } else {
-        cleanupToken = await mint().catch(() => null);
+      } else if (credential && credential.expiresAt > nowSeconds()) {
+        cleanupToken = await post("/v1/connect/relay-token", { token: credential.accessToken })
+          .then((response) => {
+            if (response.status !== 200) return null;
+            const minted = parseResponse(decodeRelayToken, response.body);
+            return minted.expiresAt > nowSeconds() && minted.sub === departingAccountId
+              ? minted.token
+              : null;
+          })
+          .catch(() => null);
       }
     }
     try {
@@ -529,10 +537,9 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
       });
       return;
     }
-    departingCleanupToken =
-      departingAccountId !== null && cleanupToken !== null
-        ? { accountId: departingAccountId, token: cleanupToken }
-        : null;
+    if (departingAccountId !== null && cleanupToken !== null) {
+      departingCleanupTokens.set(departingAccountId, cleanupToken);
+    }
     generation += 1;
     account = null;
     pending = null;
@@ -548,16 +555,12 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
   };
 
   const consumeCleanupRelayToken = async (accountId: string | null): Promise<string | null> => {
-    if (
-      accountId !== null &&
-      departingCleanupToken !== null &&
-      departingCleanupToken.accountId === accountId
-    ) {
-      const { token } = departingCleanupToken;
-      departingCleanupToken = null;
-      return token;
+    if (accountId === null) return null;
+    const token = departingCleanupTokens.get(accountId) ?? null;
+    if (token !== null) {
+      departingCleanupTokens.delete(accountId);
     }
-    return null;
+    return token;
   };
 
   /** Catches up after the app was suspended: timers do not run in the background. */
