@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
@@ -277,6 +278,7 @@ function ProjectDetail({
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
+  const developerMode = useDeveloperMode();
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
@@ -692,9 +694,13 @@ function ProjectDetail({
           ) : null}
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
-        <ProjectActionsSettings />
-        <ProjectRepositoriesSettings members={group.memberProjects} />
-        <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+        {developerMode ? (
+          <>
+            <ProjectActionsSettings />
+            <ProjectRepositoriesSettings members={group.memberProjects} />
+            <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+          </>
+        ) : null}
         {checkoutChoices}
         <SettingsSection title={gt("Danger")}>
           <SettingsRow

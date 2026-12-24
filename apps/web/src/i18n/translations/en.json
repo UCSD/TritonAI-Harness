@@ -188,6 +188,7 @@
   "81f613bb68d85bb7": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "07b56c0c12bd2de1": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "8c2d901183b4e219": "Paste the secret",
+  "901e31add5842c65": "Approved",
   "610aea624f895a78": "Saved securely and kept private",
   "329b7854b7e0546e": "Use a 1Password reference like {example}.",
   "d68b539295c009d3": "{count, plural, one {Delegated {count} task} other {Delegated {count} tasks}}",
@@ -226,6 +227,10 @@
   "160e547dde9acd47": "{count, plural, one {Tried to read {count} pending question request} other {Tried to read {count} pending question requests}}",
   "e3d1cdf864354683": "{count, plural, one {Answered {count} pending question request} other {Answered {count} pending question requests}}",
   "17f78424a768a8d5": "{count, plural, one {Tried to answer {count} pending question request} other {Tried to answer {count} pending question requests}}",
+  "0d2b29866f0f94ea": "{count, plural, one {Listed saved secrets {count} time} other {Listed saved secrets {count} times}}",
+  "cddf8191ef105fb5": "{count, plural, one {Tried to list saved secrets {count} time} other {Tried to list saved secrets {count} times}}",
+  "4e52ec9f07a9b442": "{count, plural, one {Made {count} request with a saved secret} other {Made {count} requests with a saved secret}}",
+  "db52200c0471cc32": "{count, plural, one {Tried {count} request with a saved secret} other {Tried {count} requests with a saved secret}}",
   "7265a10d823ae08f": "{count, plural, one {Asked for {count} secret} other {Asked for {count} secrets}}",
   "bd4141e4464734ae": "{count, plural, one {Tried to ask for {count} secret} other {Tried to ask for {count} secrets}}",
   "3685ecb8634fe00c": "{count, plural, one {Handed off to {count} worktree} other {Handed off to {count} worktrees}}",
@@ -1016,6 +1021,8 @@
   "ad8172e048016a67": "{status, select, inProgress {Updating a scheduled task} completed {Updated a scheduled task} failed {Failed to update a scheduled task} declined {Declined to update a scheduled task} stopped {Stopped updating a scheduled task} other {Updating a scheduled task}}",
   "3983da99adfa059f": "{status, select, inProgress {Deleting a scheduled task} completed {Requested deletion of a scheduled task} failed {Failed to delete a scheduled task} declined {Declined to delete a scheduled task} stopped {Stopped deleting a scheduled task} other {Deleting a scheduled task}}",
   "2e5bcbeed3f7c7d5": "{status, select, inProgress {Asking for a secret} completed {Asked for a secret} failed {Failed to ask for a secret} declined {Declined to ask for a secret} stopped {Stopped asking for a secret} other {Asking for a secret}}",
+  "a6f103e30ae9031a": "{status, select, inProgress {Listing saved secrets} completed {Listed saved secrets} failed {Failed to list saved secrets} declined {Declined to list saved secrets} stopped {Stopped listing saved secrets} other {Listing saved secrets}}",
+  "a4829d5c11a11319": "{status, select, inProgress {Using a saved secret} completed {Used a saved secret} failed {Failed to use a saved secret} declined {Declined to use a saved secret} stopped {Stopped using a saved secret} other {Using a saved secret}}",
   "a757271eccdd18e9": "{status, select, inProgress {Creating TritonAI threads} completed {Created TritonAI threads} failed {Failed to create TritonAI threads} declined {Declined to create TritonAI threads} stopped {Stopped creating TritonAI threads} other {Creating TritonAI threads}}",
   "7bb1dab8df0cff1d": "{status, select, inProgress {Starting a TritonAI thread} completed {Started a TritonAI thread} failed {Failed to start a TritonAI thread} declined {Declined to start a TritonAI thread} stopped {Stopped starting a TritonAI thread} other {Starting a TritonAI thread}}",
   "4da52c1fe2d5534d": "{status, select, inProgress {Listing TritonAI threads} completed {Listed TritonAI threads} failed {Failed to list TritonAI threads} declined {Declined to list TritonAI threads} stopped {Stopped listing TritonAI threads} other {Listing TritonAI threads}}",
@@ -4175,7 +4182,15 @@
   "668011706b04e43c": "Update this environment's {product} server to browse pull requests.",
   "5e7157db126f1641": "Issues unavailable",
   "5f0cc5bcf80945ff": "Update this environment's {product} server to browse issues.",
+  "600ec35aabcfeb4a": "Send {name} to this address?",
+  "b3c4915677e0adca": "The main thread and all its active local subagents can read {path} with different query parameters. Writes always ask.",
+  "308cc9fd8256365e": "An authorized user must review this request.",
+  "2130e868ea04ad87": "This request expired or could not be reviewed.",
   "6435447ce7656f13": "Show {label}",
+  "2063d99aee5230d0": "Allow reads for 4 hours",
+  "9dc182f79ccad771": "Allow reads across the thread",
+  "65947ad9a6cae20d": "Allow once",
+  "a4041294c608e5de": "Review request",
   "993dcd04611f9571": "Save securely",
   "ccbe48efc8e30c52": "Delete side chat \"{title}\"?",
   "3a859b690f41e899": "This permanently clears its conversation history.",
@@ -4994,7 +5009,7 @@
   "9680c7179d324807": "Computer use · Ready",
   "eca74ee5a533719a": "Add what you want to do after {command}, for example: open Notes and create a note.",
   "32dd106a93879a97": "Could not check computer use",
-  "ba6f062665a28f75": "Open Settings > Maintenance to check permissions.",
+  "ea03b3fb00099e48": "Open Settings > General to check permissions.",
   "170ab9bcffd26887": "Start a Codex thread first",
   "c9852e2500018a3c": "Send a message before you submit feedback.",
   "837c3082352db701": "Choose a project first",
@@ -8427,6 +8442,15 @@
     },
     ". Approve only if the device in front of you shows this code."
   ],
+  "3cea955610a45dbd": [
+    "Harness sends the secret in the ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " header."
+  ],
   "7c5eb60743d53f71": "Deny",
   "0ecf3435b0434d1b": [
     "Trusted since",
@@ -9494,6 +9518,9 @@
   "9268a10862868fe5": "Replay panel animation preview",
   "5e18f0df7636f315": "Clipboard API is unavailable while copying the device code.",
   "8c9399ee0458153d": "Failed to copy the device code to the clipboard.",
+  "c8721d008e2342a3": "Makes changes",
+  "00a6d27366c85af8": "Paused until the plugin is updated",
+  "2730c8a5a3f15a73": "Not offered on this connection",
   "1c16849175c9fdd3": "Send {signal}",
   "3e2c2cacab23110c": [
     "Send ",
@@ -10171,6 +10198,27 @@
   ],
   "080160002915c666": "Require approval for new devices",
   "73dd0f86f5363431": "The device has to be approved here before it can connect again.",
+  "d88b62f44cc5ac66": "Multiline secret ready",
+  "318462ac645e7a7d": "Use at most 65,536 characters.",
+  "f0526cefc81d5a97": "Leave blank to keep the current secret. Saving revokes approvals.",
+  "43afccdedcdfd888": "Type a value or paste multiple lines.",
+  "da49b8271b9dffa0": "Delete",
+  "2a3fb5d7391611a6": "Add secret",
+  "770737dc693fe852": "Secrets are encrypted here. Agents can see their names. You approve where each secret is used.",
+  "2bc3819674e31891": "Configured",
+  "559b15d555ad4105": "Revoke approvals",
+  "aba29e77e52bca46": "Delete",
+  "bfdd51ee1998c66d": [
+    "Remove ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " and cancel all approvals for it? This cannot be undone."
+  ],
+  "590d247e73671fe9": "Choose a name agents can recognize. Keep private information in the secret field.",
+  "4f113bb0bc732b3d": "Clear",
   "6c7762bd72cea808": "Reconnecting: {error}",
   "6cced6a88a19f1f2": "Reconnecting",
   "8cbb63fdff9fde72": "Connection failed: {error}",
@@ -10345,6 +10393,18 @@
   "d2eb8c8788659b41": "Header",
   "1971a6feb62352ca": "Prefix",
   "e9a3c5489591db26": "Encoding",
+  "45e8b44c8b7367c2": "Approvals revoked.",
+  "03f8cd928e0ab909": "Could not update secrets. Check your access and try again.",
+  "4f05dbb10a706d87": "Could not load saved secrets. Try refreshing.",
+  "a532ad88ec7faac3": "Select an environment to manage its secrets.",
+  "fa8671fb4e0d187c": "Managing secrets requires provider and settings access.",
+  "66cc21ee8f39f1f2": "Loading secrets…",
+  "eb4eb5fa7dd86a69": "No saved secrets",
+  "d27e828b2347e4c0": "Delete secret?",
+  "213d41e27bb5d923": "Edit secret",
+  "57ae1e652f020029": "Add secret",
+  "010d6772b1a63e89": "Campus reports",
+  "cf48c3e34676b145": "Replace secret",
   "743a7f2b5a9630e5": "Secret",
   "8b023484be3a3b1c": "Unchanged",
   "c2c1eb12ddf8465a": "Shared secret",
@@ -10439,6 +10499,21 @@
   "1c9374501ee389d3": "Add a 1Password account, then pick it as the source of a provider variable.",
   "382541febe15f472": "Toggle account visibility",
   "40426afd511710f8": "Unsupported provider ({kind})",
+  "55643b5e19734541": [
+    "Update ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " on ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " to save secrets there."
+  ],
   "fa551327f599487c": [
     "Update ",
     {
@@ -12176,6 +12251,8 @@
   "14914b47296ba6b7": "Multiple hosts match this SSH destination. Select the environment to edit its hosts.",
   "e3ec7b94218b8fe7": "Expo Simulators",
   "608db1513cc8c165": "Up to {sessions, plural, one {{sessions} session} other {{sessions} sessions}} at once, each stopped after {maxMinutes} min or {idleMinutes} idle min",
+  "612e26059e316af9": "Some tools are paused",
+  "d5af430565d4a7c7": "The service changed. These tools need a plugin update.",
   "28a4cd11ce51865e": "Custom API endpoint",
   "49c009661b1e91d6": "Checking provider status",
   "9c52dc73cc75980f": "Waiting for the server to report installation and authentication details.",
@@ -12473,6 +12550,8 @@
   "cbf49f84e7f456e5": "Load balancing",
   "6f1a769805a28197": "automatic machine environment resources cpu memory capacity preference weight shared projects",
   "563b1163723f019b": "Pull request sharing",
+  "bf5b96ac1f084f8d": "Saved secrets",
+  "b1255db9a0444f7e": "API key bearer token custom secrets authentication",
   "40c9f6f66a0139ff": "Secret providers",
   "fd4ec272764a2405": "1password vault credentials api key",
   "ff679e74f97044e6": "Add secret provider",
@@ -13376,5 +13455,8 @@
   "c1db85b395bcbdcf": "Harness could not verify this update, so it was not installed. Your threads and settings stay.",
   "c738bf390d7a5062": "Reinstall Harness",
   "a25ef497af7e6835": "Reinstall",
-  "1f4e429b52dc4756": "Harness could not verify this update, so it was not installed. Reinstall from the TritonAI site; your threads and settings stay."
+  "1f4e429b52dc4756": "Harness could not verify this update, so it was not installed. Reinstall from the TritonAI site; your threads and settings stay.",
+  "23b90885b86b75bd": "Developer Mode",
+  "8fe86e427b40498e": "Show Git controls, Issues, Pull Requests, the terminal and developer settings. Agents can still write and run code when this is off.",
+  "6696edb7adb48d77": "git branches terminal source control issues pull requests worktrees diffs devices simulators scripts"
 }

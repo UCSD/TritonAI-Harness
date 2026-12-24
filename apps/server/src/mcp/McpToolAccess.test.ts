@@ -351,12 +351,47 @@ it.effect.each([
     Effect.provide(
       probeServer(
         Layer.mock(ThreadManagement.ThreadManagementService)({
+          agentWrites: new ThreadManagement.AgentThreadWrites(),
           getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
         }),
       ),
     ),
   ),
 );
+
+it.effect("only committed writes mark a turn", () => {
+  const writes = new ThreadManagement.AgentThreadWrites();
+  const write = (threadId?: ThreadId) =>
+    call("writes_threads", supervised, threadId === undefined ? {} : { threadId });
+  return Effect.gen(function* () {
+    expect(yield* write()).toBe("ran");
+    expect(yield* write(supervisedThreadId)).toBe("ran");
+    expect(yield* write(fullAccessThreadId)).toBe("runtime_mode_escalation_denied");
+    expect(writes.since(supervisedThreadId, 0)).toBe(false);
+    expect(writes.since(fullAccessThreadId, 0)).toBe(false);
+    expect(yield* write(planThreadId)).toBe("ran");
+    expect(writes.since(planThreadId, 0)).toBe(false);
+    writes.record(planThreadId, 1);
+    expect(writes.since(planThreadId, 0)).toBe(true);
+    expect(new ThreadManagement.AgentThreadWrites().since(planThreadId, 0)).toBe(false);
+    writes.forget(planThreadId);
+    expect(writes.since(planThreadId, 0)).toBe(false);
+    writes.record(planThreadId, 5);
+    writes.record(planThreadId, 4);
+    expect(writes.since(planThreadId, 5)).toBe(true);
+    expect(writes.since(planThreadId, 6)).toBe(false);
+    expect(writes.since(planThreadId, 0)).toBe(false);
+  }).pipe(
+    Effect.provide(
+      probeServer(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          agentWrites: writes,
+          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+        }),
+      ),
+    ),
+  );
+});
 
 it("refuses a declaration or handlers layer that only wears another's fields", () => {
   const copiedDeclaration = Object.assign(

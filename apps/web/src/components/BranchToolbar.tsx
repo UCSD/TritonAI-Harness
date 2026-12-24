@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -226,7 +227,10 @@ const RunContextSelector = memo(function RunContextSelector({
         ? resolveEnvModeLabel("worktree", m)
         : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
   const isPanel = displayMode === "panel";
-  const workspaceModesLocked = envModeLocked || !offersWorkspaceModes;
+  // Hiding the picker must not change the workspace label or the copy-path target.
+  const developerMode = useDeveloperMode();
+  const showWorkspaceModes = offersWorkspaceModes && developerMode;
+  const workspaceModesLocked = envModeLocked || !showWorkspaceModes;
   const isLocked = envLocked || (workspaceModesLocked && (!isPanel || !showEnvironmentPicker));
   const workspacePath =
     forceNewWorktree || (effectiveEnvMode === "worktree" && !activeWorktreePath)
@@ -426,10 +430,10 @@ const RunContextSelector = memo(function RunContextSelector({
                 </MenuSub>
               ) : null}
             </MenuGroup>
-            {offersWorkspaceModes ? <MenuSeparator /> : null}
+            {showWorkspaceModes ? <MenuSeparator /> : null}
           </>
         ) : null}
-        {offersWorkspaceModes ? (
+        {showWorkspaceModes ? (
           <MenuGroup>
             <MenuGroupLabel>
               <T>Workspace</T>

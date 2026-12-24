@@ -15,6 +15,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -881,6 +882,13 @@ const layerBase: Layer.Layer<
         }),
         (result) =>
           Effect.gen(function* () {
+            // Record committed cross-thread writes before waking the receiving agent.
+            // A rejected command, no-op or replay must leave its current turn alone.
+            const onWrite = (yield* DispatchModeLimit)?.onThreadWrite;
+            if (result.committed && onWrite) {
+              for (const id of new Set(projectedThreadIds(input.events)))
+                onWrite(id, DateTime.toEpochMillis(input.acceptedAt));
+            }
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);

@@ -859,6 +859,47 @@ describe("settings mutation authorization", () => {
   );
 });
 
+it.effect("restricts credential management and approval to authorized client sessions", () =>
+  Effect.gen(function* () {
+    const tags = [WS_METHODS.credentialsManage, WS_METHODS.credentialsReview] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tags)[number]> =>
+          tag !== tags[0] && tag !== tags[1],
+      ),
+    );
+    const handlers = Layer.merge(
+      group.toLayerHandler(WS_METHODS.credentialsManage, () => Effect.succeed([])),
+      group.toLayerHandler(WS_METHODS.credentialsReview, () => Effect.succeed(null)),
+    );
+    const client = (...scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+    const call = {
+      threadId: ThreadId.make("thread"),
+      turnItemId: TurnItemId.make("card"),
+      action: "session" as const,
+    };
+    const ordinary = yield* client(AuthOrchestrationOperateScope, AuthSettingsWriteScope);
+    expect(yield* Effect.flip(ordinary[tags[1]](call))).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* Effect.flip(ordinary[tags[0]]({ action: "list" }))).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    const manager = yield* client(AuthProvidersManageScope);
+    expect(yield* Effect.flip(manager[tags[1]](call))).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* Effect.flip(manager[tags[0]]({ action: "list" }))).toMatchObject({
+      requiredPermission: AuthSettingsWriteScope,
+    });
+    const authorized = yield* client(AuthOrchestrationOperateScope, AuthProvidersManageScope);
+    expect(yield* authorized[tags[1]](call)).toBeNull();
+  }).pipe(Effect.scoped),
+);
+
 it.effect("answering a secret request with a reference needs provider management", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(

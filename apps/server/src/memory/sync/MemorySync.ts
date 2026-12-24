@@ -51,57 +51,14 @@ import {
   type MemorySyncSignInRequired,
   MicrosoftSignIn,
 } from "./microsoftSignIn.ts";
+import { isNotFound, syncStateStore, type SyncState } from "./memorySyncState.ts";
 import { type DriveItem, makeOneDrive, MAX_UPLOAD_BYTES } from "./oneDrive.ts";
 
 const SYNC_INTERVAL = Duration.minutes(5);
 
-const isNotFound = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  "reason" in error &&
-  (error as { readonly reason?: { readonly _tag?: string } }).reason?._tag === "NotFound";
 // Let startup and the first memory pass settle before the first sync.
 const STARTUP_DELAY = Duration.seconds(45);
 
-const CloudItem = Schema.Struct({
-  name: Schema.String,
-  parentId: Schema.String,
-  eTag: Schema.NullOr(Schema.String),
-  folder: Schema.Boolean,
-});
-type CloudItem = typeof CloudItem.Type;
-const SyncState = Schema.Struct({
-  version: Schema.Literal(1),
-  accountId: Schema.String,
-  driveId: Schema.String,
-  rootId: Schema.String,
-  deltaLink: Schema.NullOr(Schema.String),
-  /** Everything below the cloud root, by item id. */
-  items: Schema.Record(Schema.String, CloudItem),
-  /** What the last sync saw on both sides, by vault-relative path. */
-  synced: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      sha256: Schema.String,
-      eTag: Schema.String,
-      ownerId: Schema.optionalKey(Schema.String),
-    }),
-  ),
-  /** Written before uploading, so a restart can recover an unrecorded success. */
-  pendingUploads: Schema.Record(Schema.String, Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
-});
-type SyncState = {
-  -readonly [K in keyof typeof SyncState.Type]: (typeof SyncState.Type)[K] extends Readonly<
-    Record<string, infer V>
-  >
-    ? Record<string, V>
-    : (typeof SyncState.Type)[K];
-};
-const SyncStateJson = Schema.fromJsonString(SyncState);
-const decodeSyncState = Schema.decodeUnknownEffect(SyncStateJson);
-const encodeSyncState = Schema.encodeEffect(SyncStateJson);
 const WrittenFiles = Schema.Struct({ files: Schema.Record(Schema.String, Schema.String) });
 const decodeWrittenFiles = Schema.decodeUnknownEffect(Schema.fromJsonString(WrittenFiles));
 
@@ -154,7 +111,6 @@ export const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const vault = generalVaultPaths(path, config.memoryDir);
-  const stateFile = path.join(vault.root, ".sync", "state.json");
   const segments = cloudFolderSegments(path.basename(config.baseDir));
   const cloudFolder = `OneDrive/${segments.join("/")}`;
   const environmentId = (yield* environment.getDescriptor).environmentId;
@@ -169,27 +125,7 @@ export const make = Effect.gen(function* () {
     Effect.map((now) => DateTime.formatIso(DateTime.makeUnsafe(now))),
   );
 
-  const readState = fs.readFileString(stateFile).pipe(
-    Effect.flatMap((raw) => decodeSyncState(raw)),
-    Effect.map((state): SyncState | null => ({
-      ...state,
-      items: { ...state.items },
-      synced: { ...state.synced },
-      pendingUploads: { ...state.pendingUploads },
-    })),
-    Effect.catchIf(isNotFound, () => Effect.succeed(null)),
-    Effect.mapError(() => new MemorySyncFailure({ message: "Could not read the sync state." })),
-  );
-
-  const writeState = (state: SyncState) =>
-    encodeSyncState(state).pipe(
-      Effect.flatMap((json) =>
-        fs
-          .makeDirectory(path.dirname(stateFile), { recursive: true })
-          .pipe(Effect.andThen(writeBytesAtomically(stateFile, new TextEncoder().encode(json)))),
-      ),
-      Effect.mapError(() => new MemorySyncFailure({ message: "Could not save the sync state." })),
-    );
+  const { readState, writeState, stateFile } = syncStateStore(fs, path, vault.root);
 
   /** Writes next to the target, then renames, so readers never see half a file. */
   const writeBytesAtomically = Effect.fn("MemorySync.writeBytesAtomically")(
@@ -345,6 +281,7 @@ export const make = Effect.gen(function* () {
         items: {},
         synced: {},
         pendingUploads: {},
+        inboxMoves: {},
       };
     }
     const current = state;
@@ -358,6 +295,7 @@ export const make = Effect.gen(function* () {
         current.rootId = rootId;
         current.synced = {};
         current.pendingUploads = {};
+        current.inboxMoves = {};
       }
       current.items = {};
       changes = yield* oneDrive.delta(current.rootId, null);
@@ -421,6 +359,17 @@ export const make = Effect.gen(function* () {
         synced: new Map(Object.entries(current.synced)),
       });
       current.synced = Object.fromEntries(aligned.synced);
+      // A failed rename leaves the source in place. A new cloud revision
+      // also invalidates a move, even if a file with the same name survives.
+      for (const source of Object.keys(current.inboxMoves)) {
+        if (
+          aligned.local.has(source) ||
+          !current.synced[source] ||
+          cloud.files.get(source)?.eTag !== current.synced[source].eTag
+        ) {
+          delete current.inboxMoves[source];
+        }
+      }
       const written = new Set(
         [...(yield* readWritten(device))].map(
           (filePath) => cloudByLowerPath.get(filePath.toLowerCase())?.filePath ?? filePath,
@@ -436,6 +385,7 @@ export const make = Effect.gen(function* () {
           [...cloud.files].map(([key, value]) => [key, { eTag: value.eTag }]),
         ),
         synced: new Map<string, SyncedFile>(Object.entries(current.synced)),
+        inboxMoves: current.inboxMoves,
         written,
       });
       yield* executeActions({
@@ -606,9 +556,18 @@ export const make = Effect.gen(function* () {
         case "deleteCloud": {
           // Only while the file is still gone here.
           if (!(yield* unchangedSinceScan(action.path))) break;
+          // A destination upload may have been skipped or raced a cloud edit.
+          const processed = state.inboxMoves[action.path];
+          if (
+            processed &&
+            (state.synced[processed.path]?.sha256 !== processed.sha256 ||
+              !(yield* unchangedSinceScan(processed.path)))
+          )
+            break;
           const remote = cloud.files.get(action.path)!;
           if ((yield* oneDrive.remove(remote.id, action.ifMatch)) === "deleted") {
             delete state.items[remote.id];
+            delete state.inboxMoves[action.path];
             delete state.synced[action.path];
           }
           break;

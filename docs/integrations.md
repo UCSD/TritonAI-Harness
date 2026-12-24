@@ -29,15 +29,22 @@ only a package-scoped secret-store facade and that package's opaque configuratio
 owns the exact configuration keys, types, formats, and provider construction. A skills-only package
 must not export the provider factory.
 
-Capabilities are user-facing ability bundles and the single source of truth for skill and tool
-availability. Each capability declares `access: "default" | "opt-in" | "authorization"`.
+Capabilities group the skills and tools a user can authorize. Each capability declares
+`access: "default" | "opt-in" | "authorization"`.
 `default` abilities start selected, `opt-in` abilities use a Harness Access switch, and
 `authorization` abilities are selected by the provider's sign-in consent rather than a competing
 Harness switch. Tools and skills declare their dependencies with `capabilities`. Multiple
-references use union semantics, so a shared dependency remains available while any enabled,
-granted capability requires it. A skills-only package omits `provider` and declares no tools.
+references use union semantics, so any enabled, granted capability can authorize a shared
+dependency. A skills-only package omits `provider` and declares no tools.
 Provider-authorized capabilities require a provider with a complete connect and disconnect
 lifecycle; stateless and skills-only packages cannot declare them.
+
+A connected provider can still withhold individual tools. When Harness requests
+`includeToolAvailability` during an SDK status check, the provider may return
+`unavailableTools` keyed by declared tool name. Use `paused` when an upstream contract needs
+review and `not_offered` when the service omits the tool on this connection. These restrictions
+only narrow access. Harness shows the reason in Settings and blocks the tool until a later
+status check clears the restriction. Other tools keep their existing permissions.
 
 Every tool also declares `effect: "read" | "write"`, which must agree with the provider's executable
 metadata. Write tools follow the task's selected runtime mode: supervised modes request approval,
@@ -148,7 +155,10 @@ omit the transport scope entirely.
 
 A tool declares one executable Effect input schema. Harness derives the MCP and Codex JSON Schema
 from it, requires an object-shaped contract, and decodes with exact-property checking before calling
-provider code. The advertised and enforced contracts therefore cannot drift.
+provider code, so the enforced contract cannot drift from the declared one. The schema advertised to
+Codex differs in one case: Codex cannot express `patternProperties`, so an object that is closed
+except for its key patterns is advertised with those values under `additionalProperties` and the
+allowed patterns in its description.
 
 Those metadata fields and skill instructions are not the provider's authorization boundary. The
 real boundary is the combination of:

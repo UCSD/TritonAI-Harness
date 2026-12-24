@@ -25,6 +25,39 @@ const device: MemoryDevice = {
 };
 
 it.layer(NodeServices.layer)("memory skills", (it) => {
+  it.effect("updates an installed skill and vault guide with the same redaction boundaries", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "memory-upgrade-" });
+      const vault = generalVaultPaths(path, root);
+      const skillsDirectory = path.join(root, "skills");
+      const skillFile = path.join(skillsDirectory, memorySkillName(vault.root), "SKILL.md");
+      const skill = renderMemorySkill({ vaultPath: vault.root, sessionsPath: root, device });
+      yield* ensureGeneralVault(vault, device);
+      yield* fs.makeDirectory(path.dirname(skillFile), { recursive: true });
+      yield* fs.writeFileString(
+        skillFile,
+        skill.split("# Memory")[0] + "# Memory\nOld instructions",
+      );
+      yield* fs.writeFileString(
+        vault.guide,
+        (yield* fs.readFileString(vault.guide)).split("\n")[0] + "\nOld guide",
+      );
+      yield* ensureGeneralVault(vault, device);
+      yield* installMemorySkill({ skillsDirectory, vaultPath: vault.root, contents: skill });
+      const installed = yield* fs.readFileString(skillFile);
+      assert.strictEqual(installed, skill);
+      assert.include(installed.split("---")[1]!, "forget");
+      for (const text of [installed, yield* fs.readFileString(vault.guide)]) {
+        assert.include(text, "Inbox/3f2a/");
+        assert.include(text, "Never delete or recreate the file");
+        assert.include(text, "never change `Daily/`, `Projects/`, `.devices/`");
+        assert.include(text, "vault-relative path");
+      }
+    }),
+  );
+
   // regression: f841cc2211 keep stable and nightly memory skills independent
   it.effect("keeps both vaults available in a shared Codex home when one is disabled", () =>
     Effect.gen(function* () {

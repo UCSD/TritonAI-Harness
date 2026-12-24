@@ -112,6 +112,48 @@ describe("searchSettings", () => {
     }
   });
 
+  it.each([false, true])(
+    "keeps navigation and discovery aligned with developer mode %s",
+    (developerMode) => {
+      const groups = settingsNavGroups(false, developerMode);
+      const code = groups.find((group) => decodeMsg(group.heading) === "Code");
+      expect(code?.paths[0]).toBe("/settings/developer");
+      expect(code?.headingHidden).toBeFalsy();
+      const paths = groups.flatMap((group) => group.paths);
+      const items = filterAvailableSettingsSearchItems({
+        developerMode,
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+      });
+      for (const path of [
+        "/settings/worktrees",
+        "/settings/diffs",
+        "/settings/source-control",
+        "/settings/devices",
+      ] as const) {
+        expect(paths.includes(path)).toBe(developerMode);
+        expect(items.some((item) => item.to === path)).toBe(developerMode);
+      }
+      expect(paths).toContain("/settings/projects");
+      for (const [query, target] of [
+        ["tracked folders", "project-repositories"],
+        ["t3.json", "project-actions"],
+        ["review guide instructions", "review-guide-instructions"],
+      ] as const) {
+        const matches = searchSettings(query, items).map((item) => item.id);
+        expect(matches).toContain(developerMode ? target : "developer-mode");
+        expect(matches).not.toContain(developerMode ? "developer-mode" : target);
+      }
+      expect(searchSettings("worktrees", items).some((item) => item.id === "developer-mode")).toBe(
+        true,
+      );
+    },
+  );
+
   it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
     const availability = {
       hasCloudPublicConfig: false,
@@ -176,6 +218,7 @@ describe("searchSettings", () => {
 
   it("hides desktop-only settings from browser search", () => {
     expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "quit-confirmation")).toBe(true);
+    expect(searchSettings("computer use")).toEqual([]);
     expect(searchSettings("hold to quit")).toEqual([]);
     expect(searchSettings("wsl")).toEqual([]);
     expect(searchSettings("update track")).toEqual([]);

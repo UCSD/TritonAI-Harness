@@ -172,6 +172,7 @@ it.layer(layerOrchestrator)("writesThreads against a mode raise", (it) => {
   it.effect("refuses the write when the user raises the thread after the check", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { agentWrites } = yield* ThreadManagement.ThreadManagementService;
       const threadId = ThreadId.make("thread:race-raised");
       yield* createSupervisedThread(threadId);
       const outcome = yield* renameRacingTheUser(threadId, true);
@@ -179,6 +180,11 @@ it.layer(layerOrchestrator)("writesThreads against a mode raise", (it) => {
       const shell = yield* projections.getThreadShell(threadId);
       assert.equal(shell?.runtimeMode, "full-access");
       assert.equal(shell?.title, "Before");
+      assert.equal(agentWrites?.since(threadId, 0), false);
+      const accepted = ThreadId.make("thread:race-accepted");
+      yield* createSupervisedThread(accepted);
+      assert.deepEqual(yield* renameRacingTheUser(accepted, false), { renamed: true });
+      assert.equal(agentWrites?.since(accepted, 0), true);
     }).pipe(
       Effect.provide(
         ThreadManagement.layer.pipe(

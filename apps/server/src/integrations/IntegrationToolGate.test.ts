@@ -105,6 +105,31 @@ function makeDualProvider(input: {
 }
 
 describe("IntegrationToolGate", () => {
+  // regression: #521 A service may restore a registered tool between calls.
+  it.effect("rechecks service restrictions once before admitting or refusing calls", () =>
+    Effect.gen(function* () {
+      for (const transport of ["mcp", "codex-dynamic"] as const) {
+        for (const reason of ["paused", "not_offered"]) {
+          const restricted = { available: false, reason, canonicalName: "fixture.read" } as const;
+          let checks = 0;
+          const gate = () =>
+            gateIntegrationToolAvailability({
+              transport,
+              threadId,
+              toolName: "fixture.read",
+              checkAvailability: () => restricted,
+              awaitAvailability: async () =>
+                ++checks === 1 ? restricted : { available: true as const },
+            });
+          assert.isFalse((yield* gate()).available);
+          assert.equal(checks, 1);
+          assert.isTrue((yield* gate()).available);
+          assert.equal(checks, 2);
+        }
+      }
+    }),
+  );
+
   it.effect(
     "waits out transient availability, catches throwing probes, and traces invalid results",
     () =>

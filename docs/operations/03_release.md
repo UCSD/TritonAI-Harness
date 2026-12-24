@@ -58,7 +58,7 @@ remain separate release gates; green packaging checks do not prove those service
 
 Run `vp run gitlinks:check` after updating vendored reference repositories. Every tracked
 gitlink must have exactly one matching path and URL in the root `.gitmodules`; remove stale
-mappings when references move or disappear. Upstream sync defaults, local preflight, and CI enforce this, and CI's
+mappings when references move or disappear. Upstream sync defaults, `vp run gitlinks:check`, and CI enforce this, and CI's
 Preflight checkout uses the same immediate credential cleanup as Nightly. Excluding `.repos`
 with sparse checkout does not exclude its gitlinks from that cleanup.
 
@@ -281,12 +281,15 @@ example, stable `v0.3.3` produces `v0.3.4-nightly.20260912.42`, never stable `v0
 
 The exact Harness source commit owns the nightly plugin catalog at
 `config/managed-plugin-catalog.nightly.json`, the composition producer, and Mac finalizer.
-The stable workflow reads `config/managed-plugin-catalog.json`. Each catalog pins the Plugins
-repository, commit SHA, and approved plugin IDs for that channel; Nightly additionally tracks
-`refs/heads/main` with `--follow-ref` during scheduled and dispatched Nightly runs (while PR CI
-stays on the pinned Nightly commit). Preparation happens before provider validation; validation runs
-on a separate runner without signing or publication credentials. Packaging consumes that staged
-composition and its validation receipt.
+The controlled release workflow (`release.yml`, covering Stable and Preview) reads
+`config/managed-plugin-catalog.json`. Each catalog declares the canonical Plugins repository,
+`refs/heads/main`, a reviewed fallback commit SHA, and the approved plugin IDs for that channel.
+Scheduled and dispatched Nightly runs and controlled Stable/Preview releases resolve
+`refs/heads/main` with `--follow-ref` (unless a `workflow_dispatch` controlled release supplies an
+explicit `plugins_commit` override reachable from canonical `main`), while PR CI and local release
+scripts stay on the catalog's fallback commit SHA. Preparation happens before provider validation;
+validation runs on a separate runner without signing or publication credentials. Packaging consumes
+that staged composition and its validation receipt.
 
 Required repository secrets (values are never committed):
 
@@ -413,8 +416,11 @@ Harness publication and asset verification.
 
 For a release already authorized for immediate publication, manually dispatch with `-F publish=true`.
 That run rebuilds all desktop platforms, validates the complete asset set, publishes, finalizes versions, and
-announces. It is not the promotion command for files already tested. Draft mode uses the same
-signing and validation gates as immediate publication.
+announces. It is not the promotion command for files already tested; because controlled releases follow
+`TritonAI-Plugins` `main` by default, pass `-f plugins_commit=<sha>` (from the draft's `Plugins commit:`
+footer or verified composition manifest) whenever a hotfix, rollback, or rebuild must pin a specific
+`TritonAI-Plugins` commit on `main`. Draft mode uses the same signing and validation gates as immediate
+publication.
 
 ## Managed plugin composition
 
@@ -433,13 +439,18 @@ Shared stable/nightly repository secrets:
 - `NIGHTLY_APPLE_API_KEY` and `NIGHTLY_APPLE_API_KEY_ID` provide the notarization credentials for
   both tracks. Only team keys require `NIGHTLY_APPLE_API_ISSUER`. Omit it for individual keys.
 
-To promote a tested nightly composition, update `config/managed-plugin-catalog.json` to that
-reviewed Plugins commit (preserving Stable's approved plugin ID list unless promoting a plugin was
-explicitly approved). Stable builds still use their own exact Harness source, including its
-finalizer, and run all release gates.
+Controlled Stable and Preview releases (`release.yml`) automatically track `TritonAI-Plugins`
+`refs/heads/main` for the plugin IDs approved in `config/managed-plugin-catalog.json` (preserving
+Stable's approved plugin ID list so Nightly-only plugins like `tableau` remain excluded unless
+explicitly added in a Harness PR). Before provider validation executes, `release.yml` requires a
+passing `TritonAI-Plugins` `ci.yml` push run on `main` for the resolved commit. For hotfixes,
+rollbacks, or exact rebuilds, pass `-f plugins_commit=<40-char-sha>` to `workflow_dispatch`; the
+preparation script verifies that commit is reachable from canonical `TritonAI-Plugins` `main`. After
+final asset verification, `release.yml` records `Plugins commit: <sha>` in the draft release notes
+from the verified composition manifests while preserving curated notes.
 
 The reviewed Harness catalog is the production plugin selection authority. Its preparation step
-verifies the catalog's Plugins commit before staging the selected plugins. A preparation job uploads
+verifies the resolved Plugins commit before staging the selected plugins. A preparation job uploads
 that staged composition before any provider code executes. A second, credential-free runner
 validates plugin configuration and emits a receipt binding the composition metadata (source,
 selected plugin IDs, names, and versions) and exact configuration. The build jobs consume those two

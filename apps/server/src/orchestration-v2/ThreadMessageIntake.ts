@@ -1,3 +1,4 @@
+import { credentialManagerSubmission } from "./CredentialProvenance.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
@@ -131,12 +132,21 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
-  const command =
+  const preparedCommand =
     incoming.type === "message.dispatch"
       ? yield* withGuestAttachments(incoming)
       : incoming.type === "queued-run.edit" && !sender.managesProviders
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
         : incoming;
+  const command =
+    sender.managesProviders &&
+    ((preparedCommand.type === "message.dispatch" &&
+      preparedCommand.guestMessageId === undefined &&
+      preparedCommand.manualContinuationOfRunId === undefined &&
+      preparedCommand.idleCompaction === undefined) ||
+      preparedCommand.type === "queued-run.edit")
+      ? { ...preparedCommand, [credentialManagerSubmission]: true }
+      : preparedCommand;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;

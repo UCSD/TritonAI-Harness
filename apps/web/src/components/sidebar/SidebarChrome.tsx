@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -270,6 +271,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnHelpPage = useLocation({ select: (location) => location.pathname === "/help" });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const developerMode = useDeveloperMode();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -328,14 +330,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               gettingStartedTarget="settings"
               onClick={handleSettingsClick}
             />
-            {pullRequestsSupported ? (
+            {developerMode && pullRequestsSupported ? (
               <SidebarUtilityItem
                 icon={<PullRequestGlyph.pullRequest />}
                 label={gt("Pull requests")}
                 onClick={handlePullRequestsClick}
               />
             ) : null}
-            {issuesSupported ? (
+            {developerMode && issuesSupported ? (
               <SidebarUtilityItem
                 icon={<IssueGlyph.issue />}
                 label={gt("Issues", { $context: "sidebar link to the list of issues" })}

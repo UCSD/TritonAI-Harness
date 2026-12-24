@@ -188,6 +188,7 @@
   "81f613bb68d85bb7": "Fuera del chat, en un archivo privado que los comandos de este agente pueden leer durante 24 horas",
   "07b56c0c12bd2de1": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "8c2d901183b4e219": "Pega el secreto",
+  "901e31add5842c65": "Aprobado",
   "610aea624f895a78": "Guardado de forma segura y privada",
   "329b7854b7e0546e": "Usa una referencia de 1Password como {example}.",
   "d68b539295c009d3": "{count, plural, one {Delegó {count} tarea} other {Delegó {count} tareas}}",
@@ -226,6 +227,10 @@
   "160e547dde9acd47": "{count, plural, one {Intentó leer {count} pregunta pendiente} other {Intentó leer {count} preguntas pendientes}}",
   "e3d1cdf864354683": "{count, plural, one {Respondió {count} pregunta pendiente} other {Respondió {count} preguntas pendientes}}",
   "17f78424a768a8d5": "{count, plural, one {Intentó responder {count} pregunta pendiente} other {Intentó responder {count} preguntas pendientes}}",
+  "0d2b29866f0f94ea": "{count, plural, one {Listó los secretos guardados {count} vez} other {Listó los secretos guardados {count} veces}}",
+  "cddf8191ef105fb5": "{count, plural, one {Intentó listar los secretos guardados {count} vez} other {Intentó listar los secretos guardados {count} veces}}",
+  "4e52ec9f07a9b442": "{count, plural, one {Hizo {count} solicitud con un secreto guardado} other {Hizo {count} solicitudes con un secreto guardado}}",
+  "db52200c0471cc32": "{count, plural, one {Intentó {count} solicitud con un secreto guardado} other {Intentó {count} solicitudes con un secreto guardado}}",
   "7265a10d823ae08f": "{count, plural, one {Pidió {count} secreto} other {Pidió {count} secretos}}",
   "bd4141e4464734ae": "{count, plural, one {Intentó pedir {count} secreto} other {Intentó pedir {count} secretos}}",
   "3685ecb8634fe00c": "{count, plural, one {Traspasó a {count} worktree} other {Traspasó a {count} worktrees}}",
@@ -1016,6 +1021,8 @@
   "ad8172e048016a67": "{status, select, inProgress {Actualizando una tarea programada} completed {Actualizó una tarea programada} failed {No se pudo actualizar una tarea programada} declined {Se rechazó actualizar una tarea programada} stopped {Se dejó de actualizar una tarea programada} other {Actualizando una tarea programada}}",
   "3983da99adfa059f": "{status, select, inProgress {Eliminando una tarea programada} completed {Solicitó eliminar una tarea programada} failed {No se pudo eliminar una tarea programada} declined {Se rechazó eliminar una tarea programada} stopped {Se dejó de eliminar una tarea programada} other {Eliminando una tarea programada}}",
   "2e5bcbeed3f7c7d5": "{status, select, inProgress {Pidiendo un secreto} completed {Pidió un secreto} failed {No se pudo pedir un secreto} declined {Se rechazó pedir un secreto} stopped {Se dejó de pedir un secreto} other {Pidiendo un secreto}}",
+  "a6f103e30ae9031a": "{status, select, inProgress {Listando los secretos guardados} completed {Listó los secretos guardados} failed {No se pudieron listar los secretos guardados} declined {Se rechazó listar los secretos guardados} stopped {Se detuvo el listado de secretos guardados} other {Listando los secretos guardados}}",
+  "a4829d5c11a11319": "{status, select, inProgress {Usando un secreto guardado} completed {Usó un secreto guardado} failed {No se pudo usar un secreto guardado} declined {Se rechazó el uso de un secreto guardado} stopped {Se detuvo el uso de un secreto guardado} other {Usando un secreto guardado}}",
   "a757271eccdd18e9": "{status, select, inProgress {Creating TritonAI threads} completed {Created TritonAI threads} failed {Failed to create TritonAI threads} declined {Declined to create TritonAI threads} stopped {Stopped creating TritonAI threads} other {Creating TritonAI threads}}",
   "7bb1dab8df0cff1d": "{status, select, inProgress {Starting a TritonAI thread} completed {Started a TritonAI thread} failed {Failed to start a TritonAI thread} declined {Declined to start a TritonAI thread} stopped {Stopped starting a TritonAI thread} other {Starting a TritonAI thread}}",
   "4da52c1fe2d5534d": "{status, select, inProgress {Listing TritonAI threads} completed {Listed TritonAI threads} failed {Failed to list TritonAI threads} declined {Declined to list TritonAI threads} stopped {Stopped listing TritonAI threads} other {Listing TritonAI threads}}",
@@ -4174,7 +4181,15 @@
   "668011706b04e43c": "Actualiza el servidor de {product} de este entorno para explorar pull requests.",
   "5e7157db126f1641": "Issues no disponibles",
   "5f0cc5bcf80945ff": "Actualiza el servidor de {product} de este entorno para explorar issues.",
+  "600ec35aabcfeb4a": "¿Enviar {name} a esta dirección?",
+  "b3c4915677e0adca": "El hilo principal y todos sus subagentes locales activos pueden leer {path} con distintos parámetros de consulta. Las escrituras siempre requieren aprobación.",
+  "308cc9fd8256365e": "Un usuario autorizado debe revisar esta solicitud.",
+  "2130e868ea04ad87": "Esta solicitud ha caducado o no se ha podido revisar.",
   "6435447ce7656f13": "Mostrar {label}",
+  "2063d99aee5230d0": "Permitir lecturas durante 4 horas",
+  "9dc182f79ccad771": "Permitir lecturas en todo el hilo",
+  "65947ad9a6cae20d": "Permitir una vez",
+  "a4041294c608e5de": "Revisar solicitud",
   "993dcd04611f9571": "Guardar de forma segura",
   "ccbe48efc8e30c52": "¿Eliminar el chat lateral \"{title}\"?",
   "3a859b690f41e899": "Esto borra de forma permanente su historial de conversación.",
@@ -4993,7 +5008,7 @@
   "9680c7179d324807": "Computer use · Ready",
   "eca74ee5a533719a": "Add what you want to do after {command}, for example: open Notes and create a note.",
   "32dd106a93879a97": "Could not check computer use",
-  "ba6f062665a28f75": "Open Settings > Maintenance to check permissions.",
+  "ea03b3fb00099e48": "Abre Ajustes > General para comprobar los permisos.",
   "170ab9bcffd26887": "Inicia primero un hilo de Codex",
   "c9852e2500018a3c": "Envía un mensaje antes de enviar comentarios.",
   "837c3082352db701": "Elige primero un proyecto",
@@ -8421,6 +8436,15 @@
     },
     ". Apruébalo solo si el dispositivo que tienes delante muestra este código."
   ],
+  "3cea955610a45dbd": [
+    "Harness envía el secreto en el encabezado ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
   "7c5eb60743d53f71": "Denegar",
   "0ecf3435b0434d1b": [
     "De confianza desde",
@@ -9484,6 +9508,9 @@
   "9268a10862868fe5": "Repetir la vista previa de la animación del panel",
   "5e18f0df7636f315": "Clipboard API is unavailable while copying the device code.",
   "8c9399ee0458153d": "Failed to copy the device code to the clipboard.",
+  "c8721d008e2342a3": "Realiza cambios",
+  "00a6d27366c85af8": "En pausa hasta que se actualice el complemento",
+  "2730c8a5a3f15a73": "No se ofrece en esta conexión",
   "1c16849175c9fdd3": "Enviar {signal}",
   "3e2c2cacab23110c": [
     "Enviar ",
@@ -10158,6 +10185,27 @@
   ],
   "080160002915c666": "Requerir aprobación para dispositivos nuevos",
   "73dd0f86f5363431": "El dispositivo tiene que aprobarse aquí antes de poder volver a conectarse.",
+  "d88b62f44cc5ac66": "Secreto de varias líneas listo",
+  "318462ac645e7a7d": "Usa como máximo 65.536 caracteres.",
+  "f0526cefc81d5a97": "Déjalo en blanco para conservar el secreto actual. Al guardar se revocan las aprobaciones.",
+  "43afccdedcdfd888": "Escribe un valor o pega varias líneas.",
+  "da49b8271b9dffa0": "Eliminar",
+  "2a3fb5d7391611a6": "Añadir secreto",
+  "770737dc693fe852": "Los secretos se cifran aquí. Los agentes ven sus nombres. Tú apruebas dónde se usa cada secreto.",
+  "2bc3819674e31891": "Configurada",
+  "559b15d555ad4105": "Revocar aprobaciones",
+  "aba29e77e52bca46": "Eliminar",
+  "bfdd51ee1998c66d": [
+    "¿Eliminar ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " y cancelar todas sus aprobaciones? No se puede deshacer."
+  ],
+  "590d247e73671fe9": "Elige un nombre que los agentes reconozcan. Introduce la información privada en el campo del secreto.",
+  "4f113bb0bc732b3d": "Borrar",
   "6c7762bd72cea808": "Reconectando: {error}",
   "6cced6a88a19f1f2": "Reconectando",
   "8cbb63fdff9fde72": "Falló la conexión: {error}",
@@ -10332,6 +10380,18 @@
   "d2eb8c8788659b41": "Encabezado",
   "1971a6feb62352ca": "Prefijo",
   "e9a3c5489591db26": "Codificación",
+  "45e8b44c8b7367c2": "Se revocaron las aprobaciones.",
+  "03f8cd928e0ab909": "No se pudieron actualizar los secretos. Comprueba tus permisos e inténtalo de nuevo.",
+  "4f05dbb10a706d87": "No se pudieron cargar los secretos guardados. Prueba a actualizar la página.",
+  "a532ad88ec7faac3": "Selecciona un entorno para gestionar sus secretos.",
+  "fa8671fb4e0d187c": "Para gestionar secretos necesitas acceso a los proveedores y la configuración.",
+  "66cc21ee8f39f1f2": "Cargando secretos…",
+  "eb4eb5fa7dd86a69": "No hay secretos guardados",
+  "d27e828b2347e4c0": "¿Eliminar el secreto?",
+  "213d41e27bb5d923": "Editar secreto",
+  "57ae1e652f020029": "Añadir secreto",
+  "010d6772b1a63e89": "Informes del campus",
+  "cf48c3e34676b145": "Reemplazar secreto",
   "743a7f2b5a9630e5": "Secreto",
   "8b023484be3a3b1c": "Sin cambios",
   "c2c1eb12ddf8465a": "Secreto compartido",
@@ -10426,6 +10486,21 @@
   "1c9374501ee389d3": "Añade una cuenta de 1Password y elígela como origen de una variable de proveedor.",
   "382541febe15f472": "Alternar visibilidad de la cuenta",
   "40426afd511710f8": "Proveedor no compatible ({kind})",
+  "55643b5e19734541": [
+    "Actualiza ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " en ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " para guardar secretos allí."
+  ],
   "fa551327f599487c": [
     "Actualiza ",
     {
@@ -12160,6 +12235,8 @@
   "14914b47296ba6b7": "Varios hosts coinciden con este destino SSH. Selecciona el entorno para editar sus hosts.",
   "e3ec7b94218b8fe7": "Simuladores de Expo",
   "608db1513cc8c165": "Hasta {sessions, plural, one {{sessions} sesión} other {{sessions} sesiones}} a la vez, cada una detenida tras {maxMinutes} min o {idleMinutes} min de inactividad",
+  "612e26059e316af9": "Algunas herramientas están en pausa",
+  "d5af430565d4a7c7": "El servicio ha cambiado. Estas herramientas requieren una actualización del complemento.",
   "28a4cd11ce51865e": "Endpoint de API personalizado",
   "49c009661b1e91d6": "Comprobando el estado del proveedor",
   "9c52dc73cc75980f": "Esperando a que el servidor informe de los detalles de instalación y autenticación.",
@@ -12457,6 +12534,8 @@
   "cbf49f84e7f456e5": "Equilibrio de carga",
   "6f1a769805a28197": "automático máquina entorno recursos cpu memoria capacidad preferencia peso proyectos compartidos",
   "563b1163723f019b": "Compartir pull requests",
+  "bf5b96ac1f084f8d": "Secretos guardados",
+  "b1255db9a0444f7e": "clave de api token bearer secretos personalizados autenticación",
   "40c9f6f66a0139ff": "Proveedores de secretos",
   "fd4ec272764a2405": "1password bóveda credenciales clave de api",
   "ff679e74f97044e6": "Añadir proveedor de secretos",
@@ -13361,5 +13440,8 @@
   "c1db85b395bcbdcf": "Harness no pudo verificar esta actualización, por lo que no se instaló. Tus hilos y ajustes se conservan.",
   "c738bf390d7a5062": "Reinstalar Harness",
   "a25ef497af7e6835": "Reinstalar",
-  "1f4e429b52dc4756": "Harness no pudo verificar esta actualización, por lo que no se instaló. Reinstala desde el sitio de TritonAI; tus hilos y ajustes se conservan."
+  "1f4e429b52dc4756": "Harness no pudo verificar esta actualización, por lo que no se instaló. Reinstala desde el sitio de TritonAI; tus hilos y ajustes se conservan.",
+  "23b90885b86b75bd": "Modo de desarrollador",
+  "8fe86e427b40498e": "Muestra los controles de Git, las incidencias, las solicitudes de incorporación de cambios, la terminal y los ajustes de desarrollo. Los agentes pueden escribir y ejecutar código aunque este modo esté desactivado.",
+  "6696edb7adb48d77": "git ramas terminal control de versiones incidencias pull requests worktrees diferencias dispositivos simuladores scripts"
 }

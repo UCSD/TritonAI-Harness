@@ -1,3 +1,4 @@
+import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import { T, useMessages } from "gt-react";
 import {
   getClientSettings,
@@ -8,13 +9,14 @@ import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } 
 import {
   isDefaultThreadDetailsVisibility,
   resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
+  resetThreadDetailsItems,
   setThreadDetailsItem,
-  THREAD_DETAILS_ITEMS,
+  threadDetailsItems,
 } from "./threadDetailsItems";
 
 /** Menu body that shows and hides thread details items. The card's context menu and Settings share it. */
 export function ThreadDetailsItemsMenuItems() {
+  const items = threadDetailsItems(useDeveloperMode());
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
   const m = useMessages();
   return (
@@ -23,7 +25,7 @@ export function ThreadDetailsItemsMenuItems() {
         <MenuGroupLabel>
           <T>Show in thread details</T>
         </MenuGroupLabel>
-        {THREAD_DETAILS_ITEMS.map((item) => (
+        {items.map((item) => (
           <MenuCheckboxItem
             key={item.id}
             checked={visibility[item.id]}
@@ -39,8 +41,8 @@ export function ThreadDetailsItemsMenuItems() {
       </MenuGroup>
       <MenuSeparator />
       <MenuItem
-        disabled={isDefaultThreadDetailsVisibility(visibility)}
-        onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
+        disabled={isDefaultThreadDetailsVisibility(visibility, items)}
+        onClick={() => updateClientSettings(resetThreadDetailsItems(getClientSettings(), items))}
       >
         <T>Reset to default</T>
       </MenuItem>

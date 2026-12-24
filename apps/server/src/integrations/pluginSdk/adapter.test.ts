@@ -618,6 +618,31 @@ export function createIntegrationProvider() {
     );
   });
 
+  // regression: #521 Negotiate per-tool restrictions without widening provider permissions.
+  it("accepts only declared tool names and known restriction reasons from an SDK status", async () => {
+    const readStatus = async (value: unknown) => {
+      const source = providerSource
+        .replace("status({ signal })", "status({ signal, includeToolAvailability })")
+        .replace(
+          "message: null",
+          `message: null, ...(includeToolAvailability ? { unavailableTools: ${JSON.stringify(value)} } : {})`,
+        );
+      const loaded = await loadPluginSdkIntegration({
+        files: artifact(source),
+        secrets: secretStore(),
+        configuration: { prefix: "fixture" },
+        expected: { id, version: "1.0.0" },
+        hostNodeVersion: "24.13.1",
+      });
+      return loaded.provider!.status({ signal: new AbortController().signal });
+    };
+    const unavailableTools = { "fixture.records.list": "paused" };
+    await expect(readStatus(unavailableTools)).resolves.toMatchObject({ unavailableTools });
+    for (const invalid of [null, [], { unknown: "paused" }, { "fixture.records.list": "ready" }]) {
+      await expect(readStatus(invalid)).rejects.toThrow(/status is invalid/u);
+    }
+  });
+
   it("admits declared service environments and forwards the selection to every operation", async () => {
     const environments = [
       { id: "production", displayName: "Prod", description: "records.example" },
