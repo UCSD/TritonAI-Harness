@@ -7,7 +7,7 @@ test("native packaging runs for transitive inputs and unknown diffs, and skips u
   for (const path of [
     "scripts/prepare-server-compile-cache.cjs",
     "apps/server/src/new-chunk.ts",
-    "apps/web/vite.config.ts",
+    "apps/web/src/new-route.tsx",
     "apps/desktop-runtime/package.json",
     "packages/shared/src/native.ts",
     "native/resource-monitor/src/main.rs",
@@ -24,19 +24,9 @@ test("native packaging runs for transitive inputs and unknown diffs, and skips u
       path,
     );
   }
-  const unrelated = [
-    "docs/user/updates.md",
-    "apps/mobile/src/app.tsx",
-    "apps/web/src/new-route.tsx",
-    "apps/server/src/new-chunk.test.ts",
-  ];
   assert.equal(
-    needsDesktopPackaging(refs, () => unrelated),
+    needsDesktopPackaging(refs, () => ["docs/user/updates.md", "apps/mobile/src/app.tsx"]),
     false,
-  );
-  assert.equal(
-    needsDesktopPackaging(refs, () => [...unrelated, "apps/server/src/new-chunk.ts"]),
-    true,
   );
   assert.equal(
     needsDesktopPackaging(refs, () => {
@@ -48,4 +38,15 @@ test("native packaging runs for transitive inputs and unknown diffs, and skips u
     needsDesktopPackaging({ ...refs, base: "0".repeat(40) }, () => assert.fail()),
     true,
   );
+});
+
+test("a pull request skips native packaging for web source and tests, a push to main does not", () => {
+  const refs = { base: "a".repeat(40), head: "b".repeat(40) };
+  const paths = ["apps/web/src/new-route.tsx", "apps/server/src/new-chunk.test.ts"];
+  const needs = (pullRequest, ...extra) =>
+    needsDesktopPackaging({ ...refs, pullRequest }, () => [...paths, ...extra]);
+  assert.equal(needs(true), false);
+  assert.equal(needs(false), true);
+  assert.equal(needs(true, "apps/server/src/new-chunk.ts"), true);
+  assert.equal(needs(true, "apps/web/vite.config.ts"), true);
 });
