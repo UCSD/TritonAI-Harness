@@ -506,29 +506,97 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
     await clearAccount().catch(() => undefined);
   };
 
+  const mintCleanupRelayToken = async (
+    current: StoredAccount,
+  ): Promise<{ cleanupToken: string | null; credentialToRevoke: StoredAccount["credential"] }> => {
+    const departingAccountId = current.relaySubject;
+    let credentialToRevoke = current.credential;
+    if (departingAccountId === null) {
+      return { cleanupToken: null, credentialToRevoke };
+    }
+    if (
+      relayToken &&
+      relayToken.expiresAt > nowSeconds() &&
+      relayToken.sub === departingAccountId
+    ) {
+      return { cleanupToken: relayToken.token, credentialToRevoke };
+    }
+
+    const requestCleanupToken = async (
+      accessToken: string,
+    ): Promise<{ status: number; token: string | null }> => {
+      const response = await post("/v1/connect/relay-token", { token: accessToken });
+      if (response.status !== 200) {
+        return { status: response.status, token: null };
+      }
+      const minted = parseResponse(decodeRelayToken, response.body);
+      return {
+        status: 200,
+        token:
+          minted.expiresAt > nowSeconds() &&
+          minted.sub === departingAccountId &&
+          minted.profile.issuer === current.credential.profile.issuer &&
+          minted.profile.subject === current.credential.profile.subject
+            ? minted.token
+            : null,
+      };
+    };
+
+    const renewAccessTokenForCleanup = async (): Promise<string | null> => {
+      const { renewalToken, renewalExpiresAt } = current.credential;
+      if (!renewalToken || !renewalExpiresAt || renewalExpiresAt <= nowSeconds()) {
+        return null;
+      }
+      const response = await post("/v1/session/refresh", { token: renewalToken });
+      if (response.status !== 200) return null;
+      const renewed = parseResponse(decodeCredential, response.body);
+      if (
+        renewed.profile.issuer !== current.credential.profile.issuer ||
+        renewed.profile.subject !== current.credential.profile.subject ||
+        renewed.expiresAt <= nowSeconds()
+      ) {
+        return null;
+      }
+      credentialToRevoke = { ...current.credential, ...renewed };
+      return renewed.accessToken;
+    };
+
+    try {
+      let accessToken: string | null =
+        current.credential.expiresAt > nowSeconds() ? current.credential.accessToken : null;
+      let renewed = false;
+      if (accessToken === null) {
+        accessToken = await renewAccessTokenForCleanup();
+        renewed = true;
+      }
+      if (accessToken === null) {
+        return { cleanupToken: null, credentialToRevoke };
+      }
+      let result = await requestCleanupToken(accessToken);
+      if (result.status === 401 && !renewed) {
+        const refreshedAccessToken = await renewAccessTokenForCleanup();
+        if (refreshedAccessToken === null) {
+          return { cleanupToken: null, credentialToRevoke };
+        }
+        result = await requestCleanupToken(refreshedAccessToken);
+      }
+      return { cleanupToken: result.token, credentialToRevoke };
+    } catch {
+      return { cleanupToken: null, credentialToRevoke };
+    }
+  };
+
   const signOut = async (): Promise<void> => {
     await restore().catch(() => undefined);
+    const request = generation;
     const current = account;
-    const credential = current?.credential;
     const departingAccountId = current?.relaySubject ?? null;
     // Capture a relay token for the departing account without mutating session state so a
     // storage-removal failure never leaves the UI falsely signed out.
-    let cleanupToken: string | null = null;
-    if (departingAccountId !== null) {
-      if (relayToken && relayToken.expiresAt > nowSeconds()) {
-        cleanupToken = relayToken.token;
-      } else if (credential && credential.expiresAt > nowSeconds()) {
-        cleanupToken = await post("/v1/connect/relay-token", { token: credential.accessToken })
-          .then((response) => {
-            if (response.status !== 200) return null;
-            const minted = parseResponse(decodeRelayToken, response.body);
-            return minted.expiresAt > nowSeconds() && minted.sub === departingAccountId
-              ? minted.token
-              : null;
-          })
-          .catch(() => null);
-      }
-    }
+    const cleanup = current
+      ? await mintCleanupRelayToken(current)
+      : { cleanupToken: null, credentialToRevoke: null };
+    if (request !== generation) return;
     try {
       await enqueueStorage(deps.storage.remove);
     } catch {
@@ -537,8 +605,9 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
       });
       return;
     }
-    if (departingAccountId !== null && cleanupToken !== null) {
-      departingCleanupTokens.set(departingAccountId, cleanupToken);
+    if (request !== generation) return;
+    if (departingAccountId !== null && cleanup.cleanupToken !== null) {
+      departingCleanupTokens.set(departingAccountId, cleanup.cleanupToken);
     }
     generation += 1;
     account = null;
@@ -549,8 +618,8 @@ export function createUcsdAccountClient(deps: UcsdAccountDependencies) {
     cancelPollTimer?.();
     cancelPollTimer = null;
     publish(SIGNED_OUT);
-    if (credential) {
-      await revoke(credential);
+    if (cleanup.credentialToRevoke) {
+      await revoke(cleanup.credentialToRevoke);
     }
   };
 

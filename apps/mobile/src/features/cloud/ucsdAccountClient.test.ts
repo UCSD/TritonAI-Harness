@@ -461,6 +461,70 @@ describe("relay tokens", () => {
     expect(phone.saved()).toBeNull();
   });
 
+  it("renews an expired access token during sign-out so push cleanup gets a relay token without ending the session on storage failure", async () => {
+    const phone = setup({
+      stored: savedAccount({
+        credential: {
+          accessToken: "expired-access",
+          expiresAt: START_SECONDS - 10,
+          renewalToken: "renewal-1",
+          renewalExpiresAt: START_SECONDS + 86_400,
+          profile: PROFILE,
+        },
+      }),
+      routes: {
+        "/v1/session/refresh": ({ token }) =>
+          token === "renewal-1"
+            ? {
+                status: 200,
+                body: {
+                  accessToken: "access-2",
+                  expiresAt: START_SECONDS + 3_600,
+                  renewalToken: "renewal-2",
+                  renewalExpiresAt: START_SECONDS + 86_400,
+                  profile: PROFILE,
+                },
+              }
+            : { status: 403 },
+        "/v1/connect/relay-token": ({ token }) =>
+          token === "access-2" ? relayToken("relay-cleanup") : { status: 401 },
+      },
+    });
+    await phone.client.signOut();
+
+    expect(status(phone)).toBe("signed-out");
+    expect(phone.calls).toContain("/v1/session/refresh");
+    expect(phone.calls).toContain("/v1/connect/relay-token");
+    expect(phone.calls).toContain("/v1/logout");
+    await expect(phone.client.consumeCleanupRelayToken("relay-user-1")).resolves.toBe(
+      "relay-cleanup",
+    );
+  });
+
+  it("stays signed in when refresh returns 403 during sign-out and storage removal fails", async () => {
+    const phone = setup({
+      stored: savedAccount({
+        credential: {
+          accessToken: "expired-access",
+          expiresAt: START_SECONDS - 10,
+          renewalToken: "renewal-1",
+          renewalExpiresAt: START_SECONDS + 86_400,
+          profile: PROFILE,
+        },
+      }),
+      routes: {
+        "/v1/session/refresh": () => ({ status: 403 }),
+      },
+    });
+    phone.storage.remove.mockRejectedValueOnce(new Error("keychain locked"));
+
+    await phone.client.signOut();
+
+    expect(status(phone)).toBe("signed-in");
+    expect(phone.client.getSnapshot().error).toContain("could not be removed");
+    expect(phone.saved()).not.toBeNull();
+  });
+
   it("does not re-poll while persisting a redeemed sign-in", async () => {
     let releaseSave!: () => void;
     let tokenPolls = 0;
