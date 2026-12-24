@@ -7,7 +7,7 @@ test("native packaging runs for transitive inputs and unknown diffs, and skips u
   for (const path of [
     "scripts/prepare-server-compile-cache.cjs",
     "apps/server/src/new-chunk.ts",
-    "apps/web/src/new-route.tsx",
+    "apps/web/vite.config.ts",
     "apps/desktop-runtime/package.json",
     "packages/shared/src/native.ts",
     "native/resource-monitor/src/main.rs",
@@ -24,9 +24,19 @@ test("native packaging runs for transitive inputs and unknown diffs, and skips u
       path,
     );
   }
+  const unrelated = [
+    "docs/user/updates.md",
+    "apps/mobile/src/app.tsx",
+    "apps/web/src/new-route.tsx",
+    "apps/server/src/new-chunk.test.ts",
+  ];
   assert.equal(
-    needsDesktopPackaging(refs, () => ["docs/user/updates.md", "apps/mobile/src/app.tsx"]),
+    needsDesktopPackaging(refs, () => unrelated),
     false,
+  );
+  assert.equal(
+    needsDesktopPackaging(refs, () => [...unrelated, "apps/server/src/new-chunk.ts"]),
+    true,
   );
   assert.equal(
     needsDesktopPackaging(refs, () => {
