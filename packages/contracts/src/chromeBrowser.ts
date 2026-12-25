@@ -127,6 +127,11 @@ export const DesktopChromeAccessChangeSchema = Schema.Union([
   }),
   Schema.Struct({
     connectionId: ChromeAccessId,
+    action: Schema.Literal("forget"),
+    origin: ChromeOrigin,
+  }),
+  Schema.Struct({
+    connectionId: ChromeAccessId,
     action: Schema.Literal("allowAll"),
     enabled: Schema.Boolean,
   }),

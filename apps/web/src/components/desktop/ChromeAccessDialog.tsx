@@ -247,6 +247,8 @@ export function ChromeAccessSettings() {
       });
     }
   }
+  // Revoking keeps an "ask" entry, which counts towards Chrome's limit of 500 saved sites.
+  const askFirst = state.sites.filter((site) => site.ordinary === "ask" && site.debug === "ask");
   return (
     <div className="mt-3 space-y-2 border-t pt-3">
       <label className="flex items-center justify-between gap-3 font-medium">
@@ -288,6 +290,26 @@ export function ChromeAccessSettings() {
           >
             {gt("Ask next time")}
           </Button>
+        </div>
+      ))}
+      {askFirst.map(({ origin }) => (
+        <div key={origin} className="flex items-center justify-between gap-2 border-t py-2">
+          <div className="min-w-0">
+            <div dir="ltr" className="select-text font-mono text-xs [overflow-wrap:anywhere]">
+              {origin}
+            </div>
+            <div className="text-xs text-muted-foreground">{gt("Asks before browsing")}</div>
+          </div>
+          {!state.allowAll && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void send({ connectionId, action: "forget", origin })}
+            >
+              {gt("Remove from list")}
+            </Button>
+          )}
         </div>
       ))}
       {error}

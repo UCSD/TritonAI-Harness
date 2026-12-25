@@ -104,6 +104,20 @@ it("shows the exact origin and task, grants once by default and supports revocat
   });
 });
 
+it("removes a saved site that only asks, unless every website is allowed", async () => {
+  using bridge = stubAccess();
+  await using screen = await render(<ChromeAccessSettings />);
+  bridge.debug(true);
+  await expect.element(screen.getByText("Asks before browsing")).toBeVisible();
+  const remove = screen.getByRole("button", { name: "Remove from list" });
+  await expect.element(remove).not.toBeInTheDocument();
+  bridge.debug();
+  await remove.click();
+  expect(bridge.changes).toEqual([
+    { connectionId: "profile", action: "forget", origin: request.origin },
+  ]);
+});
+
 it("separates debug access, clears a stale request on disconnect and never grants on dismissal", async () => {
   using bridge = stubAccess();
   await using _screen = await render(<ChromeAccessDialog />);
