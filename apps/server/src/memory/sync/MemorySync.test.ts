@@ -22,7 +22,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { DailyMemory } from "../DailyMemory.ts";
+import { applyInboxMoves, DailyMemory } from "../DailyMemory.ts";
 import { generalVaultPaths, registerMemoryDevice } from "../memoryVault.ts";
 import * as MemorySync from "./MemorySync.ts";
 import * as MicrosoftSignIn from "./microsoftSignIn.ts";
@@ -755,6 +755,46 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("MemorySync", (it
         }),
     );
   });
+
+  // regression: #573 a daily pass can consume a redacted note between syncs
+  it.effect.each([false, true])(
+    "keeps an inbox redaction after processing (interrupted upload %s)",
+    (interrupted) =>
+      Effect.gen(function* () {
+        const drive = new FakeOneDrive();
+        const mac = yield* setup(drive, MAC);
+        const pending = `Inbox/${MAC.shortId}/idea.md`;
+        const link = `Inbox/${MAC.shortId}/processed/2026-09-29/idea-2`;
+        const cloud = (path: string) => drive.file(`TritonAI Harness/memory/general/${path}`);
+        yield* Effect.gen(function* () {
+          yield* mac.registerDevice;
+          const sync = yield* connectSync;
+          yield* mac.write(pending, "Earlier draft.");
+          yield* sync.syncNow;
+          yield* mac.write(pending, "Remove this. Keep this.");
+          if (interrupted)
+            drive.onUpload = () => mac.denied.set(mac.path.join(mac.vault, ".sync"), "writes");
+          yield* sync.syncNow;
+          mac.denied.clear();
+          drive.onUpload = null;
+          assert.strictEqual((yield* sync.getStatus).sync.state, interrupted ? "error" : "idle");
+          assert.strictEqual(cloud(pending), "Remove this. Keep this.");
+
+          yield* mac.write(pending, "Keep this.");
+          const to = mac.path.join(mac.vault, link + ".md");
+          yield* applyInboxMoves(
+            [{ from: mac.path.join(mac.vault, pending), to, link }],
+            generalVaultPaths(mac.path, mac.path.dirname(mac.vault)),
+          );
+          yield* sync.syncNow;
+          assert.isNull(yield* mac.read(pending));
+          assert.isNull(cloud(pending));
+          assert.strictEqual(cloud(link + ".md"), "Keep this.");
+          yield* sync.syncNow;
+          assert.isNull(yield* mac.read(pending));
+        }).pipe(Effect.provide(mac.layer));
+      }),
+  );
 
   it.effect("restores a lost inbox while retaining its sync state", () =>
     Effect.gen(function* () {
