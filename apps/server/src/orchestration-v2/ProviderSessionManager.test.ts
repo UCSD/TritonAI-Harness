@@ -6154,6 +6154,140 @@ it.effect(
     }),
 );
 
+const layerSwitchableChrome = (configured: Ref.Ref<boolean>) =>
+  Layer.mock(ChromeBrowser.ChromeBrowserService)({
+    isConfigured: Ref.get(configured),
+    clearUserStop: () => Effect.void,
+  });
+
+const chromeToolsFor = Effect.fn("chromeToolsFor")(function* (threadId: ThreadId) {
+  const sessions = yield* McpProviderSessions.McpProviderSessions;
+  const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const token = (yield* sessions.read(threadId))?.authorizationHeader.replace(/^Bearer\s+/, "");
+  assert.isDefined(token);
+  return (yield* registry.resolve(token!))?.capabilities.has("chrome");
+});
+
+it.effect("turning Chrome on or off reaches a conversation that is already open", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const configured = yield* Ref.make(false);
+    const pendingWork = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-chrome-switch");
+      const otherThreadId = ThreadId.make("thread-chrome-switch-other");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: otherThreadId, now }),
+        ],
+      });
+      const next = Effect.fn("nextTurn")(function* (id: ThreadId) {
+        const runtime = yield* manager.open({
+          threadId: id,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.resumeThread({
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId: id,
+            providerSessionId,
+            now,
+          }),
+          threadId: id,
+          modelSelection,
+          runtimePolicy,
+        });
+        const { openCount, resumeCount, unloadedNativeThreadIds } = yield* Ref.get(state);
+        return { openCount, resumeCount, unloads: unloadedNativeThreadIds.length };
+      });
+      yield* next(otherThreadId);
+      assert.deepEqual(yield* next(threadId), { openCount: 1, resumeCount: 2, unloads: 0 });
+      assert.isFalse(yield* chromeToolsFor(threadId));
+
+      yield* Ref.set(configured, true);
+      yield* Ref.set(pendingWork, true);
+      assert.deepEqual(yield* next(threadId), { openCount: 1, resumeCount: 2, unloads: 0 });
+      assert.isFalse(yield* chromeToolsFor(threadId), "background work keeps its credential");
+
+      yield* Ref.set(pendingWork, false);
+      assert.deepEqual(yield* next(threadId), { openCount: 1, resumeCount: 3, unloads: 1 });
+      assert.isTrue(yield* chromeToolsFor(threadId));
+      assert.isFalse(yield* chromeToolsFor(otherThreadId), "another thread is left alone");
+      assert.deepEqual(yield* next(threadId), { openCount: 1, resumeCount: 3, unloads: 1 });
+
+      yield* Ref.set(configured, false);
+      assert.deepEqual(yield* next(threadId), { openCount: 1, resumeCount: 4, unloads: 2 });
+      assert.isFalse(yield* chromeToolsFor(threadId));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          hasPendingBackgroundWorkForThread: Ref.get(pendingWork),
+          serverSettingsLayer: ServerSettings.layerTest(),
+        }).pipe(Layer.provide(layerSwitchableChrome(configured))),
+      ),
+    );
+  }),
+);
+
+it.effect("turning Chrome on reopens an idle provider that lists its tools at open", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const configured = yield* Ref.make(false);
+    const pendingWork = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-chrome-switch-exclusive");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager
+        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+        .pipe(
+          Effect.andThen(Ref.get(state)),
+          Effect.map(({ openCount, closeCount }) => ({ openCount, closeCount })),
+        );
+      assert.deepEqual(yield* open, { openCount: 1, closeCount: 0 });
+      assert.isFalse(yield* chromeToolsFor(threadId));
+
+      yield* Ref.set(configured, true);
+      yield* Ref.set(pendingWork, true);
+      assert.deepEqual(yield* open, { openCount: 1, closeCount: 0 });
+
+      yield* Ref.set(pendingWork, false);
+      assert.deepEqual(yield* open, { openCount: 2, closeCount: 1 });
+      assert.isTrue(yield* chromeToolsFor(threadId));
+      assert.deepEqual(yield* open, { openCount: 2, closeCount: 1 });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ExclusiveCapabilities,
+          hasPendingBackgroundWork: Ref.get(pendingWork),
+          serverSettingsLayer: ServerSettings.layerTest(),
+        }).pipe(Layer.provide(layerSwitchableChrome(configured))),
+      ),
+    );
+  }),
+);
+
 it.effect.each(["missing", "file"] as const)(
   "rejects a %s workspace before opening a provider session",
   (workspaceState) =>
