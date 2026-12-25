@@ -365,7 +365,7 @@ export function inspectElement(element, properties) {
   for (const key of ['role', 'aria-label', 'aria-expanded', 'aria-checked', 'aria-selected', 'type', 'name', 'disabled', 'readonly', 'required', 'placeholder', 'title']) if (element.hasAttribute(key)) attributes[key] = clip(element.getAttribute(key), 256);
   const classNames = [];
   for (const value of element.classList) { if (classNames.length === 20) { truncated = true; break; } classNames.push(clip(value, 100)); }
-  let inert = false; for (let node = element; node; node = node.parentElement || node.getRootNode()?.host) if (node.inert) inert = true;
+  let inert = false; for (let node = element; node; node = node.assignedSlot || node.parentElement || node.getRootNode()?.host) if (node.inert) inert = true;
   const output = {
     tagName: clip(element.tagName.toLowerCase(), 100), id: clip(element.id, 256), classNames, attributes,
     rect: { x: box.x, y: box.y, width: box.width, height: box.height }, styles,

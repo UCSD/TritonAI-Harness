@@ -15,7 +15,7 @@ export class PageAdapter {
     this.chrome = chromeApi; this.attached = new Set(); this.snapshots = new Map(); this.sequence = 0; this.dialogs = new Map(); this.guards = new Map(); this.dialogWaiters = new Map();
     this.indicators = new TabIndicators(this);
     this.diagnostics = new PageDiagnostics(); this.emulations = new Map(); this.debugging = new PageDebugging(this);
-    this.scopes = new Map(); this.dialogTargets = new Map(); this.frames = new FrameRouter((target, method, params) => this.rawSend(target, method, params));
+    this.scopes = new Map(); this.dialogTargets = new Map(); this.expected = new Map(); this.held = new Map(); this.releasing = new Map(); this.frames = new FrameRouter((target, method, params) => this.rawSend(target, method, params));
   }
   invalidate(tabId) { for (const [key, snapshot] of this.snapshots) if (snapshot.tabId === tabId) this.snapshots.delete(key); }
   event(source, method, params) {
@@ -27,10 +27,14 @@ export class PageAdapter {
       this.dialogTargets.set(source.tabId, source);
       for (const resolve of this.dialogWaiters.get(source.tabId) || []) resolve({ dialogOpened: true, dialog });
     }
-    if (method === 'Page.javascriptDialogClosed') { this.dialogs.delete(source.tabId); this.dialogTargets.delete(source.tabId); }
+    if (method === 'Page.javascriptDialogClosed') {
+      this.dialogs.delete(source.tabId); this.dialogTargets.delete(source.tabId);
+      // Also covers a dialog the user answers in Chrome.
+      void this.releaseHeld(source.tabId).catch(() => {});
+    }
   }
   setActivity(tabId, activity, guard) { return this.indicators.set(tabId, activity, guard); }
-  detached(tabId) { this.indicators.forget(tabId); this.debugging.forget(tabId); this.diagnostics.clear(tabId); this.emulations.delete(tabId); this.attached.delete(tabId); this.invalidate(tabId); this.dialogs.delete(tabId); this.dialogTargets.delete(tabId); this.frames.clear(tabId); this.scopes.delete(tabId); }
+  detached(tabId) { this.indicators.forget(tabId); this.debugging.forget(tabId); this.diagnostics.clear(tabId); this.emulations.delete(tabId); this.attached.delete(tabId); this.invalidate(tabId); this.dialogs.delete(tabId); this.dialogTargets.delete(tabId); this.frames.clear(tabId); this.scopes.delete(tabId); this.expected.delete(tabId); this.held.delete(tabId); }
   async attach(tabId) {
     if (this.attached.has(tabId)) return;
     try { await this.chrome.debugger.attach({ tabId }, '1.3'); }
@@ -57,21 +61,34 @@ export class PageAdapter {
       } finally { clearTimeout(timer); }
     }
     await Promise.all([debugCleanup, indicatorCleanup]);
-    this.invalidate(tabId); this.dialogs.delete(tabId); this.dialogTargets.delete(tabId); this.frames.clear(tabId); this.scopes.delete(tabId);
+    this.invalidate(tabId); this.dialogs.delete(tabId); this.dialogTargets.delete(tabId); this.frames.clear(tabId); this.scopes.delete(tabId); this.expected.delete(tabId); this.held.delete(tabId);
     if (this.attached.delete(tabId)) { try { await this.chrome.debugger.detach({ tabId }); } catch { /* A closed tab is already detached. */ } }
   }
   async disconnect() { await Promise.all([...this.attached].map(tabId => this.detach(tabId))); }
   async send(tabId, method, args = {}, mutation = false) {
     const scope = this.scopes.get(tabId);
     if (method.startsWith('Input.')) return this.sendInput(tabId, method, args);
-    if (method === 'Runtime.evaluate' && scope?.executionContextId !== undefined) args = { ...args, contextId: scope.executionContextId };
+    if (method === 'Runtime.evaluate' && scope?.uniqueContextId !== undefined) args = { ...args, uniqueContextId: scope.uniqueContextId };
     if (method === 'DOM.resolveNode' && scope?.executionContextId !== undefined) args = { ...args, executionContextId: scope.executionContextId };
     if (method === 'Accessibility.getFullAXTree' && scope?.frameId) args = { ...args, frameId: scope.frameId };
     return this.rawSend(method === 'Page.handleJavaScriptDialog' ? this.dialogTargets.get(tabId) || { tabId } : scope?.target || { tabId }, method, args, mutation);
   }
-  async sendInput(tabId, method, args = {}) {
+  async sendInput(tabId, method, args = {}, documents = this.expected.get(tabId)) {
+    const release = ['mouseReleased', 'keyUp'].includes(args.type);
     const mutation = (method === 'Input.dispatchMouseEvent' && args.type === 'mousePressed') || (method === 'Input.dispatchKeyEvent' && ['keyDown', 'rawKeyDown'].includes(args.type));
-    return this.rawSend({ tabId }, method, args, mutation);
+    try { return await this.rawSend({ tabId }, method, args, mutation, documents); }
+    catch (error) {
+      // A dialog can open between two steps of one gesture. This step never ran.
+      if (error.code === 'PAGE_NAVIGATING' && release) { this.hold(tabId, method, args, documents); return { navigating: true }; }
+      if (error.code === 'DIALOG_OPEN' && method.startsWith('Input.') && this.dialogs.has(tabId)) return { dialogOpened: true, undelivered: true, dialog: this.dialogs.get(tabId) };
+      throw error;
+    }
+  }
+  async unlessDialog(tabId, task) {
+    let waiter; const waiters = this.dialogWaiters.get(tabId) || new Set(); this.dialogWaiters.set(tabId, waiters);
+    const opened = new Promise((_, reject) => { waiter = () => reject(new BrowserFault('DIALOG_OPEN', 'Respond to the open JavaScript dialog with page.dialog before continuing.')); waiters.add(waiter); });
+    if (this.dialogs.has(tabId)) waiter();
+    try { return await Promise.race([task(), opened]); } finally { waiters.delete(waiter); }
   }
   async rawSend(target, method, args = {}, mutation = false) {
     const tabId = target.tabId;
@@ -81,7 +98,8 @@ export class PageAdapter {
     if (dialogSensitive && this.dialogs.has(tabId)) fault('DIALOG_OPEN', 'Respond to the open JavaScript dialog with page.dialog before continuing.');
     if (mutation) this.beforeMutation?.(tabId);
     try {
-      const waiting = [];
+      const waiting = []; const gone = this.frames.tabs.get(tabId)?.sessions.get(target.sessionId)?.gone;
+      if (gone) waiting.push(gone);
       if (dialogSensitive) waiting.push(new Promise(resolve => {
         waiter = resolve;
         const waiters = this.dialogWaiters.get(tabId) || new Set(); waiters.add(resolve); this.dialogWaiters.set(tabId, waiters);
@@ -91,8 +109,37 @@ export class PageAdapter {
         new Promise((_, reject) => { timer = setTimeout(() => reject(new BrowserFault('CDP_TIMEOUT', 'Chrome did not complete this action. Inspect for a page dialog, or stop this task.')), 10000); }),
         ...waiting
       ]) || {};
-    } catch (error) { if (error instanceof BrowserFault) throw error; fault('BROWSER_ACTION_FAILED', bounded(error.message || error, 1000)); }
+    } catch (error) {
+      if (error instanceof BrowserFault) throw error;
+      if (/uniqueContextId not found|Cannot find context with specified id|Execution context was destroyed|Inspected target navigated or closed/.test(error.message)) fault('PAGE_CHANGED', 'The page navigated before this action reached it. Inspect the page before deciding whether to repeat the action.');
+      fault('BROWSER_ACTION_FAILED', bounded(error.message || error, 1000));
+    }
     finally { clearTimeout(timer); if (waiter) this.dialogWaiters.get(tabId)?.delete(waiter); }
+  }
+  // Remember which documents an action was aimed at. Input goes to whatever is
+  // on screen, so it is refused once any of them has been replaced.
+  expect(tabId, scope) {
+    const documents = this.expected.get(tabId) || new Map(); this.expected.set(tabId, documents);
+    for (const [frameId, loaderId] of this.frames.documents(tabId, scope.frameId)) documents.set(frameId, loaderId);
+  }
+  // A dialog or a pending navigation can keep a pressed button or key from being
+  // released. Keep the release until that ends, for the same document only.
+  hold(tabId, method, args, documents = this.expected.get(tabId)) { this.held.set(tabId, { method, args, documents: new Map(documents) }); }
+  releaseHeld(tabId) {
+    if (this.releasing.has(tabId)) return this.releasing.get(tabId);
+    const held = this.held.get(tabId);
+    if (!held || this.dialogs.has(tabId)) return Promise.resolve({});
+    this.held.delete(tabId);
+    const task = this.sendInput(tabId, held.method, held.args, held.documents).then(result => {
+      if (result.undelivered) this.held.set(tabId, held);
+      return result;
+    }, async error => {
+      // With its document gone there is nothing left to release. Any other
+      // refusal ends the gesture by detaching rather than by skipping a check.
+      if (error.code !== 'PAGE_CHANGED') await this.detach(tabId);
+      return {};
+    }).finally(() => this.releasing.delete(tabId));
+    this.releasing.set(tabId, task); return task;
   }
   async loader(tabId) { return this.frames.loader(tabId, this.scopes.get(tabId)?.frameId); }
   async waitReady(tabId, args = {}, assertOwned = () => {}) {
@@ -106,7 +153,7 @@ export class PageAdapter {
         const page = result?.value;
         const scope = this.scopes.get(tabId); const childFrame = scope && scope.frameId !== scope.mainFrameId;
         if (page && (childFrame || !tab.pendingUrl) && /^(https?:|about:(blank|srcdoc)$)/.test(page.url) && (args.loadState === 'load' ? page.ready === 'complete' : ['interactive', 'complete'].includes(page.ready)) && (!args.url || page.url === args.url)) return { ready: true, url: page.url };
-      } catch (error) { if (!['BROWSER_ACTION_FAILED'].includes(error.code)) throw error; }
+      } catch (error) { if (!['BROWSER_ACTION_FAILED', 'PAGE_CHANGED'].includes(error.code)) throw error; }
       await delay(100);
     } while (Date.now() < deadline);
     fault('TIMEOUT', 'The page did not reach the requested URL or loading state.');
@@ -143,20 +190,34 @@ export class PageAdapter {
   }
   referenceSnapshot(tabId, ref) { return [...this.snapshots.values()].find(snapshot => snapshot.tabId === tabId && snapshot.refs.has(ref)); }
   async object(tabId, args) {
-    const backendNodeId = await this.target(tabId, args);
+    const backendNodeId = await this.target(tabId, args); const executionContextId = this.scopes.get(tabId)?.executionContextId;
     try {
-      const { object } = await this.send(tabId, 'DOM.resolveNode', { backendNodeId });
+      const { object } = await this.send(tabId, 'DOM.resolveNode', { backendNodeId, ...(executionContextId === undefined ? {} : { executionContextId }) });
       if (!object?.objectId) fault('STALE_REF', 'The element no longer exists. Take another snapshot.');
       return object.objectId;
-    } catch (error) { if (args.ref && ['BROWSER_ACTION_FAILED', 'FRAME_NOT_FOUND'].includes(error.code)) fault('STALE_REF', 'The element changed. Take another snapshot.'); throw error; }
+    } catch (error) { if (args.ref && ['BROWSER_ACTION_FAILED', 'FRAME_NOT_FOUND', 'PAGE_CHANGED'].includes(error.code)) fault('STALE_REF', 'The element changed. Take another snapshot.'); throw error; }
   }
-  async call(tabId, args, functionDeclaration, values = []) {
-    const objectId = await this.object(tabId, args);
-    try {
+  // Object handles belong to one document, and Chrome refuses them once it is
+  // gone. Node numbers do not, so never send an action by number.
+  async withObject(tabId, args, action) {
+    const objectId = await this.object(tabId, args); let result;
+    try { return result = await action(objectId); }
+    finally {
+      const released = this.send(tabId, 'Runtime.releaseObject', { objectId }).catch(() => {});
+      if (!result?.dialogOpened && !this.dialogs.has(tabId)) await released; // A dialog would block this for its whole lifetime.
+    }
+  }
+  async invoke(tabId, args, functionDeclaration, values = []) {
+    return this.withObject(tabId, args, async objectId => {
       const result = await this.send(tabId, 'Runtime.callFunctionOn', { objectId, functionDeclaration, arguments: values.map(value => ({ value })), returnByValue: true, awaitPromise: false });
       if (result.exceptionDetails) fault('ELEMENT_ACTION_FAILED', bounded(result.exceptionDetails.exception?.description || result.exceptionDetails.text, 1000));
-      return result.result?.value;
-    } finally { await this.send(tabId, 'Runtime.releaseObject', { objectId }).catch(() => {}); }
+      return result.dialogOpened ? result : { value: result.result?.value };
+    });
+  }
+  async call(tabId, args, functionDeclaration, values = []) {
+    const result = await this.invoke(tabId, args, functionDeclaration, values);
+    if (result.dialogOpened) fault('DIALOG_OPEN', 'A JavaScript dialog interrupted this action. Respond with page.dialog, then inspect the page before retrying.');
+    return result.value;
   }
   async snapshot(tabId) {
     const scope = this.scopes.get(tabId);
@@ -184,9 +245,10 @@ export class PageAdapter {
     const previous = this.scopes.get(tabId);
     const requestedFrameId = args.frameId ?? (args.ref ? this.referenceSnapshot(tabId, args.ref)?.frameId : undefined);
     try {
-      if (requestedFrameId && requestedFrameId !== previous?.frameId) this.scopes.set(tabId, await this.frames.select(tabId, requestedFrameId));
-      const backendNodeId = await this.target(tabId, args);
-      if (options.scroll !== false) await this.send(tabId, 'DOM.scrollIntoViewIfNeeded', { backendNodeId });
+      if (requestedFrameId && requestedFrameId !== previous?.frameId) {
+        const scope = await this.frames.select(tabId, requestedFrameId); this.scopes.set(tabId, scope); this.expect(tabId, scope);
+      }
+      if (options.scroll !== false) await this.withObject(tabId, args, objectId => this.send(tabId, 'DOM.scrollIntoViewIfNeeded', { objectId }));
       const point = await this.call(tabId, args, pointerProbe.toString());
       if (!point?.ok) fault('ELEMENT_NOT_ACTIONABLE', 'The element is disabled, outside the viewport, or covered by another element. Inspect the page before clicking.');
       return await this.frames.rootPoint(tabId, this.scopes.get(tabId), { x: point.x, y: point.y });
@@ -194,7 +256,7 @@ export class PageAdapter {
   }
   async click(tabId, args) { return clickInteraction(this, tabId, args); }
   async press(tabId, args) {
-    if (args.ref || args.selector || args.locator) await this.send(tabId, 'DOM.focus', { backendNodeId: await this.target(tabId, args) });
+    if (args.ref || args.selector || args.locator) await this.withObject(tabId, args, objectId => this.send(tabId, 'DOM.focus', { objectId }));
     if (typeof args.key !== 'string' || args.key.length > 80) fault('INVALID_ARGUMENT', 'key is required, for example Enter or Control+a.');
     const parts = args.key.split('+'); const raw = parts.pop(); let modifiers = 0;
     for (const modifier of parts) {
@@ -207,8 +269,14 @@ export class PageAdapter {
     const keyCode = special[raw]?.[1] || (/^[a-z]$/i.test(raw) ? `Key${raw.toUpperCase()}` : /^[0-9]$/.test(raw) ? `Digit${raw}` : '');
     const text = !(modifiers & 7) ? (raw === 'Enter' ? '\r' : key.length === 1 ? key : undefined) : undefined;
     const pressed = await this.send(tabId, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code: keyCode, modifiers, windowsVirtualKeyCode: virtualKey, ...(text ? { text, unmodifiedText: text } : {}) });
-    if (pressed.dialogOpened) return { pressed: args.key, dialog: pressed.dialog };
-    const released = await this.send(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code: keyCode, modifiers, windowsVirtualKeyCode: virtualKey });
+    const release = { type: 'keyUp', key, code: keyCode, modifiers, windowsVirtualKeyCode: virtualKey };
+    if (pressed.undelivered) return { pressed: false, dialog: pressed.dialog, message: 'A dialog opened before the key was pressed. Respond to it, then inspect the page before retrying.' };
+    if (pressed.dialogOpened) { this.hold(tabId, 'Input.dispatchKeyEvent', release); return { pressed: args.key, dialog: pressed.dialog }; }
+    let released;
+    try { released = await this.send(tabId, 'Input.dispatchKeyEvent', release); }
+    catch (error) { if (error.code !== 'PAGE_CHANGED') throw error; return { pressed: args.key, pageChanged: true }; }
+    if (released.undelivered) this.hold(tabId, 'Input.dispatchKeyEvent', release);
+    if (released.navigating) return { pressed: args.key, pageChanged: true };
     return { pressed: args.key, ...(released.dialogOpened ? { dialog: released.dialog } : {}) };
   }
   async execute(tabId, operation, args, assertOwned = () => {}) {
@@ -223,10 +291,12 @@ export class PageAdapter {
       if (operation === 'page.snapshot' && this.dialogs.has(tabId)) return { dialog: this.dialogs.get(tabId), refs: [], scope: 'A JavaScript dialog is open. Use page.dialog to respond.' };
       if (operation !== 'page.dialog') {
         const snapshot = args.ref ? this.referenceSnapshot(tabId, args.ref) : undefined;
-        this.scopes.set(tabId, await this.frames.select(tabId, args.frameId ?? snapshot?.frameId));
+        if (this.held.has(tabId)) await this.releaseHeld(tabId);
+        const scope = await this.frames.select(tabId, args.frameId ?? snapshot?.frameId);
+        this.scopes.set(tabId, scope); this.expect(tabId, scope);
       }
       return await this.runOperation(tabId, operation, args, assertOwned);
-    } finally { this.guards.delete(tabId); this.scopes.delete(tabId); }
+    } finally { this.guards.delete(tabId); this.scopes.delete(tabId); this.expected.delete(tabId); }
   }
   async runOperation(tabId, operation, args, assertOwned = () => {}) {
     assertOwned(); await this.attach(tabId); assertOwned();
@@ -242,9 +312,9 @@ export class PageAdapter {
     if (operation === 'page.click') return this.click(tabId, args);
     if (operation === 'page.fill') {
       if (typeof args.text !== 'string' || args.text.length > 100000) fault('INVALID_ARGUMENT', 'text must be a string of at most 100000 characters.');
-      await this.call(tabId, args, `function(text) {
+      const result = await this.invoke(tabId, args, `function(text) {
         if (!this.isConnected || this.matches(':disabled') || this.readOnly || this.closest('[inert]')) throw new Error('This element cannot be edited.');
-        for (let node=this;node;node=node.parentElement||node.getRootNode()?.host) if (node.inert) throw new Error('This element is inert.');
+        for (let node=this;node;node=node.assignedSlot||node.parentElement||node.getRootNode()?.host) if (node.inert) throw new Error('This element is inert.');
         this.focus();
         if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
           if (this.type === 'file') throw new Error('Use page.upload for file inputs.');
@@ -256,6 +326,8 @@ export class PageAdapter {
         this.dispatchEvent(new Event('input', {bubbles:true,composed:true})); this.dispatchEvent(new Event('change', {bubbles:true}));
         return true;
       }`, [args.text]);
+      // A focus or input handler can open a dialog before the text is stored.
+      if (result.dialogOpened || result.value !== true) return { pending: true, ...(result.dialogOpened ? { dialog: result.dialog } : {}), message: 'The field may not be filled yet. Respond to any dialog with page.dialog, then read the field before repeating this action.' };
       return { filled: true, ...(this.dialogs.has(tabId) ? { dialog: this.dialogs.get(tabId) } : {}) };
     }
     if (operation === 'page.press') return this.press(tabId, args);
@@ -281,11 +353,15 @@ export class PageAdapter {
     if (operation === 'page.wait') return waitForPage(this, tabId, args, assertOwned);
     if (operation === 'page.upload') {
       if (!Array.isArray(args.files) || args.files.length === 0 || args.files.length > 20 || args.files.some(file => typeof file !== 'string' || file.length > 4096 || !/^(\/|[A-Za-z]:[\\/])/.test(file))) fault('INVALID_ARGUMENT', 'files must contain 1–20 absolute local file paths.');
-      await this.send(tabId, 'DOM.setFileInputFiles', { backendNodeId: await this.target(tabId, args), files: args.files }); return { uploaded: args.files.length };
+      await this.withObject(tabId, args, objectId => this.send(tabId, 'DOM.setFileInputFiles', { objectId, files: args.files })); return { uploaded: args.files.length };
     }
     if (operation === 'page.dialog') {
       if (typeof args.accept !== 'boolean') fault('INVALID_ARGUMENT', 'accept must be a boolean.');
-      await this.send(tabId, 'Page.handleJavaScriptDialog', { accept: args.accept, ...(typeof args.promptText === 'string' ? { promptText: args.promptText.slice(0, 10000) } : {}) }); return { handled: true };
+      await this.send(tabId, 'Page.handleJavaScriptDialog', { accept: args.accept, ...(typeof args.promptText === 'string' ? { promptText: args.promptText.slice(0, 10000) } : {}) });
+      // Finish the interrupted click or key press. That can open another dialog.
+      for (let attempt = 0; this.dialogs.has(tabId) && attempt < 20; attempt++) await delay(25);
+      const released = await this.releaseHeld(tabId);
+      return { handled: true, ...(released.dialogOpened ? { dialog: released.dialog } : {}) };
     }
     fault('UNKNOWN_OPERATION', `Unsupported page operation: ${operation}`);
   }

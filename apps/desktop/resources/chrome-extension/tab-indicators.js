@@ -9,19 +9,23 @@ export function updateTitleIndicator(prefix) {
   if (!document.head) return false;
   if (!state) {
     state = { prefix, base: document.title, rendered: undefined, expires: 0 };
+    // Only the exact title we wrote is ours. A site may start its own title with
+    // the same emoji, or build a new title from the one it can see.
     const capture = () => {
       const current = document.title;
-      if (current !== state.rendered) state.base = state.rendered !== undefined && current.startsWith(state.prefix) ? current.slice(state.prefix.length) : current;
+      if (current === state.rendered) return;
+      state.base = state.rendered && state.base && current.includes(state.rendered) ? current.replace(state.rendered, () => state.base) : current;
     };
     state.sync = () => {
       capture();
-      state.rendered = state.prefix + state.base;
+      // Chrome trims and collapses the title it reports.
+      state.rendered = (state.prefix + state.base).replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '');
       if (document.title !== state.rendered) document.title = state.rendered;
     };
     state.stop = () => {
       capture(); state.observer.disconnect(); clearInterval(state.timer);
       removeEventListener('pageshow', state.resume);
-      if (document.title === state.rendered || document.title.startsWith(state.prefix)) document.title = state.base;
+      if (document.title !== state.base) document.title = state.base;
       delete globalThis[key];
     };
     state.resume = () => { if (Date.now() >= state.expires) state.stop(); else state.sync(); };
@@ -51,20 +55,23 @@ export class TabIndicators {
     if (!frameTree?.frame?.id) throw new Error('Tab document is not ready.');
     const { executionContextId } = await this.adapter.rawSend({ tabId }, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'agent-browser-tab-indicator' }); check();
     if (!Number.isInteger(executionContextId)) throw new Error('Tab indicator context is unavailable.');
-    this.contexts.set(tabId, executionContextId);
-    const result = await this.adapter.rawSend({ tabId }, 'Runtime.evaluate', { contextId: executionContextId, expression: expression(ACTIVITY_PREFIXES[activity]), returnByValue: true, timeout: 1000 });
+    // Numeric context IDs are reused by later documents, the unique one is not.
+    const { frames } = this.adapter; const world = await frames.createdWorld(frames.tabs.get(tabId), '', executionContextId); check();
+    if (!world?.uniqueId) throw new Error('Tab indicator context is unavailable.');
+    const uniqueContextId = world.uniqueId; this.contexts.set(tabId, uniqueContextId);
+    const result = await this.adapter.rawSend({ tabId }, 'Runtime.evaluate', { uniqueContextId, expression: expression(ACTIVITY_PREFIXES[activity]), returnByValue: true, timeout: 1000 });
     check();
     if (result.exceptionDetails || result.result?.value !== true) throw new Error('Tab indicator could not update this document.');
   }
   async clear(tabId) {
-    const contextId = this.contexts.get(tabId); this.forget(tabId);
-    if (contextId === undefined) return;
+    const uniqueContextId = this.contexts.get(tabId); this.forget(tabId);
+    if (uniqueContextId === undefined) return;
     let timer;
     try {
       // Fixed cleanup in our own isolated world must work after Stop/revocation.
       // Never attach to a new document just to clean up an old one.
       await Promise.race([
-        this.adapter.chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { contextId, expression: expression(null), returnByValue: true, timeout: 1000 }),
+        this.adapter.chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { uniqueContextId, expression: expression(null), returnByValue: true, timeout: 1000 }),
         new Promise(resolve => { timer = setTimeout(resolve, 1200); }),
       ]);
     } catch { /* Closed/navigated/detached pages have no reachable old context. */ }

@@ -4,14 +4,22 @@ import { siteOrigin } from './access.js';
 const fail = (code, message) => { throw new BrowserFault(code, message); };
 const discovery = new Set(['Page.enable', 'DOM.enable', 'Runtime.enable', 'Network.enable', 'Log.enable', 'Target.setAutoAttach', 'Page.getFrameTree']);
 const debugOperations = new Set(['page.profile', 'page.performance', 'page.inspect']);
+const objectMethods = new Set(['Runtime.callFunctionOn', 'DOM.describeNode', 'DOM.focus', 'DOM.scrollIntoViewIfNeeded', 'DOM.setFileInputFiles']);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const web = value => typeof value === 'string' && /^https?:/.test(value);
 const inherited = value => value === 'about:blank' || value === 'about:srcdoc';
 const canonical = value => { try { return siteOrigin(value); } catch { return inherited(value) ? value : 'unsupported:'; } };
 
 // This gates agent operations, not page-initiated requests or JavaScript. Public
 // Chrome APIs do not provide a document-isolated CPU profiler or a site firewall.
+//
+// An address read earlier proves nothing about the document a command reaches.
+// Scripts and element actions therefore carry an identity that Chrome refuses
+// after a navigation. Input and captures have no such identity, so every frame
+// is read again from Chrome immediately before them, and captures afterwards.
 export function installAccessControl(controller, pages, access) {
   const tops = new Map(), versions = new Map(), epochs = new Map(), active = new Map();
-  const tokens = new WeakMap(), admissions = new WeakMap(), contexts = new Map(), objects = new Map(), detaching = new Map();
+  const tokens = new WeakMap(), admissions = new WeakMap(), objects = new Map(), detaching = new Map();
   const initialNavigation = new Map(), history = new Map(), observed = new Map();
   let revision = 0;
   const epoch = tabId => epochs.get(tabId) || 0;
@@ -37,7 +45,10 @@ export function installAccessControl(controller, pages, access) {
     if (frame?.url && !inherited(frame.url)) initialNavigation.delete(tabId);
     if (frame?.url && !(frame.url === 'about:blank' && initialNavigation.has(tabId))) urls.push(canonical(frame.url));
     if (!urls.length) fail('SITE_ACCESS_REQUIRED', 'Refresh this tab before requesting website access.');
-    return [...new Set(urls.map(url => inherited(url) ? controller.state.tabs[tabId]?.openerOrigin || 'unsupported:' : url))];
+    const resolved = urls.map(url => inherited(url) ? controller.state.tabs[tabId]?.openerOrigin || 'unsupported:' : url);
+    // Chrome knows whose origin a blank document really runs with.
+    const origin = state?.contexts.get(state.mainFrameId)?.origin;
+    return [...new Set(web(origin) ? [...resolved, canonical(origin)] : resolved)];
   };
   const checkUrl = (url, id, capability = 'ordinary', prompt = true) => {
     if (prompt) return access.check(url, id, capability, controller.storedSession(id)?.name);
@@ -52,6 +63,8 @@ export function installAccessControl(controller, pages, access) {
       if (seen.has(frame.frameId) || seen.size >= 64) fail('FRAME_UNAVAILABLE', 'The frame ancestry could not be verified.');
       seen.add(frame.frameId);
       if (!inherited(frame.url)) urls.push(canonical(frame.url));
+      const origin = state.contexts.get(frame.frameId)?.origin;
+      if (web(origin)) urls.push(canonical(origin));
       if (!frame.parentFrameId) break;
       frame = state.frames.get(frame.parentFrameId);
       if (!frame) fail('FRAME_UNAVAILABLE', 'The frame ancestry could not be verified.');
@@ -77,24 +90,23 @@ export function installAccessControl(controller, pages, access) {
     }
     if (capability === 'debug') for (const url of topUrls(tabId)) checkUrl(url, id, 'debug', prompt);
   };
-  const remember = (map, tabId, key, value) => {
-    const entries = map.get(tabId) || new Map(); map.set(tabId, entries);
-    entries.set(key, value); if (entries.size > 2048) entries.delete(entries.keys().next().value);
+  const objectKey = (target, id) => JSON.stringify([target.sessionId || '', id]);
+  const remember = (target, objectId, frameId) => {
+    const entries = objects.get(target.tabId) || new Map(); objects.set(target.tabId, entries);
+    entries.set(objectKey(target, objectId), { frameId, sessionKey: target.sessionId || '' }); if (entries.size > 2048) entries.delete(entries.keys().next().value);
   };
-  const contextKey = (target, id) => JSON.stringify([target.sessionId || '', id]);
   const resolveFrame = (target, args = {}) => {
     const state = stateFor(target.tabId);
     if (args.frameId !== undefined) return args.frameId;
     const contextId = args.contextId ?? args.executionContextId;
     if (contextId !== undefined) {
-      const cached = contexts.get(target.tabId)?.get(contextKey(target, contextId));
-      if (cached) return cached;
-      for (const [id, context] of state?.contexts || []) if (context.executionContextId === contextId && context.sessionKey === (target.sessionId || '')) return id;
+      const world = pages.frames.world(target.tabId, target.sessionId, contextId);
+      if (world) return world.frameId;
       fail('FRAME_UNAVAILABLE', 'The execution context could not be associated with an approved frame.');
     }
     if (args.objectId !== undefined) {
-      const frame = objects.get(target.tabId)?.get(contextKey(target, args.objectId));
-      if (frame) return frame;
+      const object = objects.get(target.tabId)?.get(objectKey(target, args.objectId));
+      if (object) return object.frameId;
     }
     const scope = pages.scopes.get(target.tabId);
     if (scope && (scope.target.sessionId || '') === (target.sessionId || '')) return scope.frameId;
@@ -124,7 +136,7 @@ export function installAccessControl(controller, pages, access) {
   const detach = tabId => {
     if (detaching.has(tabId)) return detaching.get(tabId);
     // Mark revoked synchronously; cleanup may need bounded unguarded CDP calls.
-    epochs.set(tabId, epoch(tabId) + 1); contexts.delete(tabId); objects.delete(tabId); history.delete(tabId);
+    epochs.set(tabId, epoch(tabId) + 1); objects.delete(tabId); history.delete(tabId);
     const task = Promise.resolve(pages.detach(tabId)).finally(() => { if (detaching.get(tabId) === task) detaching.delete(tabId); });
     detaching.set(tabId, task); return task;
   };
@@ -137,11 +149,11 @@ export function installAccessControl(controller, pages, access) {
   controller.safeTab = async tabId => {
     const version = versions.get(tabId) || 0; const tab = await original.safeTab(tabId);
     if ((versions.get(tabId) || 0) === version) {
-      // Only a newly-created agent tab can use its approved initial pending URL
-      // while Chrome still reports the empty initial document. User tabs and
-      // captured popups retain their ordinary URL/inherited-origin rules.
+      // Only a newly-created agent tab is judged by its pending URL alone while
+      // Chrome still reports the empty initial document. That URL follows
+      // redirects. User tabs and captured popups keep their ordinary rules.
       const initial = initialNavigation.get(tabId);
-      const waiting = initial && (!tab.url || tab.url === 'about:blank') && canonical(tab.pendingUrl) === initial;
+      const waiting = initial && (!tab.url || tab.url === 'about:blank') && web(tab.pendingUrl);
       if (!waiting && !/^https?:/.test(tab.url || '')) initialNavigation.delete(tabId);
       tops.set(tabId, [...new Set((waiting ? [tab.pendingUrl] : [tab.url, tab.pendingUrl]).filter(Boolean).map(canonical))]);
     }
@@ -220,20 +232,28 @@ export function installAccessControl(controller, pages, access) {
       const result = await original.run(id, operation, args, token, deadlineMs);
       check();
       if (operation === 'tabs.open' && result?.tabId !== undefined) {
-        initialNavigation.set(result.tabId, canonical(args.url));
         // Chrome can briefly expose neither URL while a new background tab
         // commits its first document. Only re-read that same tab. Never issue
         // a second create or substitute the requested origin for a real URL.
+        let tab;
         for (let attempt = 0; ; attempt++) {
           check(); controller.owned(id, result.tabId);
-          try { await controller.safeTab(result.tabId); break; }
+          try { tab = await controller.safeTab(result.tabId); break; }
           catch (error) {
             if (error.code !== 'INVALID_ARGUMENT') throw error;
             if (attempt >= 20) fail('TAB_NOT_READY', 'The tab was created but its URL is not available yet. Inspect the existing task tabs before continuing. Do not open another tab.');
             await new Promise(resolve => setTimeout(resolve, 50));
           }
         }
-        check(); controller.owned(id, result.tabId); checkTop(result.tabId, id);
+        check(); controller.owned(id, result.tabId);
+        try { checkTop(result.tabId, id); }
+        catch (error) {
+          if (!['SITE_ACCESS_REQUIRED', 'SITE_BLOCKED'].includes(error.code)) throw error;
+          // The tab exists and belongs to this task. Failing here would lose its
+          // ID and invite a second tab, so report it without the page's details.
+          return { tabId: result.tabId, opened: true, accessRequired: { code: error.code, message: `The new tab was redirected. ${error.message} Continue in this tab; do not open another one.` } };
+        }
+        return { ...result, ...controller.describe(tab) };
       }
       return result;
     } finally { if (tabId !== undefined) active.delete(tabId); tokens.delete(token); }
@@ -263,19 +283,59 @@ export function installAccessControl(controller, pages, access) {
       contentCheck();
     }
     const result = await original.pageExecute(tabId, operation, args, check);
-    check(); contentCheck(); return result;
+    check(); contentCheck();
+    // Listing frames must not reveal the path or query of a site without access.
+    if (operation === 'page.frames') return { ...result, frames: result.frames.map(frame => web(frame.url) && !access.allows(frame.url, id) ? { ...frame, url: canonical(frame.url), name: '', accessRequired: true } : frame) };
+    return result;
   };
-  pages.rawSend = async (target, method, args = {}, mutation = false) => {
+  // Name the one document a command may reach. Chrome rejects the command if
+  // that document is gone, even if we have not heard about the navigation yet.
+  const bind = (target, method, args) => {
+    if (method === 'Runtime.evaluate') {
+      const state = stateFor(target.tabId), { contextId, ...rest } = args;
+      const world = args.uniqueContextId !== undefined ? [...state?.worlds.values() || []].find(item => item.uniqueId === args.uniqueContextId)
+        : contextId !== undefined ? pages.frames.world(target.tabId, target.sessionId, contextId)
+          : state?.contexts.get(resolveFrame(target));
+      if (!world?.uniqueId || world.sessionKey !== (target.sessionId || '')) fail('PAGE_CHANGED', 'The page changed before this action could be tied to it. Inspect the page again.');
+      return { frameId: world.frameId, args: { ...rest, uniqueContextId: world.uniqueId } };
+    }
+    if (objectMethods.has(method) && !objects.get(target.tabId)?.has(objectKey(target, args.objectId))) fail('PAGE_CHANGED', 'This element does not belong to a page that is still open. Inspect the page again.');
+    return { frameId: resolveFrame(target, args), args };
+  };
+  // Input lands on whatever is on screen when it arrives, and a capture shows
+  // it. Ask Chrome for every document now, and wait out navigations under way.
+  const settle = async (tabId, id, documents, patient, check) => {
+    const deadline = Date.now() + (patient === false ? 500 : 2000);
+    const navigating = next => {
+      if (web(next?.url)) checkUrl(next.url, id);
+      fail('PAGE_NAVIGATING', 'The page is still navigating. Wait for it to finish, then inspect it before repeating this action.');
+    };
+    for (;;) {
+      // Chrome does not answer for a tab whose next page is still on its way.
+      const answer = pages.unlessDialog(tabId, () => pages.frames.refresh(tabId)).then(() => true); answer.catch(() => {});
+      let timer; const late = new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), false); });
+      const answered = await Promise.race([answer, late]).finally(() => clearTimeout(timer)); check();
+      const { frames, leaving, mainFrameId } = stateFor(tabId);
+      if (!answered) navigating(leaving.get(mainFrameId));
+      for (const [frameId, loaderId] of documents || []) if (frames.get(frameId)?.loaderId !== loaderId) fail('PAGE_CHANGED', 'The page navigated during this action. Inspect the new page before continuing.');
+      const next = !patient ? undefined : [...leaving].find(([frameId, item]) => documents?.has(frameId) || (!inherited(item.url) && !access.allows(item.url, id)))?.[1];
+      if (!next) return;
+      if (Date.now() >= deadline) navigating(next);
+      await delay(50); check();
+    }
+  };
+  const sameDocuments = (first, second) => first.size === second.size && [...first].every(([frameId, loaderId]) => second.get(frameId) === loaderId);
+  pages.rawSend = async (target, method, args = {}, mutation = false, documents = pages.expected.get(target.tabId)) => {
     const tabId = target.tabId, running = active.get(tabId), id = ownerFor(tabId).sessionId;
     const guard = makeGuard(id, tabId, running?.generation ?? controller.generation, running?.deadlineMs, running?.epoch ?? epoch(tabId));
-    let frameId;
+    const input = method.startsWith('Input.'), capture = method === 'Page.captureScreenshot';
+    let bound = { args };
     const check = () => {
       guard();
       if (discovery.has(method)) return;
-      frameId = resolveFrame(target, args);
       const capability = debugOperations.has(running?.operation) || method.startsWith('Profiler.') || method.startsWith('Performance.') ? 'debug' : 'ordinary';
-      checkFrame(tabId, frameId, id, capability);
-      if (method.startsWith('Input.') || ['Page.captureScreenshot', 'Accessibility.getFullAXTree', 'Page.handleJavaScriptDialog'].includes(method)) checkAll(tabId, id);
+      checkFrame(tabId, bound.frameId, id, capability);
+      if (input || capture || ['Accessibility.getFullAXTree', 'Page.handleJavaScriptDialog'].includes(method)) checkAll(tabId, id);
       if (method.startsWith('Profiler.')) checkAll(tabId, id, 'debug', true);
       if (method === 'Page.navigateToHistoryEntry') {
         const url = history.get(tabId)?.get(args.entryId);
@@ -283,16 +343,46 @@ export function installAccessControl(controller, pages, access) {
         checkUrl(url, id); observe(tabId, [canonical(url)]);
       }
     };
-    check(); if (detaching.has(tabId)) { await detaching.get(tabId); check(); }
-    const result = await original.rawSend(target, method, args, mutation); check();
+    const admit = () => { guard(); if (!discovery.has(method)) bound = bind(target, method, args); check(); };
+    admit(); if (detaching.has(tabId)) { await detaching.get(tabId); admit(); }
+    // A release only ends a press this document already received, so it need not
+    // wait for the navigation that the press may have started.
+    if (input) await settle(tabId, id, documents || pages.frames.documents(tabId, stateFor(tabId)?.mainFrameId), !['mouseReleased', 'keyUp'].includes(args.type), check);
+    let result;
+    for (let attempt = 0; ; attempt++) {
+      if (capture) await settle(tabId, id, undefined, undefined, check);
+      const before = capture ? pages.frames.documents(tabId) : undefined;
+      result = await original.rawSend(target, method, bound.args, mutation);
+      if (!capture) break;
+      await settle(tabId, id, undefined, undefined, check);
+      if (sameDocuments(before, pages.frames.documents(tabId))) break;
+      if (attempt >= 2) fail('PAGE_CHANGED', 'The page kept changing while it was being captured. Wait for it to settle, then try again.');
+    }
+    check();
+    if (method === 'Page.createIsolatedWorld' && !await pages.frames.createdWorld(stateFor(tabId), target.sessionId, result.executionContextId)) fail('PAGE_CHANGED', 'The page changed before it could be inspected. Try again.');
+    if (method === 'Accessibility.getFullAXTree') {
+      // A frame keeps its ID across navigations. The tree is only from the
+      // approved document if that document's own context is still alive.
+      const context = stateFor(tabId)?.contexts.get(bound.frameId);
+      if (!context?.uniqueId) fail('PAGE_CHANGED', 'The page changed while it was being read. Try again.');
+      await original.rawSend(target, 'Runtime.evaluate', { expression: '0', returnByValue: true, uniqueContextId: context.uniqueId }); check();
+    }
+    if (method === 'DOM.resolveNode' && result.object?.objectId) {
+      // Node numbers restart in every renderer, so an old number can name a node
+      // of a new page. Chrome only accepts the handle inside its own document.
+      const context = stateFor(tabId)?.contexts.get(bound.frameId);
+      if (!context?.uniqueId) fail('PAGE_CHANGED', 'The page changed while the element was being resolved. Inspect the page again.');
+      const owned = await original.rawSend(target, 'Runtime.callFunctionOn', { uniqueContextId: context.uniqueId, functionDeclaration: 'function() { return true; }', arguments: [{ objectId: result.object.objectId }], returnByValue: true }); check();
+      if (owned.result?.value !== true) fail('PAGE_CHANGED', 'The element no longer belongs to this page. Inspect the page again.');
+    }
     if (method === 'Page.getNavigationHistory') history.set(tabId, new Map((result.entries || []).filter(entry => Number.isInteger(entry.id) && typeof entry.url === 'string').map(entry => [entry.id, entry.url])));
-    if (method === 'Page.createIsolatedWorld' && Number.isInteger(result.executionContextId)) remember(contexts, tabId, contextKey(target, result.executionContextId), frameId);
     const objectId = result.object?.objectId || result.result?.objectId;
-    if (objectId && frameId) remember(objects, tabId, contextKey(target, objectId), frameId);
-    if (method === 'Runtime.releaseObject') objects.get(tabId)?.delete(contextKey(target, args.objectId));
+    if (objectId && bound.frameId) remember(target, objectId, bound.frameId);
+    if (method === 'Runtime.releaseObject') objects.get(tabId)?.delete(objectKey(target, args.objectId));
     return result;
   };
 
+  controller.tabOpened = (tabId, url) => { initialNavigation.set(tabId, canonical(url)); };
   controller.indicatorAllowed = async tabId => {
     try {
       await controller.safeTab(tabId);
@@ -323,7 +413,7 @@ export function installAccessControl(controller, pages, access) {
     await Promise.all(affected);
   };
   controller.end = async id => { try { return await original.end(id); } finally { access.endSession(id); } };
-  controller.removed = tabId => { tops.delete(tabId); versions.delete(tabId); epochs.set(tabId, epoch(tabId) + 1); contexts.delete(tabId); objects.delete(tabId); history.delete(tabId); observed.delete(tabId); initialNavigation.delete(tabId); return original.removed(tabId); };
+  controller.removed = tabId => { tops.delete(tabId); versions.delete(tabId); epochs.set(tabId, epoch(tabId) + 1); objects.delete(tabId); history.delete(tabId); observed.delete(tabId); initialNavigation.delete(tabId); return original.removed(tabId); };
 
   const eventAllowed = (source, method, params) => {
     try {
@@ -350,11 +440,12 @@ export function installAccessControl(controller, pages, access) {
     } catch { return false; }
   };
   pages.event = (source, method, params = {}) => {
-    if (method === 'Runtime.executionContextCreated' && typeof params.context?.auxData?.frameId === 'string') remember(contexts, source.tabId, contextKey(source, params.context.id), params.context.auxData.frameId);
-    if (method === 'Runtime.executionContextDestroyed') contexts.get(source.tabId)?.delete(contextKey(source, params.executionContextId));
-    if (method === 'Runtime.executionContextsCleared') { contexts.delete(source.tabId); objects.delete(source.tabId); }
+    if (method === 'Runtime.executionContextsCleared') {
+      const entries = objects.get(source.tabId);
+      for (const [key, object] of entries || []) if (object.sessionKey === (source.sessionId || '')) entries.delete(key);
+    }
     const dataEvent = ['Runtime.consoleAPICalled', 'Runtime.exceptionThrown', 'Log.entryAdded', 'Page.javascriptDialogOpening'].includes(method) || method.startsWith('Network.');
-    if (dataEvent && !eventAllowed(source, method, params)) return;
+    if (dataEvent && !eventAllowed(source, method, params)) { pages.frames.event(source, method, params); return; }
     original.event(source, method, params);
     if (method === 'Page.frameNavigated' && !params.frame?.parentId && !source.sessionId && params.frame?.url) void controller.navigationChanged(source.tabId, params.frame.url).catch(() => {});
     const profile = pages.debugging.profiles.get(source.tabId);

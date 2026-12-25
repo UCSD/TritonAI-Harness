@@ -59,6 +59,7 @@ export function installHostAccess(controller, access, send) {
 
   async function change({ action, requestId, decision, origin, capability, enabled }) {
     if (action === 'revoke') await access.revoke(origin, capability);
+    else if (action === 'forget') await access.forget(origin);
     else if (action === 'allowAll') await access.setAllowAll(enabled);
     else if (action === 'decide') {
       const entry = [...access.pending.entries()].find(([, item]) => item.requestId === requestId);

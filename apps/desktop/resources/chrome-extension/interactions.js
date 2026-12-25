@@ -2,6 +2,7 @@ import { BrowserFault } from './controller.js';
 
 const fail = (code, message) => { throw new BrowserFault(code, message); };
 const buttons = { left: 1, right: 2, middle: 4 };
+const pending = result => ({ pending: true, dialog: result.dialog, message: 'A dialog interrupted this action. Respond with page.dialog, then read the field before repeating it.' });
 
 function imageSize(data, format) {
   // Image headers are near the start; do not decode the multi-megabyte payload twice.
@@ -39,11 +40,28 @@ export async function clickInteraction(adapter, tabId, args) {
   const button = args.button ?? 'left'; const count = args.clickCount ?? 1;
   if (!Object.hasOwn(buttons, button) || ![1, 2].includes(count)) fail('INVALID_ARGUMENT', 'Use left, right, or middle button and clickCount 1 or 2.');
   const point = await pointerPoint(adapter, tabId, args);
-  await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  const moved = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  if (moved.dialogOpened) return { clicked: false, dialog: moved.dialog, message: 'A dialog opened before the click. Respond to it, then inspect the page before retrying.' };
   for (let clickCount = 1; clickCount <= count; clickCount++) {
-    const pressed = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, buttons: buttons[button], clickCount });
-    if (pressed.dialogOpened) return { clicked: true, dialog: pressed.dialog };
-    const released = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, buttons: 0, clickCount });
+    const release = { type: 'mouseReleased', ...point, button, buttons: 0, clickCount };
+    let pressed;
+    try { pressed = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, buttons: buttons[button], clickCount }); }
+    catch (error) {
+      if (clickCount > 1 && ['PAGE_CHANGED', 'PAGE_NAVIGATING'].includes(error.code)) return { clicked: true, pageChanged: true, message: 'The first click navigated, so the second was not sent.' };
+      if (error.code === 'CDP_TIMEOUT') adapter.hold(tabId, 'Input.dispatchMouseEvent', release);
+      throw error;
+    }
+    if (pressed.undelivered) return { clicked: clickCount > 1, dialog: pressed.dialog };
+    // The button is down but the dialog blocks the release. Finish it later.
+    if (pressed.dialogOpened) { adapter.hold(tabId, 'Input.dispatchMouseEvent', release); return { clicked: true, dialog: pressed.dialog }; }
+    let released;
+    try { released = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', release); }
+    catch (error) {
+      if (error.code !== 'PAGE_CHANGED') throw error;
+      return { clicked: true, pageChanged: true, message: 'The page navigated while the button was down. Inspect the new page before continuing.' };
+    }
+    if (released.navigating) return { clicked: true, pageChanged: true, message: 'The page started navigating while the button was down. Wait for it, then inspect the page before continuing.' };
+    if (released.undelivered) adapter.hold(tabId, 'Input.dispatchMouseEvent', release);
     if (released.dialogOpened) return { clicked: true, dialog: released.dialog };
   }
   return { clicked: true };
@@ -65,25 +83,34 @@ export async function runInteraction(adapter, tabId, operation, args) {
     const interrupted = result => ({ dragged: false, dialog: result.dialog, message: 'A dialog interrupted dragging; inspect the page after responding.' });
     const moved = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...start });
     if (moved.dialogOpened) return interrupted(moved);
-    let pressed = false;
+    let pressed = false; let blocked = false;
     try {
-      const down = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
-      pressed = true;
+      let down;
+      try { down = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 }); }
+      catch (error) { pressed = error.code === 'CDP_TIMEOUT'; throw error; }
+      pressed = !down.undelivered; blocked = !!down.dialogOpened;
       if (down.dialogOpened) return interrupted(down);
       for (let step = 1; step <= 12; step++) {
         const result = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x + (to.x - start.x) * step / 12, y: start.y + (to.y - start.y) * step / 12, button: 'left', buttons: 1 });
-        if (result.dialogOpened) return interrupted(result);
+        if (result.dialogOpened) { blocked = true; return interrupted(result); }
       }
       const released = await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', buttons: 0, clickCount: 1 });
+      if (released.undelivered) { blocked = true; return interrupted(released); }
       pressed = false;
       return { dragged: true, ...(released.dialogOpened ? { dialog: released.dialog } : {}) };
     } finally {
-      if (pressed) await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', buttons: 0, clickCount: 1 }).catch(() => {});
+      // An interrupted drag was reported as not done, so let go where it began
+      // instead of dropping on the destination.
+      if (pressed) {
+        const release = { type: 'mouseReleased', ...start, button: 'left', buttons: 0, clickCount: 1 };
+        if (blocked) adapter.hold(tabId, 'Input.dispatchMouseEvent', release);
+        else await adapter.sendInput(tabId, 'Input.dispatchMouseEvent', release).then(result => { if (result.undelivered) adapter.hold(tabId, 'Input.dispatchMouseEvent', release); }, () => {});
+      }
     }
   }
   if (operation === 'page.select') {
     if (!Array.isArray(args.values) || args.values.length > 100 || args.values.some(value => typeof value !== 'string' || value.length > 1000)) fail('INVALID_ARGUMENT', 'values must be an array of at most 100 option values.');
-    return adapter.call(tabId, args, `function(values) {
+    const result = await adapter.invoke(tabId, args, `function(values) {
       if (!(this instanceof HTMLSelectElement) || !this.isConnected || this.matches(':disabled') || this.closest('[inert]')) throw new Error('Target must be an enabled native select.');
       if (!this.multiple && values.length !== 1) throw new Error('A single-select requires exactly one option value.');
       const wanted = new Set(values); const options = Array.from(this.options);
@@ -94,13 +121,14 @@ export async function runInteraction(adapter, tabId, operation, args) {
       this.dispatchEvent(new Event('change', {bubbles:true}));
       return {selected:Array.from(this.selectedOptions).map(option => ({value:option.value,label:option.label}))};
     }`, [args.values]);
+    return result.dialogOpened ? pending(result) : result.value;
   }
   if (operation === 'page.type') {
     if (typeof args.text !== 'string' || args.text.length > 100000) fail('INVALID_ARGUMENT', 'text must contain at most 100000 characters.');
     if (args.ref || args.selector || args.locator) {
-      await adapter.call(tabId, args, `function() {
+      const focused = await adapter.invoke(tabId, args, `function() {
         if (!this.isConnected || this.matches(':disabled') || this.readOnly) throw new Error('This element cannot be edited.');
-        for (let node=this;node;node=node.parentElement||node.getRootNode()?.host) if (node.inert) throw new Error('This element is inert.');
+        for (let node=this;node;node=node.assignedSlot||node.parentElement||node.getRootNode()?.host) if (node.inert) throw new Error('This element is inert.');
         const textInput=this instanceof HTMLInputElement && ['text','search','tel','url','email','password','number'].includes(this.type);
         if (!(textInput || this instanceof HTMLTextAreaElement || this.isContentEditable)) throw new Error('Target must be an editable text control.');
         this.focus();
@@ -108,8 +136,10 @@ export async function runInteraction(adapter, tabId, operation, args) {
         if (active!==this && !(this.isContentEditable && this.contains(active))) throw new Error('The requested element did not receive focus.');
         return true;
       }`);
+      if (focused.dialogOpened) return pending(focused);
     }
     const result = await adapter.sendInput(tabId, 'Input.insertText', { text: args.text });
+    if (result.undelivered) return pending(result);
     return { typed: true, ...(result.dialogOpened ? { dialog: result.dialog } : {}) };
   }
   if (operation === 'page.history') {

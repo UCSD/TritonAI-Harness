@@ -333,6 +333,7 @@ export class BrowserController {
       const url = webUrl(args.url);
       const tab = await this.chrome.tabs.create({ url, active: args.background === false });
       this.state.tabs[tab.id] = { sessionId: id, created: true, disposition: 'temporary' };
+      this.tabOpened?.(tab.id, url);
       await this.persist();
       // A failed grouping operation never loses ownership of an already-created tab.
       let groupingWarning;

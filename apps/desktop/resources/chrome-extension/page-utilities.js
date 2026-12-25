@@ -84,7 +84,7 @@ export function readContent(root, maxLength = 30000) {
 
 export function elementState() {
   const rect = this.getBoundingClientRect(); let hidden = false; let disabled = this.matches(':disabled');
-  for (let node = this; node; node = node.parentElement || node.getRootNode()?.host) {
+  for (let node = this; node; node = node.assignedSlot || node.parentElement || node.getRootNode()?.host) {
     const style = getComputedStyle(node);
     hidden ||= style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility) || node.hidden;
     disabled ||= !!node.inert || node.getAttribute('aria-disabled') === 'true';
@@ -111,40 +111,52 @@ export async function waitForPage(adapter, tabId, args, assertOwned) {
   const deadline = Date.now() + timeout; const state = args.state || 'visible'; const target = hasTarget(args);
   if (!target && ['attached', 'detached', 'enabled', 'disabled'].includes(state)) fail('INVALID_ARGUMENT', `${state} requires an element target.`);
   if (args.locator !== undefined && ['attached', 'detached'].includes(state)) fail('INVALID_ARGUMENT', 'Semantic locators match visible elements. Use a CSS selector to wait for attached or detached state.');
+  const inspect = "({ready:document.readyState,url:location.href})";
+  const accepts = page => !!page && (args.loadState === 'load' ? page.ready === 'complete' : ['interactive', 'complete'].includes(page.ready)) && (!args.url || page.url === args.url) && (!args.urlIncludes || page.url.includes(args.urlIncludes));
+  const attempt = async current => {
+    const budget = () => ({ returnByValue: true, timeout: Math.max(1, Math.min(1000, deadline - Date.now())) });
+    const original = args.frameId ?? (args.ref ? adapter.referenceSnapshot(tabId, args.ref)?.frameId : undefined);
+    const scope = await adapter.frames.select(tabId, original);
+    // An attempt that outlived the wait must not redirect the next action.
+    if (!current()) return undefined;
+    adapter.scopes.set(tabId, scope);
+    const { result } = await adapter.send(tabId, 'Runtime.evaluate', { expression: inspect, ...budget() });
+    const tab = await adapter.chrome.tabs.get(tabId);
+    const navigating = scope.frameId === scope.mainFrameId && !!tab.pendingUrl;
+    let matches = !navigating && accepts(result?.value);
+    if (target && current()) {
+      try {
+        const observed = await adapter.call(tabId, args, elementState.toString());
+        matches &&= state === 'visible' ? observed.visible : state === 'hidden' ? !observed.visible : state === 'attached' ? observed.attached : state === 'detached' ? !observed.attached : state === 'enabled' ? observed.visible && observed.enabled : !observed.enabled;
+      } catch (error) {
+        if (error.code !== 'ELEMENT_NOT_FOUND') throw error;
+        matches &&= ['hidden', 'detached'].includes(state);
+      }
+    }
+    if (matches && args.text && current()) {
+      let content;
+      try { content = await readPage(adapter, tabId, { ...args, maxLength: 60000 }); }
+      catch (error) { if (error.code !== 'ELEMENT_NOT_FOUND') throw error; content = { text: '' }; }
+      const contains = !!content?.text.includes(args.text);
+      if (['hidden', 'detached'].includes(state) && !contains && content?.truncated) fail('WAIT_CONTENT_TRUNCATED', 'Text absence cannot be verified from truncated content. Narrow the target with a CSS selector.');
+      matches &&= ['hidden', 'detached'].includes(state) ? !contains : contains;
+    }
+    if (!matches || !current() || (!target && !args.text)) return matches && current() ? result.value : undefined;
+    // A route can change while the element and text are read. Report the address
+    // that is true now, and only if nothing moved in between.
+    const after = (await adapter.send(tabId, 'Runtime.evaluate', { expression: inspect, ...budget() })).result?.value;
+    return accepts(after) && after.url === result.value.url ? after : undefined;
+  };
   do {
     assertOwned();
+    let timer; let live = true; const current = () => live && Date.now() <= deadline;
+    const expired = new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now())); });
     try {
-      const original = args.frameId ?? (args.ref ? adapter.referenceSnapshot(tabId, args.ref)?.frameId : undefined);
-      adapter.scopes.set(tabId, await adapter.frames.select(tabId, original));
-      const { result } = await adapter.send(tabId, 'Runtime.evaluate', { expression: '({ready:document.readyState,url:location.href})', returnByValue: true, timeout: 1000 });
-      const page = result?.value;
-      const scope = adapter.scopes.get(tabId);
-      const tab = await adapter.chrome.tabs.get(tabId);
-      const navigating = scope.frameId === scope.mainFrameId && !!tab.pendingUrl;
-      let matches = !navigating && !!page && (args.loadState === 'load' ? page.ready === 'complete' : ['interactive', 'complete'].includes(page.ready));
-      if (args.url) matches &&= page?.url === args.url;
-      if (args.urlIncludes) matches &&= !!page?.url.includes(args.urlIncludes);
-      if (target) {
-        try {
-          const observed = await adapter.call(tabId, args, elementState.toString());
-          matches &&= state === 'visible' ? observed.visible : state === 'hidden' ? !observed.visible : state === 'attached' ? observed.attached : state === 'detached' ? !observed.attached : state === 'enabled' ? observed.visible && observed.enabled : !observed.enabled;
-        } catch (error) {
-          if (error.code !== 'ELEMENT_NOT_FOUND') throw error;
-          matches &&= ['hidden', 'detached'].includes(state);
-        }
-      }
-      if (matches && args.text) {
-        let content;
-        try { content = await readPage(adapter, tabId, { ...args, maxLength: 60000 }); }
-        catch (error) { if (error.code !== 'ELEMENT_NOT_FOUND') throw error; content = { text: '' }; }
-        const contains = !!content?.text.includes(args.text);
-        if (['hidden', 'detached'].includes(state) && !contains && content?.truncated) fail('WAIT_CONTENT_TRUNCATED', 'Text absence cannot be verified from truncated content. Narrow the target with a CSS selector.');
-        matches &&= ['hidden', 'detached'].includes(state) ? !contains : contains;
-      }
-      if (matches) { assertOwned(); return { ...(!target && !args.text ? { ready: true } : { matched: true }), url: page.url }; }
+      const page = await Promise.race([attempt(current), expired]);
+      if (page && current()) { assertOwned(); return { ...(!target && !args.text ? { ready: true } : { matched: true }), url: page.url }; }
     } catch (error) {
-      if (!['BROWSER_ACTION_FAILED', 'READ_FAILED'].includes(error.code)) throw error;
-    }
+      if (!['BROWSER_ACTION_FAILED', 'READ_FAILED', 'PAGE_CHANGED'].includes(error.code)) throw error;
+    } finally { live = false; clearTimeout(timer); }
     await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.max(0, deadline - Date.now()))));
   } while (Date.now() < deadline);
   fail('TIMEOUT', 'The requested page, text, or element conditions were not reached.');

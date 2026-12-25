@@ -28,9 +28,13 @@ function renderConnectionControls(state) {
     manualDetails.open = true;
   }
 }
+let connectionError = '';
 function render(state) {
   $('status').textContent = formatStatus(state);
+  // A recovered connection clears its own message, never one about an action.
   if (state.error) error(state.error);
+  else if (connectionError && $('error').textContent === connectionError) error('');
+  connectionError = state.error || '';
   renderConnectionControls(state);
   renderTasks(state);
 }
@@ -51,4 +55,4 @@ try {
   if (settings.paired) { $('token').placeholder = 'Saved · leave blank to reuse'; $('token-hint').textContent = 'A pairing token is saved on this computer.'; }
   render(await request({ type: 'status' }));
 } catch (failure) { error(failure.message); }
-setInterval(() => { request({ type: 'status' }).then(render).catch(failure => error(failure.message)); }, 1500);
+setInterval(() => { request({ type: 'status' }).then(render).catch(failure => { connectionError = failure.message; error(failure.message); }); }, 1500);

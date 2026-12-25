@@ -325,6 +325,7 @@ async function handleMessage(message) {
   }
   if (message?.type === 'access.block') { await access.block(message.origin, message.capability); await badge(); return connectionInfo(); }
   if (message?.type === 'access.revoke') { await access.revoke(message.origin, message.capability); await badge(); return connectionInfo(); }
+  if (message?.type === 'access.forget') { await access.forget(message.origin); await badge(); return connectionInfo(); }
   if (message?.type === 'access.allowAll') { await access.setAllowAll(message.enabled); await badge(); return connectionInfo(); }
   if (message?.type === 'connect.auto') {
     if (!NATIVE_HOST_NAME) throw new Error('Automatic pairing is not configured in this build.');

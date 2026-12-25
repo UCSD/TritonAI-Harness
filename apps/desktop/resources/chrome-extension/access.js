@@ -201,8 +201,19 @@ export class WebsiteAccess {
 
   restrict(value, kind, decision) {
     const origin = siteOrigin(value, true); capability(kind);
-    const next = this.nextSite(origin); next.sites[origin][kind] = decision;
-    if (kind === 'ordinary') next.sites[origin].debug = 'ask';
+    // Asking is the default. Only record it where it overrides something, so
+    // that a full list can never prevent withdrawing access.
+    const full = !Object.hasOwn(this.policy.sites, origin) && Object.keys(this.policy.sites).length >= MAX_SITES;
+    const implied = decision === 'ask' && full && (kind === 'debug' || !this.policy.allowAll);
+    const next = implied ? clone(this.policy) : this.nextSite(origin);
+    if (!implied) {
+      const site = next.sites[origin]; site[kind] = decision;
+      if (kind === 'ordinary') site.debug = 'ask';
+      if (site.ordinary === undefined && site.debug === 'ask') delete next.sites[origin];
+    }
+    return this.applyRestriction(origin, kind, next);
+  }
+  applyRestriction(origin, kind, next) {
     this.removeTransient(origin, kind);
     const revoked = this.beginRestriction(next, { origin, capability: kind });
     return this.serialize(async () => {
@@ -211,6 +222,14 @@ export class WebsiteAccess {
       await this.persist(this.policy, true, undefined, revoked);
       return this.snapshot();
     });
+  }
+  // Remove a saved decision entirely. Revoke keeps an "ask first" entry, which
+  // still applies after all websites are allowed.
+  forget(value) {
+    const origin = siteOrigin(value, true); const site = this.policy.sites[origin];
+    if (this.policy.allowAll && ['ask', 'block'].includes(site?.ordinary)) fail('ACCESS_CHANGED', 'Removing this entry would allow the website, because all websites are allowed. Turn that off first.');
+    const next = clone(this.policy); delete next.sites[origin];
+    return this.applyRestriction(origin, 'ordinary', next);
   }
   block(origin, kind = 'ordinary') { return this.restrict(origin, kind, 'block'); }
   revoke(origin, kind = 'ordinary') { return this.restrict(origin, kind, 'ask'); }

@@ -2,6 +2,9 @@ import { BrowserFault } from './controller.js';
 
 const autoAttach = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe', exclude: false }] };
 const fail = (code, message) => { throw new BrowserFault(code, message); };
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const structural = new Set(['Page.frameNavigated', 'Page.frameAttached', 'Page.frameDetached', 'Target.attachedToTarget', 'Target.detachedFromTarget']);
+const worldKey = (sessionKey, contextId) => JSON.stringify([sessionKey || '', contextId]);
 
 // Uses Chrome 125's public flat debugger sessions for out-of-process frames.
 // https://developer.chrome.com/docs/extensions/reference/api/debugger#work-with-frames
@@ -9,7 +12,7 @@ export class FrameRouter {
   constructor(send) { this.send = send; this.tabs = new Map(); }
   clear(tabId) { this.tabs.delete(tabId); }
   async enable(tabId) {
-    const state = { tabId, frames: new Map(), sessions: new Map(), contexts: new Map(), mainFrameId: undefined };
+    const state = { tabId, frames: new Map(), sessions: new Map(), contexts: new Map(), worlds: new Map(), leaving: new Map(), version: 0, mainFrameId: undefined };
     this.tabs.set(tabId, state);
     const root = { key: '', target: { tabId }, parentKey: undefined };
     state.sessions.set('', root);
@@ -19,6 +22,8 @@ export class FrameRouter {
   ingest(state, tree, key, parentId) {
     if (!tree?.frame?.id) return;
     const frame = tree.frame; const previous = state.frames.get(frame.id) || state.previousFrames?.get(frame.id);
+    // A new tab that is still waiting for its first page reports the address ":".
+    const url = frame.url === ':' ? 'about:blank' : frame.url;
     let owner = key;
     // A parent target can also report a placeholder for a remote child. Keep the
     // child's attached debugger session as its owner, including nested OOPIFs.
@@ -27,7 +32,8 @@ export class FrameRouter {
     }
     state.frames.set(frame.id, {
       frameId: frame.id, parentFrameId: frame.parentId || parentId || previous?.parentFrameId,
-      loaderId: frame.loaderId, url: frame.url || previous?.url || '', name: frame.name || '', sessionKey: owner,
+      // Never lend a new document the address of the one it replaced.
+      loaderId: frame.loaderId, url: url || (previous?.loaderId === frame.loaderId ? previous?.url : '') || '', name: frame.name || '', sessionKey: owner,
     });
     if (key === '' && !parentId && !frame.parentId) state.mainFrameId = frame.id;
     for (const child of tree.childFrames || []) this.ingest(state, child, key, frame.id);
@@ -46,25 +52,36 @@ export class FrameRouter {
   event(source, method, params = {}) {
     const state = this.tabs.get(source.tabId); if (!state) return;
     const key = source.sessionId || '';
+    if (structural.has(method)) state.version++;
+    this.trackLeaving(state, method, params);
     if (method === 'Target.attachedToTarget' && params.targetInfo?.type === 'iframe' && typeof params.sessionId === 'string') {
       if (state.sessions.size >= 64 || state.sessions.has(params.sessionId)) return;
       const child = { key: params.sessionId, target: { tabId: source.tabId, sessionId: params.sessionId }, parentKey: key };
+      // Chrome never answers a command whose frame leaves while it is running.
+      child.gone = new Promise((_, reject) => { child.close = () => reject(new BrowserFault('PAGE_CHANGED', 'The frame navigated before this action finished. Inspect the page before deciding whether to repeat the action.')); });
+      child.gone.catch(() => {});
       state.sessions.set(child.key, child);
       child.ready = this.initialize(state, child).catch(error => { child.error = error; });
     }
     if (method === 'Target.detachedFromTarget') {
       const removed = new Set([params.sessionId]);
       for (const session of state.sessions.values()) if (removed.has(session.parentKey)) removed.add(session.key);
-      for (const sessionKey of removed) state.sessions.delete(sessionKey);
+      for (const sessionKey of removed) { state.sessions.get(sessionKey)?.close?.(); state.sessions.delete(sessionKey); }
       for (const [frameId, frame] of state.frames) if (removed.has(frame.sessionKey)) { state.frames.delete(frameId); state.contexts.delete(frameId); }
+      for (const [id, world] of state.worlds) if (removed.has(world.sessionKey)) state.worlds.delete(id);
     }
-    if (method === 'Runtime.executionContextCreated' && params.context?.auxData?.isDefault && typeof params.context.auxData.frameId === 'string') {
-      state.contexts.set(params.context.auxData.frameId, { sessionKey: key, executionContextId: params.context.id });
+    if (method === 'Runtime.executionContextCreated' && typeof params.context?.auxData?.frameId === 'string') {
+      const { id, uniqueId, origin, auxData } = params.context;
+      const world = { sessionKey: key, executionContextId: id, uniqueId, origin, frameId: auxData.frameId };
+      state.worlds.set(worldKey(key, id), world);
+      if (auxData.isDefault) state.contexts.set(auxData.frameId, world);
     }
     if (method === 'Runtime.executionContextDestroyed') {
+      state.worlds.delete(worldKey(key, params.executionContextId));
       for (const [frameId, context] of state.contexts) if (context.sessionKey === key && context.executionContextId === params.executionContextId) state.contexts.delete(frameId);
     }
     if (method === 'Runtime.executionContextsCleared') {
+      for (const [id, world] of state.worlds) if (world.sessionKey === key) state.worlds.delete(id);
       for (const [frameId, context] of state.contexts) if (context.sessionKey === key) state.contexts.delete(frameId);
     }
     if (method === 'Page.frameDetached') {
@@ -77,7 +94,41 @@ export class FrameRouter {
       this.ingest(state, { frame: params.frame }, key, params.frame?.parentId);
     }
   }
+  // A document that is being replaced still reports its old address. Remember
+  // where each frame is going until Chrome commits or abandons the navigation.
+  trackLeaving(state, method, params) {
+    if (method === 'Network.requestWillBeSent' && params.type === 'Document' && params.requestId === params.loaderId && typeof params.frameId === 'string') {
+      state.leaving.set(params.frameId, { loaderId: params.loaderId, url: params.request?.url || '' });
+    }
+    if (method === 'Page.frameStartedNavigating' && typeof params.frameId === 'string' && !['sameDocument', 'historySameDocument'].includes(params.navigationType)) {
+      state.leaving.set(params.frameId, { loaderId: params.loaderId, url: params.url || '' });
+    }
+    if (method === 'Network.loadingFailed') for (const [frameId, next] of state.leaving) if (next.loaderId === params.requestId) state.leaving.delete(frameId);
+    if (method === 'Page.frameNavigated') state.leaving.delete(params.frame?.id);
+    if (['Page.frameStoppedLoading', 'Page.frameDetached'].includes(method)) state.leaving.delete(params.frameId);
+  }
+  ancestry(state, frameId) {
+    const chain = [];
+    for (let frame = state.frames.get(frameId); frame && !chain.includes(frame) && chain.length < 64; frame = state.frames.get(frame.parentFrameId)) chain.push(frame);
+    return chain;
+  }
+  // The exact documents an observation or a pointer position came from.
+  documents(tabId, frameId) {
+    const state = this.tabs.get(tabId);
+    const frames = frameId === undefined ? [...state?.frames.values() || []] : state ? this.ancestry(state, frameId) : [];
+    return new Map(frames.map(frame => [frame.frameId, frame.loaderId]));
+  }
   async refresh(tabId) {
+    for (let attempt = 0; ; attempt++) {
+      const state = await this.collect(tabId);
+      if (state) return state;
+      // The tree and a navigation event disagree about what is loaded. Ask Chrome
+      // again; an older answer must never replace a newer address.
+      if (attempt >= 7) fail('PAGE_CHANGED', 'The page kept navigating while its frames were being read. Wait for it to settle, then inspect it again.');
+      await delay(Math.min(200, 5 * 2 ** attempt));
+    }
+  }
+  async collect(tabId) {
     const state = this.tabs.get(tabId);
     if (!state) fail('FRAME_UNAVAILABLE', 'The browser debugger is not attached.');
     // Auto-attach events may introduce a nested child while its parent enables discovery.
@@ -86,7 +137,7 @@ export class FrameRouter {
       await Promise.all([...state.sessions.values()].map(session => session.ready));
       if (state.sessions.size === size) break;
     }
-    const trees = [];
+    const { version } = state; const trees = [];
     for (const session of state.sessions.values()) {
       try {
         if (!session.initialized) await this.initialize(state, session);
@@ -94,11 +145,13 @@ export class FrameRouter {
         if (state.sessions.get(session.key) !== session) continue;
         trees.push({ session, frameTree }); session.error = undefined;
       } catch (error) {
+        if (session.key === '' && error.code === 'CDP_TIMEOUT' && state.leaving.size) fail('PAGE_NAVIGATING', 'The page is still navigating and has not answered. Wait for it to finish, then inspect it again.');
         if (session.key === '') throw error;
         session.error = error;
       }
     }
     if (this.tabs.get(tabId) !== state) fail('FRAME_UNAVAILABLE', 'The browser debugger disconnected.');
+    if (state.version !== version) return undefined;
     // Fresh frame trees are authoritative even if a detach event was missed.
     state.previousFrames = state.frames; state.frames = new Map();
     for (const { session, frameTree } of trees) if (state.sessions.get(session.key) === session) this.ingest(state, frameTree, session.key);
@@ -106,8 +159,21 @@ export class FrameRouter {
       const current = state.frames.get(frameId), previous = state.previousFrames.get(frameId);
       if (!current || (previous && current.loaderId !== previous.loaderId)) state.contexts.delete(frameId);
     }
+    for (const frameId of state.leaving.keys()) if (!state.frames.has(frameId)) state.leaving.delete(frameId);
     state.previousFrames = undefined;
     return state;
+  }
+  // Chrome reuses small numeric context IDs between sites. Only the unique ID
+  // guarantees that a command reaches the document that was checked.
+  world(tabId, sessionKey, executionContextId) { return this.tabs.get(tabId)?.worlds.get(worldKey(sessionKey, executionContextId)); }
+  async createdWorld(state, sessionKey, executionContextId) {
+    // The event and the reply travel separately and may arrive in either order.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const world = state?.worlds.get(worldKey(sessionKey, executionContextId));
+      if (world) return world;
+      await delay(5);
+    }
+    return undefined;
   }
   async list(tabId) {
     const state = await this.refresh(tabId);
@@ -125,17 +191,21 @@ export class FrameRouter {
     if (!/^(https?:|about:(blank|srcdoc)$)/.test(frame.url)) fail('FRAME_UNAVAILABLE', 'This frame is not an accessible web document.');
     const session = state.sessions.get(frame.sessionKey);
     if (!session || session.error) fail('FRAME_UNAVAILABLE', 'Chrome could not attach to this frame. Refresh browser_frames and retry.');
-    let context = state.contexts.get(frameId);
-    if (context?.sessionKey !== session.key) context = undefined;
-    // The main target's default world is sufficient when no context event was needed.
-    // A same-process child must have its own context; never fall back to the top document.
-    if (!context && frameId !== state.mainFrameId) {
+    // Every frame needs its own context, the main frame included; an unnamed
+    // context means "whatever document is loaded by the time this arrives".
+    const known = () => { const item = state.contexts.get(frameId); return item?.uniqueId && item.sessionKey === session.key ? item : undefined; };
+    let context = known();
+    // Page scripts expect the main frame's own world, which Chrome announces
+    // just after it commits a document.
+    for (let attempt = 0; !context && frameId === state.mainFrameId && attempt < 10; attempt++) { await delay(10); context = known(); }
+    if (!context) {
       const { executionContextId } = await this.send(session.target, 'Page.createIsolatedWorld', { frameId, worldName: 'agent-browser-frame' });
       if (!Number.isInteger(executionContextId)) fail('FRAME_UNAVAILABLE', 'Chrome did not expose an execution context for this frame.');
-      context = { sessionKey: session.key, executionContextId };
+      context = await this.createdWorld(state, session.key, executionContextId);
+      if (!context?.uniqueId || context.frameId !== frameId) fail('PAGE_CHANGED', 'The frame changed while it was being selected. Inspect the page again.');
       if (this.tabs.get(tabId) === state && state.frames.get(frameId)?.loaderId === frame.loaderId) state.contexts.set(frameId, context);
     }
-    return { ...frame, mainFrameId: state.mainFrameId, target: session.target, executionContextId: context?.executionContextId };
+    return { ...frame, mainFrameId: state.mainFrameId, target: session.target, executionContextId: context.executionContextId, uniqueContextId: context.uniqueId };
   }
   async loader(tabId, frameId) {
     const state = await this.refresh(tabId);
@@ -147,10 +217,10 @@ export class FrameRouter {
     let frame = selected; let current = { ...point };
     for (let depth = 0; frame.parentFrameId; depth++) {
       if (depth >= 32) fail('FRAME_UNAVAILABLE', 'The frame nesting depth exceeds the interaction limit.');
-      const viewport = await this.send(frame.target, 'Runtime.evaluate', { expression: '({width:innerWidth,height:innerHeight})', returnByValue: true, ...(frame.executionContextId === undefined ? {} : { contextId: frame.executionContextId }) });
+      const viewport = await this.send(frame.target, 'Runtime.evaluate', { expression: '({width:innerWidth,height:innerHeight})', returnByValue: true, uniqueContextId: frame.uniqueContextId });
       const parent = await this.select(tabId, frame.parentFrameId);
       const { backendNodeId } = await this.send(parent.target, 'DOM.getFrameOwner', { frameId: frame.frameId });
-      const { object } = await this.send(parent.target, 'DOM.resolveNode', { backendNodeId, ...(parent.executionContextId === undefined ? {} : { executionContextId: parent.executionContextId }) });
+      const { object } = await this.send(parent.target, 'DOM.resolveNode', { backendNodeId, executionContextId: parent.executionContextId });
       if (!object?.objectId) fail('FRAME_UNAVAILABLE', 'Chrome could not resolve this frame in its parent.');
       try {
         const result = await this.send(parent.target, 'Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: framePoint.toString(), arguments: [{ value: current }, { value: viewport.result?.value }], returnByValue: true });
@@ -166,7 +236,7 @@ export class FrameRouter {
 // Executed in a parent frame, with `this` bound to its iframe element.
 export function framePoint(point, viewport) {
   if (!this.isConnected || !viewport?.width || !viewport?.height) return { ok: false, reason: 'The frame changed during targeting.' };
-  for (let ancestor = this; ancestor; ancestor = ancestor.parentElement || ancestor.getRootNode()?.host) {
+  for (let ancestor = this; ancestor; ancestor = ancestor.assignedSlot || ancestor.parentElement || ancestor.getRootNode()?.host) {
     const style = getComputedStyle(ancestor);
     if ((style.rotate && style.rotate !== 'none') || (style.perspective && style.perspective !== 'none')) return { ok: false, reason: 'Rotated or perspective-transformed frames are not supported.' };
     // Individual transforms are not included in the computed `transform`
@@ -210,7 +280,7 @@ export function shadowQuery(selector) {
 // Executed on a resolved element, in its document's coordinate system.
 export function pointerProbe() {
   if (!this.isConnected || this.disabled || this.matches(':disabled')) return { ok: false };
-  for (let ancestor = this; ancestor; ancestor = ancestor.parentElement || ancestor.getRootNode()?.host) {
+  for (let ancestor = this; ancestor; ancestor = ancestor.assignedSlot || ancestor.parentElement || ancestor.getRootNode()?.host) {
     if (ancestor.inert || ancestor.getAttribute('aria-disabled') === 'true') return { ok: false };
   }
   const rect = this.getBoundingClientRect();
