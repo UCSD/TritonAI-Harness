@@ -2,11 +2,12 @@ import { BrowserFault } from './controller.js';
 
 // A managed build must authenticate the desktop before accepting commands.
 // A process listening on a stale loopback port must not receive the pairing
-// secret or be able to impersonate the desktop's approval UI.
-export async function hostProof(secret, role, clientNonce, serverNonce) {
+// secret or be able to impersonate the desktop's approval UI. Each side proves
+// the port it uses, so that process cannot relay the exchange to the desktop.
+export async function hostProof(secret, port, role, clientNonce, serverNonce) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const bytes = await crypto.subtle.sign('HMAC', key, encoder.encode([role, clientNonce, serverNonce].join(':')));
+  const bytes = await crypto.subtle.sign('HMAC', key, encoder.encode([role, port, clientNonce, serverNonce].join(':')));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 

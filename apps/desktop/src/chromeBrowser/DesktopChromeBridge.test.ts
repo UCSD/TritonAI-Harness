@@ -12,7 +12,7 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { vi } from "vite-plus/test";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import {
   CHROME_BRIDGE_PROTOCOL_VERSION,
@@ -93,7 +93,7 @@ describe("DesktopChromeBridge", () => {
       const nonce = NodeCrypto.randomUUID();
       const proof = (role: string, serverNonce: string) =>
         NodeCrypto.createHmac("sha256", bridge.token)
-          .update([role, nonce, serverNonce].join(":"))
+          .update([role, bridge.port, nonce, serverNonce].join(":"))
           .digest("hex");
       const frames: string[] = [];
       const requestId = NodeCrypto.randomUUID();
@@ -175,6 +175,51 @@ describe("DesktopChromeBridge", () => {
       await expect(bridge.changeAccess(change)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
     } finally {
       ws.terminate();
+      await bridge.close();
+    }
+  });
+
+  it("rejects a pairing that was relayed from another port", async () => {
+    const bridge = await startChromeBridgeServer({ port: 0, requireHostApprovals: true });
+    // The extension connects to a stale port. A program listening there passes
+    // everything on to the real bridge and rewrites the headers it checks.
+    const relay = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    const frames: string[] = [];
+    relay.on("connection", (downstream) => {
+      const upstream = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, {
+        origin: EXTENSION_ORIGIN,
+      });
+      const opened = new Promise((resolve) => upstream.once("open", resolve));
+      downstream.on("message", (raw) => void opened.then(() => upstream.send(raw.toString())));
+      upstream.on("message", (raw) => {
+        frames.push(raw.toString());
+        downstream.send(raw.toString());
+      });
+      upstream.on("close", () => downstream.close());
+      upstream.on("error", () => downstream.close());
+    });
+    try {
+      await new Promise((resolve) => relay.once("listening", resolve));
+      const { port } = relay.address() as { port: number };
+      const extension = new WebSocket(`ws://127.0.0.1:${port}/extension`);
+      await new Promise((resolve) => extension.once("open", resolve));
+      const nonce = NodeCrypto.randomUUID();
+      const closed = new Promise((resolve) => extension.once("close", resolve));
+      extension.send(
+        JSON.stringify({
+          type: "host.hello",
+          mode: "manual",
+          nonce,
+          proof: NodeCrypto.createHmac("sha256", bridge.token)
+            .update(["identify", port, nonce, ""].join(":"))
+            .digest("hex"),
+        }),
+      );
+      await closed;
+      assert.deepEqual(frames, []);
+      assert.isFalse(bridge.getStatus().connected);
+    } finally {
+      relay.close();
       await bridge.close();
     }
   });

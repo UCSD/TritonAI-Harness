@@ -184,6 +184,7 @@ async function connect() {
   socket = candidate;
   let authenticated = !ticket && !host;
   const nonce = host ? crypto.randomUUID() : null;
+  const prove = (role, serverNonce) => hostProof(ticket || token, port, role, nonce, serverNonce);
   let proved = false;
   const helloTimeout = host ? setTimeout(() => {
     if (candidate === socket && !authenticated) candidate.close();
@@ -207,7 +208,7 @@ async function connect() {
   candidate.onopen = async () => {
     if (socket !== candidate) { candidate.close(); return; }
     if (host) {
-      const proof = await hostProof(ticket || token, 'identify', nonce, '');
+      const proof = await prove('identify', '');
       if (candidate === socket && candidate.readyState === WebSocket.OPEN) candidate.send(JSON.stringify({ type: 'host.hello', nonce, proof, mode: ticket ? 'automatic' : 'manual' }));
       return;
     }
@@ -225,10 +226,10 @@ async function connect() {
       if (host && !authenticated && command.type === 'host.challenge') {
         const serverNonce = command.nonce;
         if (typeof serverNonce !== 'string' || serverNonce.length !== 36 ||
-            command.proof !== await hostProof(ticket || token, 'desktop', nonce, serverNonce)) {
+            command.proof !== await prove('desktop', serverNonce)) {
           candidate.close(); return;
         }
-        const proof = await hostProof(ticket || token, 'extension', nonce, serverNonce);
+        const proof = await prove('extension', serverNonce);
         const profileId = await hostProfile;
         if (candidate !== socket || candidate.readyState !== WebSocket.OPEN) return;
         proved = true;

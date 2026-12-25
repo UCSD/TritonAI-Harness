@@ -130,9 +130,16 @@ interface ExtensionHello {
   readonly profileId?: string;
 }
 
-function approvalProof(secret: string, role: string, clientNonce: string, serverNonce: string) {
+/** Covers the port, so another local program cannot relay a pairing from a different one. */
+function approvalProof(
+  secret: string,
+  port: number,
+  role: string,
+  clientNonce: string,
+  serverNonce: string,
+) {
   return NodeCrypto.createHmac("sha256", secret)
-    .update([role, clientNonce, serverNonce].join(":"))
+    .update([role, port, clientNonce, serverNonce].join(":"))
     .digest("hex");
 }
 
@@ -947,24 +954,30 @@ export async function startChromeBridgeServer(
               ? [...pairingTickets].find(
                   ([ticket, record]) =>
                     record.origin === connection.origin &&
-                    matchesProof(value.proof, approvalProof(ticket, "identify", nonce, "")),
+                    matchesProof(
+                      value.proof,
+                      approvalProof(ticket, boundPort, "identify", nonce, ""),
+                    ),
                 )?.[0]
               : token;
             if (
               !credential ||
-              !matchesProof(value.proof, approvalProof(credential, "identify", nonce, ""))
+              !matchesProof(
+                value.proof,
+                approvalProof(credential, boundPort, "identify", nonce, ""),
+              )
             )
               return invalidMessage();
             const serverNonce = NodeCrypto.randomUUID();
             challenge = {
-              expected: approvalProof(credential, "extension", nonce, serverNonce),
+              expected: approvalProof(credential, boundPort, "extension", nonce, serverNonce),
               ...(automatic ? { ticket: credential } : {}),
             };
             websocket.send(
               JSON.stringify({
                 type: "host.challenge",
                 nonce: serverNonce,
-                proof: approvalProof(credential, "desktop", nonce, serverNonce),
+                proof: approvalProof(credential, boundPort, "desktop", nonce, serverNonce),
               }),
             );
             return;

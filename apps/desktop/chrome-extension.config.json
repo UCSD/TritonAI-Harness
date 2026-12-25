@@ -1,6 +1,6 @@
 {
   "upstreamRepo": "https://github.com/dbalders/agent-browser-extension.git",
-  "upstreamCommit": "3b1b4a46a22c296efdb1c4c3d380a392c1c3d9b2",
+  "upstreamCommit": "edf9b5d84bf22170738ba86c84793a62c8e16ebf",
   "version": "0.1.1",
   "brand": {
     "displayName": "TritonAI Browser",
