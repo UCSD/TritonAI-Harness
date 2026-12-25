@@ -289,6 +289,106 @@ describe("DesktopChromeNativeHost", () => {
     }
   });
 
+  it.each(["linux", "win32"] as const)(
+    "leaves a running app's registration alone on %s and takes over once it stops",
+    async (platform) => {
+      const tempRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-native-held-"));
+      const identity = resolveChromeExtensionIdentity(false);
+      const registry = new Map<string, string>();
+      const app = (name: string) => {
+        const stateDir = NodePath.join(tempRoot, name, "userdata");
+        const bridgeFilePath = NodePath.join(tempRoot, name, "runtime", "bridge.json");
+        const host = {
+          stateDir,
+          platform,
+          homeDir: tempRoot,
+          xdgConfigHome: NodePath.join(tempRoot, ".config"),
+          runReg: async (args: readonly string[]) => {
+            const [verb, key] = args as [string, string];
+            if (verb === "add") registry.set(key, args[6]!);
+            if (verb === "delete") registry.delete(key);
+            const value = registry.get(key);
+            if (verb === "query" && value === undefined) throw new Error("not found");
+            return `\r\n${key}\r\n    (Default)    REG_SZ    ${value}\r\n`;
+          },
+        };
+        return {
+          register: () =>
+            registerNativeMessagingHost({
+              ...host,
+              bridgeFilePath,
+              execPath: process.execPath,
+              identity,
+            }),
+          unregister: () =>
+            unregisterNativeMessagingHost({ ...host, hostName: identity.nativeHostName }),
+          writePointer: async (bridge: { readonly port: number; readonly httpToken: string }) => {
+            await NodeFSP.mkdir(NodePath.dirname(bridgeFilePath), { recursive: true });
+            await NodeFSP.writeFile(
+              bridgeFilePath,
+              JSON.stringify({ port: bridge.port, httpToken: bridge.httpToken }),
+            );
+          },
+        };
+      };
+      const registeredFile = async () =>
+        platform === "win32"
+          ? [...registry.values()][0]
+          : (
+              JSON.parse(
+                await NodeFSP.readFile(
+                  NodePath.join(
+                    tempRoot,
+                    ".config/google-chrome/NativeMessagingHosts",
+                    `${identity.nativeHostName}.json`,
+                  ),
+                  "utf8",
+                ),
+              ) as { path: string }
+            ).path;
+      const stable = app("stable");
+      const nightly = app("nightly");
+      const stableBridge = await startChromeBridgeServer({ port: 0 });
+      try {
+        await stable.writePointer(stableBridge);
+        assert.isTrue((await stable.register()).registered);
+        const stableFile = await registeredFile();
+
+        const held = await nightly.register();
+        assert.isFalse(held.registered);
+        assert.isTrue(held.heldByOtherApp);
+        assert.isNull(held.error);
+        assert.equal(await registeredFile(), stableFile);
+        await nightly.unregister();
+        assert.equal(await registeredFile(), stableFile);
+        assert.isTrue((await stable.register()).registered, "an app keeps its own registration");
+
+        // A crash leaves the files behind with nothing answering them.
+        await stableBridge.close();
+        const taken = await nightly.register();
+        assert.isTrue(taken.registered);
+        assert.isFalse(taken.heldByOtherApp);
+        assert.include(await registeredFile(), NodePath.join(tempRoot, "nightly"));
+
+        // Another program on the abandoned port cannot pass for the app.
+        const impostor = NodeHttp.createServer((_, response) => {
+          response.writeHead(204, { "x-tritonai-proof": "0".repeat(64) }).end();
+        });
+        await new Promise<void>((resolve) => impostor.listen(0, "127.0.0.1", resolve));
+        try {
+          const { port } = impostor.address() as { port: number };
+          await nightly.writePointer({ port, httpToken: "a".repeat(43) });
+          assert.isTrue((await stable.register()).registered);
+        } finally {
+          await new Promise((resolve) => impostor.close(resolve));
+        }
+      } finally {
+        await stableBridge.close();
+        await NodeFSP.rm(tempRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("registers and unregisters per-user native messaging manifests on Linux and Windows", async () => {
     const tempRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-native-reg-"));
     const identity = resolveChromeExtensionIdentity(false);
@@ -366,7 +466,7 @@ describe("DesktopChromeNativeHost", () => {
         platform: "win32",
         homeDir,
         runReg: async (args) => {
-          regCalls.push(args);
+          if (args[0] === "add") regCalls.push(args);
         },
       });
       assert.isTrue(winReg.registered);

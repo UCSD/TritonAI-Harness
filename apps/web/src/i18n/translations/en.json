@@ -8260,6 +8260,7 @@
   "10e7eda01c119acc": "Path copied",
   "e80d4bf3e5752965": "Copy extension path",
   "a2d30c07300fe0ae": "Advanced: Manual pairing",
+  "d6008af574ecc919": "Another TritonAI Harness app is using Chrome. Turn this setting off there or quit that app, and this one connects automatically.",
   "70636cd52a707604": "Automatic Chrome pairing unavailable ({reason}). Manual pairing still works.",
   "ae5062f4fbd96ba9": [
     "In Chrome, choose ",

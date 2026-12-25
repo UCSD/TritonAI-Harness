@@ -160,7 +160,8 @@ export function ChromeBrowserSetting() {
   };
 
   const isStoreDistribution = state && usesStore(state);
-  const needsSetup = state?.enabled && state.running && !state.connected;
+  const needsSetup =
+    state?.enabled && state.running && !state.connected && !state.nativeHostHeldByOtherApp;
 
   const statusLabel =
     pending && !settingUp
@@ -378,6 +379,13 @@ export function ChromeBrowserSetting() {
           </details>
         )}
 
+        {state?.nativeHostHeldByOtherApp && !state.connected && (
+          <p className="mt-2 text-xs text-warning-foreground">
+            {gt(
+              "Another TritonAI Harness app is using Chrome. Turn this setting off there or quit that app, and this one connects automatically.",
+            )}
+          </p>
+        )}
         {state?.nativeHostError && (
           <p className="mt-2 text-xs text-warning-foreground">
             {gt("Automatic Chrome pairing unavailable ({reason}). Manual pairing still works.", {

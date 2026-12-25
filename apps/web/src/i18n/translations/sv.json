@@ -8261,6 +8261,7 @@
   "10e7eda01c119acc": "Sökväg kopierad",
   "e80d4bf3e5752965": "Kopiera tilläggssökväg",
   "a2d30c07300fe0ae": "Avancerat: Manuell parkoppling",
+  "d6008af574ecc919": "En annan TritonAI Harness-app använder Chrome. Stäng av inställningen där eller avsluta den appen, så ansluter den här automatiskt.",
   "70636cd52a707604": "Automatisk Chrome-parkoppling är inte tillgänglig ({reason}). Manuell parkoppling fungerar fortfarande.",
   "ae5062f4fbd96ba9": [
     "Välj ",

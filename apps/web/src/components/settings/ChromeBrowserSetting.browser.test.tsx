@@ -93,6 +93,20 @@ it("polls on the timer and keeps a copy error visible until retry", async () => 
   expect(write).toHaveBeenCalledTimes(2);
 });
 
+it("explains that another Harness app has Chrome instead of asking for setup", async () => {
+  using _bridge = setup(
+    { ...unpacked, nativeHostRegistered: false, nativeHostHeldByOtherApp: true },
+    true,
+  );
+  await using screen = await render(<ChromeBrowserSetting />);
+  await expect
+    .element(screen.getByText(/Another TritonAI Harness app is using Chrome/))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Set up in Chrome" }))
+    .not.toBeInTheDocument();
+});
+
 it("opens only the listing on Store builds and lets the user reopen it", async () => {
   using bridge = setup({
     ...unpacked,

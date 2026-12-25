@@ -39,6 +39,7 @@ const MAX_STOPPED_SESSIONS = 4096;
 const MAX_ACTIVE_PAIRING_TICKETS = 16;
 const PAIRING_TICKET_TTL_MS = 30_000;
 const WS_CLOSE_CONFLICT = 4409;
+const NATIVE_HOST_RETRY_DELAY = "5 seconds";
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 const EXTENSION_ORIGIN_PATTERN = /^(chrome|edge)-extension:\/\/[a-p]{32}$/u;
 const CHROME_EXTENSION_DIR_ENV = "TRITONAI_CHROME_EXTENSION_PATH";
@@ -1343,6 +1344,8 @@ const make = Effect.gen(function* () {
   const lastErrorRef = yield* Ref.make<string | null>(null);
   const nativeHostRegisteredRef = yield* Ref.make(false);
   const nativeHostErrorRef = yield* Ref.make<string | null>(null);
+  const nativeHostHeldRef = yield* Ref.make(false);
+  const serviceScope = yield* Effect.scope;
   const syncedExtensionPathRef = yield* Ref.make<string | null | undefined>(undefined);
   const lifecycleSemaphore = yield* Semaphore.make(1);
   const extensionSyncSemaphore = yield* Semaphore.make(1);
@@ -1423,6 +1426,7 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.ignore);
           yield* Ref.set(nativeHostRegisteredRef, false);
           yield* Ref.set(nativeHostErrorRef, null);
+          yield* Ref.set(nativeHostHeldRef, false);
         });
         yield* (
           existing !== undefined
@@ -1436,6 +1440,39 @@ const make = Effect.gen(function* () {
       }),
     )
     .pipe(Effect.withSpan("desktop.chromeBrowser.stop"));
+
+  const registerNativeHost = Effect.gen(function* () {
+    const result = yield* Effect.promise(() =>
+      registerNativeMessagingHost({
+        stateDir: environment.stateDir,
+        bridgeFilePath: runtimeBridgeFilePath,
+        execPath: process.execPath,
+        identity: extensionIdentity,
+        platform: environment.platform,
+        homeDir: nativeHostHomeDir,
+        ...(nativeHostXdgConfigHome !== undefined
+          ? { xdgConfigHome: nativeHostXdgConfigHome }
+          : {}),
+      }),
+    );
+    yield* Ref.set(nativeHostRegisteredRef, result.registered);
+    yield* Ref.set(nativeHostErrorRef, result.error);
+    yield* Ref.set(nativeHostHeldRef, result.heldByOtherApp);
+    return result.heldByOtherApp;
+  });
+
+  /** Connects this app once the other one quits or turns Chrome off. */
+  const registerWhenReleased = Effect.fn("desktop.chromeBrowser.registerWhenReleased")(
+    function* (bridge: RunningChromeBridge) {
+      return (yield* Ref.get(runningRef)) === bridge && (yield* registerNativeHost);
+    },
+    (attempt) =>
+      attempt.pipe(
+        lifecycleSemaphore.withPermits(1),
+        Effect.delay(NATIVE_HOST_RETRY_DELAY),
+        Effect.repeat({ while: (held) => held }),
+      ),
+  );
 
   const start = lifecycleSemaphore
     .withPermits(1)(
@@ -1514,31 +1551,15 @@ const make = Effect.gen(function* () {
               );
             }),
           );
-          const nativeHostResult = yield* Effect.tryPromise({
-            try: () =>
-              registerNativeMessagingHost({
-                stateDir: environment.stateDir,
-                bridgeFilePath: runtimeBridgeFilePath,
-                execPath: process.execPath,
-                identity: extensionIdentity,
-                platform: environment.platform,
-                homeDir: nativeHostHomeDir,
-                ...(nativeHostXdgConfigHome !== undefined
-                  ? { xdgConfigHome: nativeHostXdgConfigHome }
-                  : {}),
-              }),
-            catch: (cause) => ({
-              registered: false,
-              hostDir: "",
-              launcherPath: "",
-              manifestPaths: [],
-              error: cause instanceof Error ? cause.message : String(cause),
-            }),
-          }).pipe(Effect.catch((fallback) => Effect.succeed(fallback)));
-          yield* Ref.set(nativeHostRegisteredRef, nativeHostResult.registered);
-          yield* Ref.set(nativeHostErrorRef, nativeHostResult.error);
+          const heldByOtherApp = yield* registerNativeHost;
           yield* Ref.set(runningRef, started);
           yield* Ref.set(lastErrorRef, null);
+          if (heldByOtherApp) {
+            yield* registerWhenReleased(started).pipe(
+              Effect.interruptible,
+              Effect.forkIn(serviceScope),
+            );
+          }
         }),
       ).pipe(Effect.tap(() => getExtensionPath.pipe(Effect.ignore))),
     )
@@ -1575,6 +1596,7 @@ const make = Effect.gen(function* () {
     const error = yield* Ref.get(lastErrorRef);
     const nativeHostRegistered = yield* Ref.get(nativeHostRegisteredRef);
     const nativeHostError = yield* Ref.get(nativeHostErrorRef);
+    const nativeHostHeldByOtherApp = yield* Ref.get(nativeHostHeldRef);
     const status = bridge?.getStatus();
     const activeSessionCount =
       bridge && status?.connected ? yield* readActiveSessionCount(bridge) : 0;
@@ -1592,6 +1614,7 @@ const make = Effect.gen(function* () {
       pairingMode: status?.pairingMode ?? null,
       nativeHostRegistered,
       nativeHostError,
+      nativeHostHeldByOtherApp,
       activeSessionCount,
       cleanupPending: bridge?.getStatus().cleanupPending ?? false,
       pendingAccessCount: bridge?.getAccess()?.pending.length ?? 0,

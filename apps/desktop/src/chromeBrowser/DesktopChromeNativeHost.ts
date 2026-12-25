@@ -3,12 +3,15 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import chromeExtensionConfig from "../../chrome-extension.config.json" with { type: "json" };
 
 const NATIVE_HOST_MARKER = "Written by TritonAI Harness: Chrome Native Messaging pairing host.";
+
+const HOST_SCRIPT_FILENAME = "native-host.cjs";
 
 const EXTENSION_ID_PATTERN = /^[a-p]{32}$/u;
 const HOST_NAME_PATTERN = /^[a-z0-9_]+(\.[a-z0-9_]+)*$/u;
@@ -27,6 +30,8 @@ export interface ChromeExtensionIdentity {
 
 export interface NativeHostRegistrationResult {
   readonly registered: boolean;
+  /** Another running Harness app holds the registration, so this one left it in place. */
+  readonly heldByOtherApp: boolean;
   readonly hostDir: string;
   readonly launcherPath: string;
   readonly manifestPaths: readonly string[];
@@ -472,6 +477,72 @@ function normalizeWindowsPath(filePath: string): string {
   return NodePath.win32.normalize(filePath).toLowerCase();
 }
 
+/** Proves an app is running with the bridge on; files a crash left behind cannot answer. */
+async function isBridgeRunning(bridgeFilePath: string): Promise<boolean> {
+  const pointer = JSON.parse(await NodeFSP.readFile(bridgeFilePath, "utf8")) as {
+    readonly port?: unknown;
+    readonly httpToken?: unknown;
+  };
+  const { port, httpToken } = pointer;
+  if (typeof port !== "number" || typeof httpToken !== "string") return false;
+  const nonce = NodeCrypto.randomBytes(32).toString("hex");
+  const expected = NodeCrypto.createHmac("sha256", httpToken)
+    .update(`chrome-http:${nonce}`)
+    .digest("hex");
+  return new Promise((resolve) => {
+    const probe = NodeHttp.request(
+      {
+        host: "127.0.0.1",
+        port,
+        method: "HEAD",
+        path: "/auth",
+        headers: { "x-tritonai-nonce": nonce },
+        agent: false,
+        signal: AbortSignal.timeout(2_500),
+      },
+      (response) => {
+        response.resume();
+        resolve(response.headers["x-tritonai-proof"] === expected);
+      },
+    );
+    probe.on("error", () => resolve(false));
+    probe.end();
+  });
+}
+
+/** Stable and Nightly share one host name, so a registration can belong to the other app. */
+async function isHeldByOtherApp(
+  registeredHostDirs: readonly string[],
+  own: { readonly hostDir: string; readonly bridgeFilePath: string },
+): Promise<boolean> {
+  for (const otherDir of new Set(registeredHostDirs)) {
+    if (NodePath.relative(otherDir, own.hostDir) === "") continue;
+    try {
+      const script = await NodeFSP.readFile(NodePath.join(otherDir, HOST_SCRIPT_FILENAME), "utf8");
+      const literal = /^const BRIDGE_FILE = (".*");$/mu.exec(script)?.[1];
+      if (!script.includes(NATIVE_HOST_MARKER) || literal === undefined) continue;
+      const bridgeFile = JSON.parse(literal) as string;
+      // Development builds share the Stable runtime file, which now names this bridge.
+      if (NodePath.relative(bridgeFile, own.bridgeFilePath) === "") continue;
+      if (await isBridgeRunning(bridgeFile)) return true;
+    } catch {
+      // A missing or unreadable host cannot serve Chrome, so it holds nothing.
+    }
+  }
+  return false;
+}
+
+async function readManifestLauncherPath(manifestPath: string): Promise<string | null> {
+  try {
+    const { path } = JSON.parse(await NodeFSP.readFile(manifestPath, "utf8")) as {
+      readonly path?: unknown;
+    };
+    return typeof path === "string" ? path : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function registerNativeMessagingHost(input: {
   readonly stateDir: string;
   readonly bridgeFilePath: string;
@@ -485,13 +556,56 @@ export async function registerNativeMessagingHost(input: {
   const platform = input.platform;
   const homeDir = input.homeDir ?? NodeOS.homedir();
   const hostDir = NodePath.join(input.stateDir, "chrome-browser", "native");
-  const hostScriptPath = NodePath.join(hostDir, "native-host.cjs");
+  const hostScriptPath = NodePath.join(hostDir, HOST_SCRIPT_FILENAME);
   const launcherPath = NodePath.join(
     hostDir,
     platform === "win32" ? "tritonai-browser-host.cmd" : "tritonai-browser-host.sh",
   );
 
+  const execReg = input.runReg ?? runWindowsReg;
+  const posixManifestPaths =
+    platform === "win32"
+      ? []
+      : resolvePosixNativeMessagingManifestPaths({
+          platform,
+          homeDir,
+          ...(input.xdgConfigHome !== undefined
+            ? { xdgConfigHome: input.xdgConfigHome }
+            : process.env.XDG_CONFIG_HOME !== undefined
+              ? { xdgConfigHome: process.env.XDG_CONFIG_HOME }
+              : {}),
+          hostName: input.identity.nativeHostName,
+        });
+
   try {
+    const registeredFiles =
+      platform === "win32"
+        ? await Promise.all(
+            WINDOWS_NATIVE_HOST_REGISTRY_ROOTS.map((root) =>
+              execReg(["query", `${root}\\${input.identity.nativeHostName}`, "/ve"]).then(
+                (output) =>
+                  typeof output === "string" ? parseWindowsRegDefaultValue(output) : null,
+                () => null,
+              ),
+            ),
+          )
+        : await Promise.all(posixManifestPaths.map(readManifestLauncherPath));
+    const registeredHostDirs = registeredFiles.flatMap((file) =>
+      file === null ? [] : [NodePath.dirname(file)],
+    );
+    if (
+      await isHeldByOtherApp(registeredHostDirs, { hostDir, bridgeFilePath: input.bridgeFilePath })
+    ) {
+      return {
+        registered: false,
+        heldByOtherApp: true,
+        hostDir,
+        launcherPath,
+        manifestPaths: [],
+        error: null,
+      };
+    }
+
     await NodeFSP.mkdir(hostDir, { recursive: true, mode: 0o700 });
     if (platform !== "win32") {
       await NodeFSP.chmod(hostDir, 0o700).catch(() => undefined);
@@ -521,13 +635,13 @@ export async function registerNativeMessagingHost(input: {
     if (platform === "win32") {
       const manifestPath = NodePath.join(hostDir, `${input.identity.nativeHostName}.json`);
       await writeFileAtomic(manifestPath, manifestContent, 0o644, platform);
-      const execReg = input.runReg ?? runWindowsReg;
       for (const root of WINDOWS_NATIVE_HOST_REGISTRY_ROOTS) {
         const key = `${root}\\${input.identity.nativeHostName}`;
         await execReg(["add", key, "/ve", "/t", "REG_SZ", "/d", manifestPath, "/f"]);
       }
       return {
         registered: true,
+        heldByOtherApp: false,
         hostDir,
         launcherPath,
         manifestPaths: [manifestPath],
@@ -535,29 +649,21 @@ export async function registerNativeMessagingHost(input: {
       };
     }
 
-    const manifestPaths = resolvePosixNativeMessagingManifestPaths({
-      platform,
-      homeDir,
-      ...(input.xdgConfigHome !== undefined
-        ? { xdgConfigHome: input.xdgConfigHome }
-        : process.env.XDG_CONFIG_HOME !== undefined
-          ? { xdgConfigHome: process.env.XDG_CONFIG_HOME }
-          : {}),
-      hostName: input.identity.nativeHostName,
-    });
-    for (const manifestPath of manifestPaths) {
+    for (const manifestPath of posixManifestPaths) {
       await writeFileAtomic(manifestPath, manifestContent, 0o644, platform);
     }
     return {
       registered: true,
+      heldByOtherApp: false,
       hostDir,
       launcherPath,
-      manifestPaths,
+      manifestPaths: posixManifestPaths,
       error: null,
     };
   } catch (cause) {
     return {
       registered: false,
+      heldByOtherApp: false,
       hostDir,
       launcherPath,
       manifestPaths: [],
@@ -606,16 +712,7 @@ export async function unregisterNativeMessagingHost(input: {
       includeAll: true,
     });
     for (const manifestPath of manifestPaths) {
-      let ownedByThisInstall = false;
-      try {
-        const parsed = JSON.parse(await NodeFSP.readFile(manifestPath, "utf8")) as {
-          readonly path?: unknown;
-        };
-        ownedByThisInstall = parsed.path === expectedLauncherPath;
-      } catch {
-        ownedByThisInstall = false;
-      }
-      if (!ownedByThisInstall) continue;
+      if ((await readManifestLauncherPath(manifestPath)) !== expectedLauncherPath) continue;
       await NodeFSP.rm(manifestPath, { force: true }).catch(() => undefined);
     }
   }

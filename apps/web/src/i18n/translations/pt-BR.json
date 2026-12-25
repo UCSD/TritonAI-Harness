@@ -8256,6 +8256,7 @@
   "10e7eda01c119acc": "Caminho copiado",
   "e80d4bf3e5752965": "Copiar caminho da extensão",
   "a2d30c07300fe0ae": "Avançado: Pareamento manual",
+  "d6008af574ecc919": "Outro aplicativo TritonAI Harness está usando o Chrome. Desative esta configuração nele ou feche-o, e este se conectará automaticamente.",
   "70636cd52a707604": "Pareamento automático com o Chrome indisponível ({reason}). O pareamento manual continua funcionando.",
   "ae5062f4fbd96ba9": [
     "No Chrome, escolha ",

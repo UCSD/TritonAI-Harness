@@ -1,8 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Loopback HTTP test helper for Chrome bridge.
 import * as NodePathService from "@effect/platform-node/NodePath";
 import { assert, describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -426,6 +429,60 @@ describe("DesktopChromeBridge", () => {
           yield* Effect.promise(() => NodeFSP.rm(tempRoot, { recursive: true, force: true }));
         }
       }),
+  );
+
+  it.effect("a second app waits for the running one and then connects by itself", () =>
+    Effect.gen(function* () {
+      const tempRoot = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-chrome-two-apps-")),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => NodeFSP.rm(tempRoot, { recursive: true, force: true })),
+      );
+      const path = yield* Path.Path.pipe(Effect.provide(NodePathService.layer));
+      const app = (name: string) =>
+        Layer.build(
+          desktopChromeBridgeLayer.pipe(
+            Layer.provide(
+              Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+                path,
+                platform: "linux",
+                homeDirectory: tempRoot,
+                isPackaged: false,
+                resourcesPath: tempRoot,
+                appRoot: tempRoot,
+                baseDir: NodePath.join(tempRoot, name),
+                stateDir: NodePath.join(tempRoot, name, "userdata"),
+              } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+            ),
+          ),
+        ).pipe(Effect.map(Context.get(DesktopChromeBridge)));
+      const stable = yield* app("stable");
+      const nightly = yield* app("nightly");
+      const read = (bridge: DesktopChromeBridge["Service"]) =>
+        bridge.getState(true).pipe(
+          Effect.map(({ nativeHostRegistered, nativeHostHeldByOtherApp }) => ({
+            registered: nativeHostRegistered,
+            held: nativeHostHeldByOtherApp,
+          })),
+        );
+
+      yield* stable.start;
+      yield* nightly.start;
+      assert.deepEqual(yield* read(stable), { registered: true, held: false });
+      assert.deepEqual(yield* read(nightly), { registered: false, held: true });
+
+      yield* stable.stop;
+      yield* TestClock.adjust("5 seconds");
+      // Starts and registrations take turns, so this returns after the retry.
+      yield* nightly.start;
+      assert.deepEqual(yield* read(nightly), { registered: true, held: false });
+
+      yield* stable.start;
+      assert.deepEqual(yield* read(stable), { registered: false, held: true });
+      yield* stable.stop;
+      assert.deepEqual(yield* read(nightly), { registered: true, held: false });
+    }).pipe(Effect.scoped),
   );
 
   it("preserves Chrome cancellation times and dates legacy Stops only once", async () => {

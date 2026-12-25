@@ -8255,6 +8255,7 @@
   "10e7eda01c119acc": "Pfad kopiert",
   "e80d4bf3e5752965": "Erweiterungspfad kopieren",
   "a2d30c07300fe0ae": "Erweitert: Manuelle Kopplung",
+  "d6008af574ecc919": "Eine andere TritonAI-Harness-App verwendet Chrome. Schalten Sie diese Einstellung dort aus oder beenden Sie die App, dann verbindet sich diese automatisch.",
   "70636cd52a707604": "Automatische Chrome-Kopplung nicht verfügbar ({reason}). Manuelle Kopplung funktioniert weiterhin.",
   "ae5062f4fbd96ba9": [
     "Wähle in Chrome ",

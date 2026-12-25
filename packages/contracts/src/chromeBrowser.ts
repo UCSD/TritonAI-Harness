@@ -15,6 +15,8 @@ export const DesktopChromeBrowserStateSchema = Schema.Struct({
   pairingMode: Schema.NullOr(Schema.Literals(["automatic", "manual"])),
   nativeHostRegistered: Schema.Boolean,
   nativeHostError: Schema.NullOr(Schema.String),
+  /** Another running Harness app has the shared Chrome connection. */
+  nativeHostHeldByOtherApp: Schema.optional(Schema.Boolean),
   activeSessionCount: Schema.Int,
   cleanupPending: Schema.optional(Schema.Boolean),
   pendingAccessCount: Schema.Int,
