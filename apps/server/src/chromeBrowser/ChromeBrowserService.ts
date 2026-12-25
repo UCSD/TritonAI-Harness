@@ -7,9 +7,11 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as NodeCrypto from "node:crypto";
@@ -58,6 +60,11 @@ interface ThreadChromeSessionSnapshot extends SessionSource {
 const MAX_ACKNOWLEDGED_STOP_THREADS = 256;
 const MAX_ACKNOWLEDGED_STOPS_PER_THREAD = 256;
 const MAX_PENDING_CLEANUPS = 4096;
+const SAVE_RETRY = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(1))),
+  ),
+);
 // A cleanup record contains a 32-character task ID, a 64-character owner
 // tag and JSON punctuation. Leave room for every record and the final newline.
 const MAX_CLEANUP_BYTES = MAX_PENDING_CLEANUPS * 128;
@@ -93,6 +100,19 @@ async function readPrivateState(
   } catch {
     return null;
   }
+}
+
+// Records are opaque task IDs with the owner tag of the Chrome profile holding them.
+async function readTaskRecords(filePath: string, platform: NodeJS.Platform) {
+  const saved = await readPrivateState(filePath, platform, MAX_CLEANUP_BYTES);
+  const records = new Map<string, string | undefined>();
+  if (!Array.isArray(saved)) return records;
+  for (const entry of saved.slice(-MAX_PENDING_CLEANUPS)) {
+    const [id, owner] = Array.isArray(entry) ? entry : [entry];
+    if (typeof id !== "string" || !/^t3-[a-f0-9]{20}(?:-[a-f0-9]{8})?$/u.test(id)) continue;
+    records.set(id, typeof owner === "string" && /^[a-f0-9]{64}$/u.test(owner) ? owner : undefined);
+  }
+  return records;
 }
 
 async function readStopAcksFile(
@@ -522,32 +542,99 @@ const make = Effect.gen(function* () {
   const persistSemaphore = yield* Semaphore.make(1);
   // Keep only opaque task IDs. Tab IDs and page data belong to the extension.
   const cleanupPath = NodePath.join(config.stateDir, "chrome-browser-cleanup.json");
-  const saved = yield* Effect.promise(() =>
-    readPrivateState(cleanupPath, platform, MAX_CLEANUP_BYTES),
+  const pendingCleanupRef = yield* Ref.make(
+    yield* Effect.promise(() => readTaskRecords(cleanupPath, platform)),
   );
-  const restored = new Map<string, string | undefined>();
-  if (Array.isArray(saved)) {
-    for (const entry of saved.slice(-MAX_PENDING_CLEANUPS)) {
-      const [id, owner] = Array.isArray(entry) ? entry : [entry];
-      if (typeof id !== "string" || !/^t3-[a-f0-9]{20}(?:-[a-f0-9]{8})?$/u.test(id)) continue;
-      restored.set(
-        id,
-        typeof owner === "string" && /^[a-f0-9]{64}$/u.test(owner) ? owner : undefined,
-      );
-    }
-  }
-  const pendingCleanupRef = yield* Ref.make(restored);
+  // Tasks a previous server run left open. They must still be closed when their
+  // thread is archived while Chrome cannot be asked which tasks it has.
+  const openTasksPath = NodePath.join(config.stateDir, "chrome-browser-sessions.json");
+  const inheritedTasks = yield* Effect.promise(() => readTaskRecords(openTasksPath, platform));
+  const inheritedFor = (threadId: ThreadId) =>
+    Array.from(inheritedTasks).filter(([id]) => matchesThreadSession(id, threadId));
   const drainInFlightRef = yield* Ref.make(false);
   let nextToolDrainAt = 0;
 
-  const persistStopAcks = persistSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const acknowledgedByThread = yield* Ref.get(acknowledgedStopsRef);
-      yield* Effect.tryPromise({
-        try: () => writeStopAcksFile(stopAcksPath, acknowledgedByThread),
-        catch: () => undefined,
-      }).pipe(Effect.ignore);
-    }),
+  // A failed write stays due and is repeated until it succeeds, even if the
+  // state in memory does not change again.
+  const makeSaver = (failure: string, write: Effect.Effect<void, unknown>) => {
+    let due = false;
+    let retrying = false;
+    const attempt = persistSemaphore.withPermits(1)(
+      Effect.suspend(() => {
+        if (!due) return Effect.void;
+        due = false;
+        return write.pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              due = true;
+            }),
+          ),
+        );
+      }),
+    );
+    return Effect.gen(function* () {
+      due = true;
+      yield* attempt.pipe(
+        Effect.catch(() =>
+          Effect.gen(function* () {
+            yield* Effect.logWarning(failure);
+            if (retrying) return;
+            retrying = true;
+            yield* Effect.forkIn(
+              attempt.pipe(
+                Effect.retry(SAVE_RETRY),
+                Effect.ignore,
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    retrying = false;
+                  }),
+                ),
+              ),
+              serviceScope,
+            );
+          }),
+        ),
+      );
+    });
+  };
+
+  const persistStopAcks = makeSaver(
+    "Could not save acknowledged Chrome stops. Retrying.",
+    Ref.get(acknowledgedStopsRef).pipe(
+      Effect.flatMap((acknowledged) =>
+        Effect.tryPromise(() => writeStopAcksFile(stopAcksPath, acknowledged)),
+      ),
+    ),
+  );
+  const persistCleanups = makeSaver(
+    "Could not save pending Chrome tab cleanup. Retrying.",
+    Ref.get(pendingCleanupRef).pipe(
+      Effect.flatMap((pending) =>
+        Effect.tryPromise(() => writePrivateState(cleanupPath, Array.from(pending))),
+      ),
+    ),
+  );
+  let savedOpenTasks = encodeJson(Array.from(inheritedTasks));
+  const persistOpenTasks = makeSaver(
+    "Could not save open Chrome tasks. Retrying.",
+    Ref.get(sessionsRef).pipe(
+      Effect.flatMap((sessions) => {
+        const open = new Map(inheritedTasks);
+        for (const session of sessions.values()) {
+          if (session.started) open.set(session.sessionId, session.owner);
+        }
+        const records = Array.from(open).slice(-MAX_PENDING_CLEANUPS);
+        const next = encodeJson(records);
+        if (next === savedOpenTasks) return Effect.void;
+        return Effect.tryPromise(() => writePrivateState(openTasksPath, records)).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              savedOpenTasks = next;
+            }),
+          ),
+        );
+      }),
+    ),
   );
 
   const readConnection = Effect.gen(function* () {
@@ -595,8 +682,9 @@ const make = Effect.gen(function* () {
       };
       const next = new Map(sessions);
       next.set(threadId, active);
+      inheritedTasks.delete(sessionId);
       return [active, next] as const;
-    });
+    }).pipe(Effect.tap(() => persistOpenTasks));
 
   const resetSession = (threadId: ThreadId) =>
     Ref.update(sessionsRef, (sessions) => {
@@ -604,7 +692,7 @@ const make = Effect.gen(function* () {
       const next = new Map(sessions);
       next.delete(threadId);
       return next;
-    });
+    }).pipe(Effect.andThen(persistOpenTasks));
 
   const runCommand = Effect.fn("ChromeBrowserService.runCommand")(function* (
     connection: BridgeConnection,
@@ -652,7 +740,7 @@ const make = Effect.gen(function* () {
         stopped: true,
       });
       return next;
-    });
+    }).pipe(Effect.andThen(persistOpenTasks));
 
   const parseThreadSessionSnapshot = (
     listed: unknown,
@@ -753,6 +841,7 @@ const make = Effect.gen(function* () {
     });
     if (clearedStoppedSessionId !== null) {
       stoppedIdSet.add(clearedStoppedSessionId);
+      yield* persistOpenTasks;
     }
     const changed = yield* Ref.modify(acknowledgedStopsRef, (acknowledgedByThread) => {
       const existing = acknowledgedByThread.get(threadId);
@@ -841,31 +930,18 @@ const make = Effect.gen(function* () {
   const isConfigured = readConnection.pipe(Effect.map((connection) => connection !== null));
 
   const updateCleanup = (sessionId: string, pending: boolean, owner?: string) =>
-    persistSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const current = yield* Ref.get(pendingCleanupRef);
-        if (current.has(sessionId) === pending) return;
-        const next = new Map(current);
-        if (pending) {
-          if (next.size >= MAX_PENDING_CLEANUPS) {
-            const oldest = next.keys().next().value;
-            if (oldest !== undefined) next.delete(oldest);
-          }
-          next.set(sessionId, owner);
-        } else next.delete(sessionId);
-        yield* Ref.set(pendingCleanupRef, next);
-        yield* Effect.tryPromise({
-          try: () => writePrivateState(cleanupPath, Array.from(next)),
-          catch: () => undefined,
-        }).pipe(
-          Effect.catch(() =>
-            Effect.logWarning(
-              "Could not save pending Chrome tab cleanup. Retrying in this server session.",
-            ),
-          ),
-        );
-      }),
-    );
+    Ref.modify(pendingCleanupRef, (current) => {
+      if (current.has(sessionId) === pending) return [false, current] as const;
+      const next = new Map(current);
+      if (pending) {
+        if (next.size >= MAX_PENDING_CLEANUPS) {
+          const oldest = next.keys().next().value;
+          if (oldest !== undefined) next.delete(oldest);
+        }
+        next.set(sessionId, owner);
+      } else next.delete(sessionId);
+      return [true, next] as const;
+    }).pipe(Effect.flatMap((changed) => (changed ? persistCleanups : Effect.void)));
 
   // Only the owning extension reports per-tab errors (including an empty
   // array on full success). Older profiles return empty arrays without
@@ -1193,6 +1269,7 @@ const make = Effect.gen(function* () {
         ? session.owner
         : ownerTag(targetSessionId, threadSessions),
     );
+    inheritedTasks.delete(targetSessionId);
     yield* resetSession(input.threadId);
     if (!isRecord(result) || result.owned === false || !Array.isArray(result.errors)) {
       return yield* new ChromeBrowserToolError({
@@ -1237,7 +1314,11 @@ const make = Effect.gen(function* () {
       },
     );
 
+    // Queued tasks are closed once their Chrome profile connects again.
+    const inherited = new Map(inheritedFor(threadId));
+    for (const id of inherited.keys()) inheritedTasks.delete(id);
     if (!connection) {
+      for (const [id, owner] of inherited) yield* updateCleanup(id, true, owner);
       if (session?.started) {
         yield* updateCleanup(session.sessionId, true, session.owner);
       }
@@ -1245,7 +1326,9 @@ const make = Effect.gen(function* () {
       return;
     }
     const threadSessions = yield* inspectThreadSessions(connection, threadId);
-    const idsToEnd = new Set<string>();
+    const idsToEnd = new Set<string>(
+      Array.from(inherited.keys()).filter((id) => !threadSessions.stoppedIds.includes(id)),
+    );
     if (session?.started) {
       idsToEnd.add(session.sessionId);
     }
@@ -1260,7 +1343,9 @@ const make = Effect.gen(function* () {
       yield* updateCleanup(
         sessionId,
         !cleaned(result),
-        session?.sessionId === sessionId ? session.owner : ownerTag(sessionId, threadSessions),
+        session?.sessionId === sessionId
+          ? session.owner
+          : (inherited.get(sessionId) ?? ownerTag(sessionId, threadSessions)),
       );
     }
     yield* resetSession(threadId);

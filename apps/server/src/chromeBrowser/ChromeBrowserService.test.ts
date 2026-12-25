@@ -5,6 +5,7 @@ import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -41,8 +42,14 @@ async function startFakeBridge() {
   const profile = {
     proof: "valid" as "valid" | "invalid" | "close",
     authenticated: 0,
+    connected: true,
     id: "fe581a8a-06c3-42b1-9bd6-89a6e72ec9af",
-    sessions: [] as Array<{ sessionId: string; ended?: boolean }>,
+    sessions: [] as Array<{
+      sessionId: string;
+      ended?: boolean;
+      stopped?: boolean;
+      stoppedAt?: number;
+    }>,
     endResult: { closed: [], released: [], retained: [], errors: [] } as Record<string, unknown>,
   };
   const received: Array<{
@@ -96,6 +103,11 @@ async function startFakeBridge() {
               },
             }),
           );
+          return;
+        }
+        if (body.operation === "session.list" && !profile.connected) {
+          res.writeHead(502, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { code: "NOT_CONNECTED", message: "No extension" } }));
           return;
         }
         if (body.operation === "session.list") {
@@ -864,4 +876,135 @@ it.effect("restores a full 4096-entry cleanup queue with owner tags", () =>
       yield* Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }));
     }
   }),
+);
+
+const withRestartableService = <E>(
+  run: (context: {
+    readonly dir: string;
+    readonly bridgeFile: string;
+    readonly bridge: Awaited<ReturnType<typeof startFakeBridge>>;
+    readonly enable: Effect.Effect<void>;
+    /** Runs against a new server process that shares the saved state. */
+    readonly server: <A, E2>(
+      use: (service: ChromeBrowserService.ChromeBrowserService["Service"]) => Effect.Effect<A, E2>,
+    ) => Effect.Effect<A, E2 | unknown>;
+  }) => Effect.Effect<void, E>,
+) =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-chrome-restart-")),
+    );
+    const bridgeFile = NodePath.join(dir, "chrome-browser-bridge.json");
+    const bridge = yield* Effect.promise(startFakeBridge);
+    const enable = Effect.promise(() =>
+      NodeFSP.writeFile(bridgeFile, JSON.stringify({ port: bridge.port, httpToken: TEST_TOKEN }), {
+        mode: 0o600,
+      }),
+    );
+    yield* enable;
+    yield* run({
+      dir,
+      bridgeFile,
+      bridge,
+      enable,
+      server: (use) =>
+        Effect.flatMap(ChromeBrowserService.ChromeBrowserService, use).pipe(
+          Effect.provide(
+            ChromeBrowserService.layer.pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), dir, {
+                  chromeBrowserBridgeFile: bridgeFile,
+                  stateDir: dir,
+                }).pipe(Layer.provide(NodeServices.layer)),
+              ),
+            ),
+          ),
+        ),
+    }).pipe(
+      Effect.ensuring(
+        Effect.promise(async () => {
+          await bridge.close();
+          await NodeFSP.rm(dir, { recursive: true, force: true });
+        }),
+      ),
+    );
+  });
+
+it.effect.each(["Chrome is disconnected", "Chrome is turned off"])(
+  "closes a thread's tabs later when it is archived after a restart while %s",
+  (reason) =>
+    withRestartableService(({ bridge, bridgeFile, enable, server }) =>
+      Effect.gen(function* () {
+        const ends = () =>
+          bridge.received.filter((r) => r.operation === "session.end").map((r) => r.sessionId);
+        yield* server((service) =>
+          service.execute({ threadId: THREAD_ID, operation: "tabs.list" }),
+        );
+        const sessionId = bridge.received.find((r) => r.operation === "session.start")?.sessionId;
+        assert.isDefined(sessionId);
+        const off = reason === "Chrome is turned off";
+        if (off) yield* Effect.promise(() => NodeFSP.rm(bridgeFile));
+        else bridge.profile.connected = false;
+        bridge.profile.endResult = {};
+        yield* server((service) => service.cleanupThread(THREAD_ID));
+        // Chrome comes back after yet another restart.
+        const before = ends().length;
+        yield* enable;
+        bridge.profile.connected = true;
+        bridge.profile.sessions = [{ sessionId }];
+        bridge.profile.endResult = { closed: [10], released: [], retained: [], errors: [] };
+        yield* server((service) =>
+          Effect.gen(function* () {
+            yield* service.status(ThreadId.make("another-thread"), { includeTabs: false });
+            yield* Effect.promise(() => expect.poll(() => ends().length).toBe(before + 1));
+          }),
+        );
+        assert.strictEqual(ends().at(-1), sessionId);
+      }),
+    ),
+);
+
+it.effect("does not queue cleanup for a thread that never used Chrome", () =>
+  withRestartableService(({ bridge, dir, server }) =>
+    Effect.gen(function* () {
+      bridge.profile.connected = false;
+      yield* server((service) => service.cleanupThread(THREAD_ID));
+      const files = yield* Effect.promise(() => NodeFSP.readdir(dir));
+      assert.notInclude(files, "chrome-browser-cleanup.json");
+    }),
+  ),
+);
+
+it.effect("saves an acknowledged Stop again after a failed write", () =>
+  withRestartableService(({ bridge, dir, server }) =>
+    Effect.gen(function* () {
+      const file = NodePath.join(dir, "chrome-browser-stop-acks.json");
+      const resume = (service: ChromeBrowserService.ChromeBrowserService["Service"]) =>
+        service.clearUserStop(THREAD_ID, Effect.succeed(2_000));
+      yield* server((service) =>
+        Effect.gen(function* () {
+          yield* service.execute({ threadId: THREAD_ID, operation: "tabs.list" });
+          const started = bridge.received.find((r) => r.operation === "session.start");
+          assert.isDefined(started);
+          bridge.profile.sessions = [
+            { sessionId: started.sessionId, stopped: true, stoppedAt: 1_000 },
+          ];
+          // A folder in the way makes every write fail.
+          yield* Effect.promise(() =>
+            NodeFSP.mkdir(NodePath.join(file, "in-the-way"), { recursive: true }),
+          );
+          yield* resume(service);
+          yield* Effect.promise(() => NodeFSP.rm(file, { recursive: true }));
+          yield* TestClock.adjust("2 seconds");
+          yield* Effect.promise(() =>
+            expect
+              .poll(async () => JSON.parse(await NodeFSP.readFile(file, "utf8").catch(() => "{}")))
+              .toEqual({ [THREAD_ID]: [started.sessionId] }),
+          );
+        }),
+      );
+      // The next server run must not bring back the Stop the user cleared.
+      yield* server((service) => service.execute({ threadId: THREAD_ID, operation: "tabs.list" }));
+    }),
+  ),
 );
