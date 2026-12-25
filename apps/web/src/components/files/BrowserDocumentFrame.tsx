@@ -7,6 +7,7 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import {
+  confinedPageUrl,
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
@@ -192,6 +193,12 @@ export function BrowserDocumentFrame(props: {
   );
 }
 
+const isReaderIn = (frame: HTMLIFrameElement | null, event: MessageEvent) =>
+  frame !== null &&
+  event.source === frame.contentWindow &&
+  document.activeElement === frame &&
+  navigator.userActivation?.isActive !== false;
+
 interface FileDocumentRevision {
   readonly key: string;
   readonly src: string;
@@ -233,7 +240,7 @@ function FileDocument(props: {
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
   const nextFrame = useRef<HTMLIFrameElement>(null);
-  // The page reports its scroll position (see FILE_PREVIEW_SCROLL_SCRIPT); the next revision
+  // The page reports its scroll position (see FILE_PREVIEW_SCRIPT); the next revision
   // scrolls there before it is uncovered.
   const scroll = useRef<FilePreviewScroll | null>(null);
   // Two frames let the browser paint the incoming page before it is uncovered.
@@ -249,6 +256,13 @@ function FileDocument(props: {
       isFilePreviewScrollRestored(event.data)
     ) {
       reveal(next);
+    } else if (/^https?:/i.test(frames.shown.src) && isReaderIn(shownFrame.current, event)) {
+      // Only the server's frame around a page vouches for a click, so a local blob opens no links.
+      const link = readHtmlRenderLinkRequest(event.data);
+      if (link === undefined) return;
+      void readLocalApi()
+        ?.shell.openExternal(link.url)
+        .catch((cause: unknown) => console.error(cause));
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
@@ -271,11 +285,12 @@ function FileDocument(props: {
           <iframe
             key={revision.key}
             ref={revision === next ? nextFrame : shownFrame}
-            src={revision.src}
+            src={confinedPageUrl(revision.src)}
             title={props.title}
             className="absolute inset-0 size-full border-0"
             style={{ backgroundColor: "Canvas" }}
-            sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+            // No allow-popups: Electron would open one in the system browser without a click.
+            sandbox="allow-scripts allow-forms allow-downloads"
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={
@@ -315,7 +330,7 @@ export function HtmlRenderDocument(props: {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [src] = useState(
     () =>
-      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
+      `${confinedPageUrl(props.src.split("#", 1)[0] ?? "")}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
@@ -415,7 +430,7 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(height);
       return;
     }
-    if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
+    if (!isReaderIn(frame, event)) return;
     const linkRequest = readHtmlRenderLinkRequest(event.data);
     if (linkRequest !== undefined) {
       open(linkRequest.url, linkRequest);
@@ -431,7 +446,7 @@ export function HtmlRenderDocument(props: {
       }
       return;
     }
-    const imageRequest = readHtmlRenderImageRequest(event.data);
+    const imageRequest = readHtmlRenderImageRequest(event.data, props.src);
     if (imageRequest !== undefined) {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
     }
