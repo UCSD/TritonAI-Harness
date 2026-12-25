@@ -18,6 +18,13 @@ import type { EditorId } from "./editor.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
+  DesktopChromeAccessChange,
+  DesktopChromeAccessState,
+  DesktopChromeBrowserPairingDetails,
+  DesktopChromeBrowserState,
+  DesktopChromeBrowserTestResult,
+} from "./chromeBrowser.ts";
+import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
@@ -1380,6 +1387,16 @@ export interface DesktopBridge {
   getAdvertisedEndpoints: () => Promise<readonly AdvertisedEndpoint[]>;
   getComputerUseState: () => Promise<DesktopComputerUseState>;
   setComputerUseEnabled: (enabled: boolean) => Promise<DesktopComputerUseState>;
+  getChromeAccess?: () => Promise<DesktopChromeAccessState | null>;
+  changeChromeAccess?: (change: DesktopChromeAccessChange) => Promise<void>;
+  onChromeAccessChanged?: (listener: () => void) => () => void;
+  getChromeBrowserState?: () => Promise<DesktopChromeBrowserState>;
+  setChromeBrowserEnabled?: (enabled: boolean) => Promise<DesktopChromeBrowserState>;
+  getChromeBrowserPairingDetails?: () => Promise<DesktopChromeBrowserPairingDetails | null>;
+  revealChromeBrowserExtension?: () => Promise<boolean>;
+  openChromeBrowserSetup?: () => Promise<boolean>;
+  stopChromeBrowserTasks?: () => Promise<DesktopChromeBrowserState>;
+  testChromeBrowserConnection?: () => Promise<DesktopChromeBrowserTestResult>;
   // Skill recording members are optional while older desktop shells can host a newer web client.
   /** Shows the OS accessibility prompt. Only call from an explicit user action. */
   requestSkillRecordingPermission?: () => Promise<boolean>;

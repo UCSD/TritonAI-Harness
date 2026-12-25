@@ -14,6 +14,18 @@ import { getClientSettings, setClientSettings } from "./methods/clientSettings.t
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import { getComputerUseState, setComputerUseEnabled } from "./methods/computerUse.ts";
 import {
+  changeChromeAccess,
+  getChromeAccess,
+  installChromeAccessForwarding,
+  getChromeBrowserPairingDetails,
+  getChromeBrowserState,
+  openChromeBrowserSetup,
+  revealChromeBrowserExtension,
+  setChromeBrowserEnabled,
+  stopChromeBrowserTasks,
+  testChromeBrowserConnection,
+} from "./methods/chromeBrowser.ts";
+import {
   cancelSkillRecording,
   requestSkillRecordingPermission,
   startSkillRecording,
@@ -171,6 +183,16 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
 
   yield* ipc.handle(getComputerUseState);
   yield* ipc.handle(setComputerUseEnabled);
+  yield* installChromeAccessForwarding;
+  yield* ipc.handle(getChromeAccess);
+  yield* ipc.handle(changeChromeAccess);
+  yield* ipc.handle(getChromeBrowserState);
+  yield* ipc.handle(setChromeBrowserEnabled);
+  yield* ipc.handle(getChromeBrowserPairingDetails);
+  yield* ipc.handle(revealChromeBrowserExtension);
+  yield* ipc.handle(openChromeBrowserSetup);
+  yield* ipc.handle(stopChromeBrowserTasks);
+  yield* ipc.handle(testChromeBrowserConnection);
 
   yield* ipc.handle(requestSkillRecordingPermission);
   yield* ipc.handle(startSkillRecording);

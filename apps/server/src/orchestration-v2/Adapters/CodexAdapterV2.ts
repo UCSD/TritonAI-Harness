@@ -1001,6 +1001,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
+    readonly chromeToolsAvailable?: boolean;
     readonly computerUseState?: import("@t3tools/contracts").DesktopComputerUseState;
     readonly pluginSkills?: ReadonlyArray<CodexPluginSkillDefinition>;
     /** null disables memory. Only callers without Harness settings omit this. */
@@ -1067,6 +1068,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             {
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
+              ...(input.chromeToolsAvailable === true ? { chrome: true } : {}),
             },
             input.computerUseState,
           )
@@ -8933,6 +8935,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 agentFeedback: turnInput.agentFeedback ?? "off",
                 browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
                 deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+                chromeToolsAvailable: mcpSession?.capabilities?.has("chrome") ?? false,
                 ...(serverConfig.computerUseState
                   ? { computerUseState: serverConfig.computerUseState }
                   : {}),

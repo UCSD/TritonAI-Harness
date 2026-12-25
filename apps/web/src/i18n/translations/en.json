@@ -5463,6 +5463,9 @@
   "c752acb0b7088295": "Connected",
   "a097631b7acab9d8": "Waiting for approval…",
   "aabd9632196ee7e5": "Reconnecting…",
+  "61248e5c99b87d3c": "Ask next time",
+  "dd1f6f3c659e7761": "Asks before browsing",
+  "f43211959325e616": "Remove from list",
   "a80895f122d7020f": "Could not open the link",
   "2a1758375b2701f3": "Could not add backend",
   "6730fa8ae68fad99": "Failed to add backend.",
@@ -8237,6 +8240,146 @@
       "v": "v"
     }
   ],
+  "0cee8d5a4d708b4e": "Connected to {browser} · automatic",
+  "69d96b835de031c8": "Connected to {browser}",
+  "3a3e4ad2855e16fa": "Waiting for TritonAI Browser",
+  "8445d6e9effe3503": "Waiting for Chrome extension on port {port}",
+  "0e1021f1cc9b5e8d": "Bridge not running",
+  "4a19707e4423bde3": "Agents can see open tab titles and URLs. You approve site access in Harness before agents use your signed-in Chrome in background tabs.",
+  "551c318bdc4f482f": "Chrome background browser",
+  "ad2959492887bf33": "{count} active",
+  "7b0578bcba5e2b64": "The Chrome extension folder is missing. Reinstall Harness to restore it.",
+  "835fed5776822d85": "Harness connects automatically after installation.",
+  "f89258009b82ce86": "Add TritonAI Browser to Chrome",
+  "5ebd15704084e9c9": "Set up in Chrome",
+  "9dbd53e52b710d1f": "Show extension folder",
+  "8f9872a214729d9f": "Code copied",
+  "b4b89d2e31ebd2a6": "Copy connection code",
+  "ab6b806a25a8c6bf": "Testing…",
+  "572af69aabb3da72": "Test connection",
+  "972ff8b30b63409e": "Stop all tasks",
+  "26306c26ad903cde": "Use Load unpacked instead",
+  "10e7eda01c119acc": "Path copied",
+  "e80d4bf3e5752965": "Copy extension path",
+  "a2d30c07300fe0ae": "Advanced: Manual pairing",
+  "d6008af574ecc919": "Another TritonAI Harness app is using Chrome. Turn this setting off there or quit that app, and this one connects automatically.",
+  "70636cd52a707604": "Automatic Chrome pairing unavailable ({reason}). Manual pairing still works.",
+  "ae5062f4fbd96ba9": [
+    "In Chrome, choose ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Add to Chrome"
+    },
+    " and confirm",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Add extension"
+    },
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "In Chrome, open ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    "."
+  ],
+  "f3e64643b881fe54": [
+    "Turn on ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Developer mode"
+    },
+    ", then drag",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " from the Harness panel onto the Extensions page."
+  ],
+  "9131eb8e21464d0e": [
+    "Turn on ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Developer mode"
+    },
+    ", then drag the ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " folder onto the Extensions page. If the folder is hidden, click",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Show extension folder"
+    },
+    "."
+  ],
+  "9e6d5661da86ff0c": [
+    "In the TritonAI Browser popup, enter port ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", paste your connection code and click ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Connect"
+    },
+    "."
+  ],
+  "bb9bb49a562abca6": "Agents use background Chrome tabs. Harness asks you before allowing access to a new website.",
+  "b8cff4d108504f19": [
+    "In ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    ", turn on ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Developer mode"
+    },
+    ", click",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Load unpacked"
+    },
+    " and select this folder."
+  ],
+  "d73da926636492a0": [
+    "Automatic pairing is active. Use manual pairing on port",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "only for sandboxed browsers (such as Flatpak or Snap Chrome) that cannot reach user-level native messaging hosts."
+  ],
   "d0e747ae0c4f68a5": "Could not install t3",
   "ba3ac338f36cba74": "Could not remove t3",
   "9c942b53b58119b8": "Could not add t3 to PATH",
@@ -9105,6 +9248,22 @@
   "4a42ed8f9a4c6750": "Remove profile",
   "90eae6ed93306de1": "Could not open System Settings",
   "e80b0936736a6dd8": "Open Privacy & Security → Full Disk Access manually.",
+  "233bb96b8b75f2e1": "Pending website requests: {count}",
+  "f35b0c99d0b021ff": "Could not update website access. Check the Chrome connection and try again.",
+  "d094eb782ff8d042": "Allow Chrome debugging?",
+  "3788ee19b42fb4c0": "Allow website access?",
+  "d548d58cc045a31a": "Debugging can expose sensitive activity, including other pages sharing this browser process.",
+  "cc4b47615c0ee13b": "This task can read and interact with the site using your signed-in Chrome account.",
+  "d018e115c6c2c549": "Remember for future tasks",
+  "109fba4aa591fd35": "Always block",
+  "0ea88bab90b019ce": "Always allow",
+  "826ea5d5c74897b4": "Allow for this task",
+  "054640138a68ceed": "Active tasks",
+  "4dccb48528cb04d2": "Blocked",
+  "1b17a66b6484b78e": "Always allowed",
+  "3c97d423872c6285": "Allow browsing on all websites",
+  "03e91f5cc0df4720": "Blocks and revoked sites still apply. Debugging always requires separate permission.",
+  "247b722632d39898": "Debugging",
   "742074ac5e6fa00e": "Browsing",
   "1c9c2e85e8153875": "Recordings",
   "fedb5397301d3392": "Fill panel",
@@ -9302,6 +9461,18 @@
   "d3866ead082d14e5": "Add keybinding",
   "d4345c90894a3220": "Open keybindings.json",
   "e56a8d51219efaa0": "No keybindings match your search.",
+  "b98fdb02fdc2a63d": "Could not check Chrome browser status.",
+  "89a1b3e8c6cd8569": "Enable Chrome background browser before copying a connection code.",
+  "43cd7d7e82fa417c": "Could not copy to clipboard.",
+  "c40f4f64cd4d2110": "Could not open the TritonAI Browser extension folder.",
+  "c89c7d13daef04f7": "Could not open extension folder.",
+  "ad6fcfb645a65a5b": "Could not open the Chrome Web Store listing.",
+  "670826ec8659bf4f": "Could not update Chrome browser setting.",
+  "1a3b926e089887bf": "Chrome connection test failed.",
+  "713ef95c5ef1fcf5": "Automation stopped. Check Chrome for tabs that could not be closed or released. Reconnect the original profile and try Stop all tasks again.",
+  "22138ab5e2422011": "Could not stop Chrome browser tasks.",
+  "048b187e6c53e5c5": "Updating Chrome bridge…",
+  "521da74dec1490b2": "Checking status…",
   "90a258fff61fd77e": "Off",
   "4060244a7079a0d2": "When I ask",
   "e88c9d8769544731": "Automatic",
@@ -12496,6 +12667,7 @@
   "f2b07faba1229ce7": "Health check interval",
   "5c9dc9970db79fe2": "refresh availability versions auth state models background probes seconds off",
   "056ba6a180d114b5": "allow disable enable open drive preview tools sessions project override",
+  "52bbc6a55632d2cd": "chrome extension background signed-in browser bridge pairing tabs",
   "345075be6cacc171": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "a6b742430b05d6cc": "Agents can use devices",
   "1d5d7418a83575c2": "allow simulator emulator ios android drive tools sessions",

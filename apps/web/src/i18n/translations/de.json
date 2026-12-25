@@ -5467,6 +5467,9 @@
   "c752acb0b7088295": "Verbunden",
   "a097631b7acab9d8": "Warte auf Genehmigung…",
   "aabd9632196ee7e5": "Verbinde neu…",
+  "61248e5c99b87d3c": "Nächstes Mal fragen",
+  "dd1f6f3c659e7761": "Fragt vor dem Browsen",
+  "f43211959325e616": "Aus Liste entfernen",
   "a80895f122d7020f": "Der Link konnte nicht geöffnet werden",
   "2a1758375b2701f3": "Backend konnte nicht hinzugefügt werden",
   "6730fa8ae68fad99": "Backend konnte nicht hinzugefügt werden.",
@@ -8232,6 +8235,146 @@
       "v": "v"
     }
   ],
+  "0cee8d5a4d708b4e": "Verbunden mit {browser} · automatisch",
+  "69d96b835de031c8": "Verbunden mit {browser}",
+  "3a3e4ad2855e16fa": "Warten auf TritonAI Browser",
+  "8445d6e9effe3503": "Wartet auf Chrome-Erweiterung auf Port {port}",
+  "0e1021f1cc9b5e8d": "Bridge läuft nicht",
+  "4a19707e4423bde3": "Agenten können die Titel und URLs offener Tabs sehen. Bevor sie in deinem angemeldeten Chrome-Profil in Hintergrundtabs arbeiten, genehmigst du den Websitezugriff in Harness.",
+  "551c318bdc4f482f": "Chrome-Hintergrundbrowser",
+  "ad2959492887bf33": "{count} aktiv",
+  "7b0578bcba5e2b64": "Der Ordner für die Chrome-Erweiterung fehlt. Installiere Harness erneut, um ihn wiederherzustellen.",
+  "835fed5776822d85": "Harness stellt nach der Installation automatisch eine Verbindung her.",
+  "f89258009b82ce86": "TritonAI Browser zu Chrome hinzufügen",
+  "5ebd15704084e9c9": "In Chrome einrichten",
+  "9dbd53e52b710d1f": "Erweiterungsordner anzeigen",
+  "8f9872a214729d9f": "Code kopiert",
+  "b4b89d2e31ebd2a6": "Verbindungscode kopieren",
+  "ab6b806a25a8c6bf": "Wird getestet…",
+  "572af69aabb3da72": "Verbindung testen",
+  "972ff8b30b63409e": "Alle Aufgaben stoppen",
+  "26306c26ad903cde": "Stattdessen „Entpackte Erweiterung laden“ verwenden",
+  "10e7eda01c119acc": "Pfad kopiert",
+  "e80d4bf3e5752965": "Erweiterungspfad kopieren",
+  "a2d30c07300fe0ae": "Erweitert: Manuelle Kopplung",
+  "d6008af574ecc919": "Eine andere TritonAI-Harness-App verwendet Chrome. Schalten Sie diese Einstellung dort aus oder beenden Sie die App, dann verbindet sich diese automatisch.",
+  "70636cd52a707604": "Automatische Chrome-Kopplung nicht verfügbar ({reason}). Manuelle Kopplung funktioniert weiterhin.",
+  "ae5062f4fbd96ba9": [
+    "Wähle in Chrome ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Hinzufügen"
+    },
+    " und bestätige mit",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Erweiterung hinzufügen"
+    },
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "Öffne in Chrome ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    "."
+  ],
+  "f3e64643b881fe54": [
+    "Aktiviere den ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Entwicklermodus"
+    },
+    " und ziehe",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " aus dem Harness-Fenster auf die Seite „Erweiterungen“."
+  ],
+  "9131eb8e21464d0e": [
+    "Aktiviere den ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Entwicklermodus"
+    },
+    " und ziehe den Ordner ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " auf die Seite „Erweiterungen“. Falls du ihn nicht siehst, klicke auf",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Erweiterungsordner anzeigen"
+    },
+    "."
+  ],
+  "9e6d5661da86ff0c": [
+    "Gib im Popup von TritonAI Browser den Port ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ein, füge deinen Verbindungscode ein und klicke auf ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Verbinden"
+    },
+    "."
+  ],
+  "bb9bb49a562abca6": "Agenten nutzen Chrome-Tabs im Hintergrund. Harness fragt dich, bevor es den Zugriff auf eine neue Website erlaubt.",
+  "b8cff4d108504f19": [
+    "Aktiviere unter ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " den ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Entwicklermodus"
+    },
+    ", klicke auf",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Entpackte Erweiterung laden"
+    },
+    " und wähle diesen Ordner aus."
+  ],
+  "d73da926636492a0": [
+    "Automatische Kopplung ist aktiv. Verwenden Sie die manuelle Kopplung über Port",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "nur für Sandbox-Browser (wie Flatpak- oder Snap-Chrome), die keine benutzerbezogenen Native-Messaging-Hosts erreichen können."
+  ],
   "d0e747ae0c4f68a5": "t3 konnte nicht installiert werden",
   "ba3ac338f36cba74": "t3 konnte nicht entfernt werden",
   "9c942b53b58119b8": "t3 konnte nicht zu PATH hinzugefügt werden",
@@ -9097,6 +9240,22 @@
   "4a42ed8f9a4c6750": "Profil entfernen",
   "90eae6ed93306de1": "Systemeinstellungen konnten nicht geöffnet werden",
   "e80b0936736a6dd8": "Öffne „Datenschutz & Sicherheit → Festplattenvollzugriff“ manuell.",
+  "233bb96b8b75f2e1": "Ausstehende Websiteanfragen: {count}",
+  "f35b0c99d0b021ff": "Websitezugriff konnte nicht geändert werden. Prüfe die Chrome-Verbindung und versuche es erneut.",
+  "d094eb782ff8d042": "Chrome-Debugging erlauben?",
+  "3788ee19b42fb4c0": "Zugriff auf die Website erlauben?",
+  "d548d58cc045a31a": "Beim Debugging können sensible Aktivitäten sichtbar werden, auch auf anderen Seiten im selben Browserprozess.",
+  "cc4b47615c0ee13b": "Diese Aufgabe kann die Website mit deinem in Chrome angemeldeten Konto lesen und bedienen.",
+  "d018e115c6c2c549": "Für künftige Aufgaben merken",
+  "109fba4aa591fd35": "Immer blockieren",
+  "0ea88bab90b019ce": "Immer erlauben",
+  "826ea5d5c74897b4": "Für diese Aufgabe erlauben",
+  "054640138a68ceed": "Aktive Aufgaben",
+  "4dccb48528cb04d2": "Blockiert",
+  "1b17a66b6484b78e": "Immer erlaubt",
+  "3c97d423872c6285": "Surfen auf allen Websites erlauben",
+  "03e91f5cc0df4720": "Sperren und widerrufene Berechtigungen gelten weiterhin. Debugging erfordert immer eine separate Berechtigung.",
+  "247b722632d39898": "Debugging",
   "742074ac5e6fa00e": "Browsen",
   "1c9c2e85e8153875": "Aufnahmen",
   "fedb5397301d3392": "Bereich füllen",
@@ -9294,6 +9453,18 @@
   "d3866ead082d14e5": "Tastenkürzel hinzufügen",
   "d4345c90894a3220": "keybindings.json öffnen",
   "e56a8d51219efaa0": "Keine Tastenkürzel entsprechen deiner Suche.",
+  "b98fdb02fdc2a63d": "Status des Chrome-Browsers konnte nicht geprüft werden.",
+  "89a1b3e8c6cd8569": "Aktivieren Sie den Chrome-Hintergrundbrowser, bevor Sie einen Verbindungscode kopieren.",
+  "43cd7d7e82fa417c": "Kopieren in die Zwischenablage fehlgeschlagen.",
+  "c40f4f64cd4d2110": "Der Erweiterungsordner von TritonAI Browser konnte nicht geöffnet werden.",
+  "c89c7d13daef04f7": "Erweiterungsordner konnte nicht geöffnet werden.",
+  "ad6fcfb645a65a5b": "Der Chrome Web Store-Eintrag konnte nicht geöffnet werden.",
+  "670826ec8659bf4f": "Chrome-Browsereinstellung konnte nicht aktualisiert werden.",
+  "1a3b926e089887bf": "Chrome-Verbindungstest fehlgeschlagen.",
+  "713ef95c5ef1fcf5": "Automatisierung gestoppt. Prüfe in Chrome, welche Tabs nicht geschlossen oder freigegeben werden konnten. Verbinde das ursprüngliche Profil erneut und wähle noch einmal „Alle Aufgaben stoppen“.",
+  "22138ab5e2422011": "Chrome-Browseraufgaben konnten nicht gestoppt werden.",
+  "048b187e6c53e5c5": "Chrome-Bridge wird aktualisiert…",
+  "521da74dec1490b2": "Status wird geprüft…",
   "90a258fff61fd77e": "Aus",
   "4060244a7079a0d2": "Wenn ich darum bitte",
   "e88c9d8769544731": "Automatisch",
@@ -12484,6 +12655,7 @@
   "f2b07faba1229ce7": "Intervall der Zustandsprüfung",
   "5c9dc9970db79fe2": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
   "056ba6a180d114b5": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",
+  "52bbc6a55632d2cd": "chrome erweiterung hintergrund angemeldet browser bridge kopplung tabs",
   "345075be6cacc171": "gerät hosts ssh remote mac mini identität schlüssel verbindung eas expo cloud simlock pool gateway lokale simulatoren",
   "a6b742430b05d6cc": "Agenten können Geräte nutzen",
   "1d5d7418a83575c2": "erlauben simulator emulator ios android steuern tools sitzungen",

@@ -5463,6 +5463,9 @@
   "c752acb0b7088295": "Conectado",
   "a097631b7acab9d8": "Aguardando aprovação…",
   "aabd9632196ee7e5": "Reconectando…",
+  "61248e5c99b87d3c": "Perguntar na próxima vez",
+  "dd1f6f3c659e7761": "Pergunta antes de navegar",
+  "f43211959325e616": "Remover da lista",
   "a80895f122d7020f": "Não foi possível abrir o link",
   "2a1758375b2701f3": "Não foi possível adicionar o backend",
   "6730fa8ae68fad99": "Falha ao adicionar o backend.",
@@ -8233,6 +8236,146 @@
       "v": "v"
     }
   ],
+  "0cee8d5a4d708b4e": "Conectado ao {browser} · automático",
+  "69d96b835de031c8": "Conectado ao {browser}",
+  "3a3e4ad2855e16fa": "Aguardando o TritonAI Browser",
+  "8445d6e9effe3503": "Aguardando extensão do Chrome na porta {port}",
+  "0e1021f1cc9b5e8d": "Ponte não está em execução",
+  "4a19707e4423bde3": "Os agentes podem ver os títulos e URLs das abas abertas. Você aprova o acesso aos sites no Harness antes que os agentes usem sua sessão do Chrome em abas em segundo plano.",
+  "551c318bdc4f482f": "Navegador Chrome em segundo plano",
+  "ad2959492887bf33": "{count} ativa(s)",
+  "7b0578bcba5e2b64": "A pasta da extensão do Chrome não foi encontrada. Reinstale o Harness para restaurá-la.",
+  "835fed5776822d85": "O Harness se conecta automaticamente após a instalação.",
+  "f89258009b82ce86": "Adicionar TritonAI Browser ao Chrome",
+  "5ebd15704084e9c9": "Configurar no Chrome",
+  "9dbd53e52b710d1f": "Mostrar pasta da extensão",
+  "8f9872a214729d9f": "Código copiado",
+  "b4b89d2e31ebd2a6": "Copiar código de conexão",
+  "ab6b806a25a8c6bf": "Testando…",
+  "572af69aabb3da72": "Testar conexão",
+  "972ff8b30b63409e": "Parar todas as tarefas",
+  "26306c26ad903cde": "Usar “Carregar sem compactação”",
+  "10e7eda01c119acc": "Caminho copiado",
+  "e80d4bf3e5752965": "Copiar caminho da extensão",
+  "a2d30c07300fe0ae": "Avançado: Pareamento manual",
+  "d6008af574ecc919": "Outro aplicativo TritonAI Harness está usando o Chrome. Desative esta configuração nele ou feche-o, e este se conectará automaticamente.",
+  "70636cd52a707604": "Pareamento automático com o Chrome indisponível ({reason}). O pareamento manual continua funcionando.",
+  "ae5062f4fbd96ba9": [
+    "No Chrome, escolha ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Usar no Chrome"
+    },
+    " e confirme em",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Adicionar extensão"
+    },
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "No Chrome, abra ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    "."
+  ],
+  "f3e64643b881fe54": [
+    "Ative o ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Modo do desenvolvedor"
+    },
+    " e arraste",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " do painel do Harness para a página de extensões."
+  ],
+  "9131eb8e21464d0e": [
+    "Ative o ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Modo do desenvolvedor"
+    },
+    " e arraste a pasta ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " para a página de extensões. Se a pasta não estiver visível, clique em",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Mostrar pasta da extensão"
+    },
+    "."
+  ],
+  "9e6d5661da86ff0c": [
+    "Na janela do TritonAI Browser, informe a porta ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", cole o código de conexão e clique em ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Conectar"
+    },
+    "."
+  ],
+  "bb9bb49a562abca6": "Os agentes usam abas do Chrome em segundo plano. O Harness pede sua autorização antes de permitir o acesso a um novo site.",
+  "b8cff4d108504f19": [
+    "Em ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    ", ative o ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Modo do desenvolvedor"
+    },
+    ", clique em",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Carregar sem compactação"
+    },
+    " e selecione esta pasta."
+  ],
+  "d73da926636492a0": [
+    "O pareamento automático está ativo. Use o pareamento manual na porta",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "apenas para navegadores em sandbox (como Chrome Flatpak ou Snap) que não conseguem acessar hosts de mensagens nativas do usuário."
+  ],
   "d0e747ae0c4f68a5": "Não foi possível instalar o t3",
   "ba3ac338f36cba74": "Não foi possível remover o t3",
   "9c942b53b58119b8": "Não foi possível adicionar o t3 ao PATH",
@@ -9099,6 +9242,22 @@
   "4a42ed8f9a4c6750": "Remover perfil",
   "90eae6ed93306de1": "Não foi possível abrir os Ajustes do Sistema",
   "e80b0936736a6dd8": "Abra Privacidade e Segurança → Acesso Total ao Disco manualmente.",
+  "233bb96b8b75f2e1": "Solicitações de acesso pendentes: {count}",
+  "f35b0c99d0b021ff": "Não foi possível atualizar o acesso ao site. Confira a conexão com o Chrome e tente novamente.",
+  "d094eb782ff8d042": "Permitir a depuração do Chrome?",
+  "3788ee19b42fb4c0": "Permitir o acesso ao site?",
+  "d548d58cc045a31a": "A depuração pode expor atividades confidenciais, inclusive de outras páginas que compartilham este processo do navegador.",
+  "cc4b47615c0ee13b": "Esta tarefa pode ler o site e interagir com ele usando sua sessão do Chrome.",
+  "d018e115c6c2c549": "Lembrar para tarefas futuras",
+  "109fba4aa591fd35": "Sempre bloquear",
+  "0ea88bab90b019ce": "Sempre permitir",
+  "826ea5d5c74897b4": "Permitir nesta tarefa",
+  "054640138a68ceed": "Tarefas ativas",
+  "4dccb48528cb04d2": "Bloqueado",
+  "1b17a66b6484b78e": "Sempre permitido",
+  "3c97d423872c6285": "Permitir a navegação em todos os sites",
+  "03e91f5cc0df4720": "Bloqueios e revogações continuam em vigor. A depuração sempre exige permissão separada.",
+  "247b722632d39898": "Depuração",
   "742074ac5e6fa00e": "Navegação",
   "1c9c2e85e8153875": "Gravações",
   "fedb5397301d3392": "Preencher painel",
@@ -9296,6 +9455,18 @@
   "d3866ead082d14e5": "Adicionar atalho de teclado",
   "d4345c90894a3220": "Abrir keybindings.json",
   "e56a8d51219efaa0": "Nenhum atalho de teclado corresponde à sua pesquisa.",
+  "b98fdb02fdc2a63d": "Não foi possível verificar o status do navegador Chrome.",
+  "89a1b3e8c6cd8569": "Ative o navegador Chrome em segundo plano antes de copiar um código de conexão.",
+  "43cd7d7e82fa417c": "Não foi possível copiar para a área de transferência.",
+  "c40f4f64cd4d2110": "Não foi possível abrir a pasta da extensão TritonAI Browser.",
+  "c89c7d13daef04f7": "Não foi possível abrir a pasta da extensão.",
+  "ad6fcfb645a65a5b": "Não foi possível abrir a página da Chrome Web Store.",
+  "670826ec8659bf4f": "Não foi possível atualizar a configuração do navegador Chrome.",
+  "1a3b926e089887bf": "Falha no teste de conexão do Chrome.",
+  "713ef95c5ef1fcf5": "Automação interrompida. Verifique no Chrome quais abas não puderam ser fechadas ou liberadas. Reconecte o perfil original e selecione “Parar todas as tarefas” novamente.",
+  "22138ab5e2422011": "Não foi possível interromper as tarefas do navegador Chrome.",
+  "048b187e6c53e5c5": "Atualizando ponte do Chrome…",
+  "521da74dec1490b2": "Verificando status…",
   "90a258fff61fd77e": "Desativado",
   "4060244a7079a0d2": "Quando eu pedir",
   "e88c9d8769544731": "Automático",
@@ -12487,6 +12658,7 @@
   "f2b07faba1229ce7": "Intervalo de verificação de saúde",
   "5c9dc9970db79fe2": "atualizar disponibilidade versões estado de autenticação modelos verificações em segundo plano segundos desativado",
   "056ba6a180d114b5": "permitir desativar ativar abrir controlar ferramentas de pré-visualização sessões substituição por projeto",
+  "52bbc6a55632d2cd": "chrome extensão segundo plano autenticado navegador ponte pareamento guias",
   "345075be6cacc171": "dispositivo hosts ssh remoto mac mini identidade chave conexão eas expo nuvem simlock pool gateway simuladores locais",
   "a6b742430b05d6cc": "Agentes podem usar dispositivos",
   "1d5d7418a83575c2": "permitir simulador emulador ios android controlar ferramentas sessões",

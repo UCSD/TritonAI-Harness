@@ -5465,6 +5465,9 @@
   "c752acb0b7088295": "Ansluten",
   "a097631b7acab9d8": "Väntar på godkännande…",
   "aabd9632196ee7e5": "Återansluter…",
+  "61248e5c99b87d3c": "Fråga nästa gång",
+  "dd1f6f3c659e7761": "Frågar före surfning",
+  "f43211959325e616": "Ta bort från listan",
   "a80895f122d7020f": "Kunde inte öppna länken",
   "2a1758375b2701f3": "Kunde inte lägga till backend",
   "6730fa8ae68fad99": "Det gick inte att lägga till backend.",
@@ -8238,6 +8241,146 @@
       "v": "v"
     }
   ],
+  "0cee8d5a4d708b4e": "Ansluten till {browser} · automatisk",
+  "69d96b835de031c8": "Ansluten till {browser}",
+  "3a3e4ad2855e16fa": "Väntar på TritonAI Browser",
+  "8445d6e9effe3503": "Väntar på Chrome-tillägget på port {port}",
+  "0e1021f1cc9b5e8d": "Bryggan körs inte",
+  "4a19707e4423bde3": "Agenter kan se öppna flikars titlar och webbadresser. Du godkänner webbplatsåtkomst i Harness innan agenter använder din inloggade Chrome-session i bakgrundsflikar.",
+  "551c318bdc4f482f": "Chrome-bakgrundswebbläsare",
+  "ad2959492887bf33": "{count} aktiva",
+  "7b0578bcba5e2b64": "Mappen för Chrome-tillägget saknas. Installera om Harness för att återställa den.",
+  "835fed5776822d85": "Harness ansluter automatiskt efter installationen.",
+  "f89258009b82ce86": "Lägg till TritonAI Browser i Chrome",
+  "5ebd15704084e9c9": "Konfigurera i Chrome",
+  "9dbd53e52b710d1f": "Visa tilläggsmappen",
+  "8f9872a214729d9f": "Kod kopierad",
+  "b4b89d2e31ebd2a6": "Kopiera anslutningskod",
+  "ab6b806a25a8c6bf": "Testar…",
+  "572af69aabb3da72": "Testa anslutning",
+  "972ff8b30b63409e": "Stoppa alla uppgifter",
+  "26306c26ad903cde": "Använd ”Läs in okomprimerat tillägg” i stället",
+  "10e7eda01c119acc": "Sökväg kopierad",
+  "e80d4bf3e5752965": "Kopiera tilläggssökväg",
+  "a2d30c07300fe0ae": "Avancerat: Manuell parkoppling",
+  "d6008af574ecc919": "En annan TritonAI Harness-app använder Chrome. Stäng av inställningen där eller avsluta den appen, så ansluter den här automatiskt.",
+  "70636cd52a707604": "Automatisk Chrome-parkoppling är inte tillgänglig ({reason}). Manuell parkoppling fungerar fortfarande.",
+  "ae5062f4fbd96ba9": [
+    "Välj ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Lägg till i Chrome"
+    },
+    " i Chrome och bekräfta med",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Lägg till tillägg"
+    },
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "Öppna ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " i Chrome."
+  ],
+  "f3e64643b881fe54": [
+    "Aktivera ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Utvecklarläge"
+    },
+    " och dra",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " från Harness-panelen till sidan Tillägg."
+  ],
+  "9131eb8e21464d0e": [
+    "Aktivera ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Utvecklarläge"
+    },
+    " och dra mappen ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " till sidan Tillägg. Om mappen inte syns klickar du på",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Visa tilläggsmappen"
+    },
+    "."
+  ],
+  "9e6d5661da86ff0c": [
+    "Ange port ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " i popup-fönstret för TritonAI Browser, klistra in anslutningskoden och klicka på ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Anslut"
+    },
+    "."
+  ],
+  "bb9bb49a562abca6": "Agenter använder bakgrundsflikar i Chrome. Harness frågar dig innan en ny webbplats får användas.",
+  "b8cff4d108504f19": [
+    "På ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " aktiverar du ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Utvecklarläge"
+    },
+    ", klickar på",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Läs in okomprimerat tillägg"
+    },
+    " och väljer den här mappen."
+  ],
+  "d73da926636492a0": [
+    "Automatisk parkoppling är aktiv. Använd manuell parkoppling på port",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "endast för sandlådeisolerade webbläsare (som Flatpak- eller Snap-Chrome) som inte når användarnivåns Native Messaging-värdar."
+  ],
   "d0e747ae0c4f68a5": "Kunde inte installera t3",
   "ba3ac338f36cba74": "Kunde inte ta bort t3",
   "9c942b53b58119b8": "Kunde inte lägga till t3 i PATH",
@@ -9105,6 +9248,22 @@
   "4a42ed8f9a4c6750": "Ta bort profil",
   "90eae6ed93306de1": "Kunde inte öppna Systeminställningar",
   "e80b0936736a6dd8": "Öppna Integritet och säkerhet → Full skivåtkomst manuellt.",
+  "233bb96b8b75f2e1": "Väntande webbplatsförfrågningar: {count}",
+  "f35b0c99d0b021ff": "Det gick inte att ändra webbplatsåtkomsten. Kontrollera anslutningen till Chrome och försök igen.",
+  "d094eb782ff8d042": "Tillåt felsökning i Chrome?",
+  "3788ee19b42fb4c0": "Tillåt åtkomst till webbplatsen?",
+  "d548d58cc045a31a": "Felsökning kan visa känslig aktivitet, även på andra sidor som delar samma webbläsarprocess.",
+  "cc4b47615c0ee13b": "Uppgiften kan läsa och använda webbplatsen med ditt inloggade Chrome-konto.",
+  "d018e115c6c2c549": "Kom ihåg för framtida uppgifter",
+  "109fba4aa591fd35": "Blockera alltid",
+  "0ea88bab90b019ce": "Tillåt alltid",
+  "826ea5d5c74897b4": "Tillåt för den här uppgiften",
+  "054640138a68ceed": "Aktiva uppgifter",
+  "4dccb48528cb04d2": "Blockerad",
+  "1b17a66b6484b78e": "Alltid tillåten",
+  "3c97d423872c6285": "Tillåt surfning på alla webbplatser",
+  "03e91f5cc0df4720": "Blockeringar och återkallade behörigheter gäller fortfarande. Felsökning kräver alltid separat tillstånd.",
+  "247b722632d39898": "Felsökning",
   "742074ac5e6fa00e": "Surfning",
   "1c9c2e85e8153875": "Inspelningar",
   "fedb5397301d3392": "Fyll panelen",
@@ -9302,6 +9461,18 @@
   "d3866ead082d14e5": "Lägg till kortkommando",
   "d4345c90894a3220": "Öppna keybindings.json",
   "e56a8d51219efaa0": "Inga kortkommandon matchar sökningen.",
+  "b98fdb02fdc2a63d": "Det gick inte att kontrollera Chrome-webbläsarens status.",
+  "89a1b3e8c6cd8569": "Aktivera Chrome-bakgrundswebbläsaren innan du kopierar en anslutningskod.",
+  "43cd7d7e82fa417c": "Det gick inte att kopiera till urklipp.",
+  "c40f4f64cd4d2110": "Det gick inte att öppna tilläggsmappen för TritonAI Browser.",
+  "c89c7d13daef04f7": "Det gick inte att öppna tilläggsmappen.",
+  "ad6fcfb645a65a5b": "Kunde inte öppna sidan i Chrome Web Store.",
+  "670826ec8659bf4f": "Det gick inte att uppdatera inställningen för Chrome-webbläsaren.",
+  "1a3b926e089887bf": "Anslutningstestet för Chrome misslyckades.",
+  "713ef95c5ef1fcf5": "Automatiseringen har stoppats. Kontrollera i Chrome vilka flikar som inte kunde stängas eller frigöras. Anslut den ursprungliga profilen igen och välj Stoppa alla uppgifter på nytt.",
+  "22138ab5e2422011": "Det gick inte att stoppa Chrome-webbläsaruppgifterna.",
+  "048b187e6c53e5c5": "Uppdaterar Chrome-bryggan…",
+  "521da74dec1490b2": "Kontrollerar status…",
   "90a258fff61fd77e": "Av",
   "4060244a7079a0d2": "När jag ber om det",
   "e88c9d8769544731": "Automatisk",
@@ -12494,6 +12665,7 @@
   "f2b07faba1229ce7": "Intervall för hälsokontroll",
   "5c9dc9970db79fe2": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
   "056ba6a180d114b5": "tillåt inaktivera aktivera öppna styr förhandsvisning verktyg sessioner projekt åsidosätt",
+  "52bbc6a55632d2cd": "chrome tillägg bakgrund inloggad webbläsare brygga parkoppling flikar",
   "345075be6cacc171": "enhetsvärdar ssh fjärr mac mini identitet nyckel anslutning eas expo moln simlock pool gateway lokala simulatorer",
   "a6b742430b05d6cc": "Agenter kan använda enheter",
   "1d5d7418a83575c2": "tillåt simulator emulator ios android styr verktyg sessioner",

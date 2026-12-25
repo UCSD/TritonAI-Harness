@@ -5464,6 +5464,9 @@
   "c752acb0b7088295": "Connecté",
   "a097631b7acab9d8": "En attente d’approbation…",
   "aabd9632196ee7e5": "Reconnexion…",
+  "61248e5c99b87d3c": "Demander la prochaine fois",
+  "dd1f6f3c659e7761": "Demande avant de naviguer",
+  "f43211959325e616": "Retirer de la liste",
   "a80895f122d7020f": "Impossible d’ouvrir le lien",
   "2a1758375b2701f3": "Impossible d’ajouter le backend",
   "6730fa8ae68fad99": "Échec de l’ajout du backend.",
@@ -8232,6 +8235,146 @@
       "v": "v"
     }
   ],
+  "0cee8d5a4d708b4e": "Connecté à {browser} · automatique",
+  "69d96b835de031c8": "Connecté à {browser}",
+  "3a3e4ad2855e16fa": "En attente de TritonAI Browser",
+  "8445d6e9effe3503": "En attente de l'extension Chrome sur le port {port}",
+  "0e1021f1cc9b5e8d": "Pont non démarré",
+  "4a19707e4423bde3": "Les agents peuvent voir les titres et les URL des onglets ouverts. Vous approuvez l’accès aux sites dans Harness avant que les agents utilisent votre session Chrome dans des onglets en arrière-plan.",
+  "551c318bdc4f482f": "Navigateur Chrome en arrière-plan",
+  "ad2959492887bf33": "{count} active(s)",
+  "7b0578bcba5e2b64": "Le dossier de l’extension Chrome est introuvable. Réinstallez Harness pour le restaurer.",
+  "835fed5776822d85": "Harness se connecte automatiquement après l’installation.",
+  "f89258009b82ce86": "Ajouter TritonAI Browser à Chrome",
+  "5ebd15704084e9c9": "Configurer dans Chrome",
+  "9dbd53e52b710d1f": "Afficher le dossier de l’extension",
+  "8f9872a214729d9f": "Code copié",
+  "b4b89d2e31ebd2a6": "Copier le code de connexion",
+  "ab6b806a25a8c6bf": "Test en cours…",
+  "572af69aabb3da72": "Tester la connexion",
+  "972ff8b30b63409e": "Arrêter toutes les tâches",
+  "26306c26ad903cde": "Utiliser plutôt « Charger l’extension non empaquetée »",
+  "10e7eda01c119acc": "Chemin copié",
+  "e80d4bf3e5752965": "Copier le chemin de l'extension",
+  "a2d30c07300fe0ae": "Avancé : Appairage manuel",
+  "d6008af574ecc919": "Une autre application TritonAI Harness utilise Chrome. Désactivez ce réglage dans celle-ci ou quittez-la, et cette application se connectera automatiquement.",
+  "70636cd52a707604": "Appairage automatique Chrome indisponible ({reason}). L’appairage manuel fonctionne toujours.",
+  "ae5062f4fbd96ba9": [
+    "Dans Chrome, choisissez ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Ajouter à Chrome"
+    },
+    " et confirmez avec",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Ajouter l’extension"
+    },
+    "."
+  ],
+  "cd9f0032e78faeb1": [
+    "Dans Chrome, ouvrez ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    "."
+  ],
+  "f3e64643b881fe54": [
+    "Activez le ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Mode développeur"
+    },
+    ", puis faites glisser",
+    " ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " du panneau Harness vers la page Extensions."
+  ],
+  "9131eb8e21464d0e": [
+    "Activez le ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Mode développeur"
+    },
+    ", puis faites glisser le dossier ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "chrome-extension"
+    },
+    " sur la page Extensions. Si le dossier est masqué, cliquez sur",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Afficher le dossier de l’extension"
+    },
+    "."
+  ],
+  "9e6d5661da86ff0c": [
+    "Dans la fenêtre de TritonAI Browser, saisissez le port ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", collez le code de connexion et cliquez sur ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Se connecter"
+    },
+    "."
+  ],
+  "bb9bb49a562abca6": "Les agents utilisent des onglets Chrome en arrière-plan. Harness vous demande votre accord avant d’autoriser l’accès à un nouveau site.",
+  "b8cff4d108504f19": [
+    "Dans ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    ", activez le ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Mode développeur"
+    },
+    ", cliquez sur",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": "Charger l’extension non empaquetée"
+    },
+    " et sélectionnez ce dossier."
+  ],
+  "d73da926636492a0": [
+    "L’appairage automatique est actif. Utilisez l’appairage manuel sur le port",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "uniquement pour les navigateurs isolés (comme Chrome Flatpak ou Snap) qui ne peuvent pas atteindre les hôtes de messagerie native utilisateur."
+  ],
   "d0e747ae0c4f68a5": "Impossible d’installer t3",
   "ba3ac338f36cba74": "Impossible de supprimer t3",
   "9c942b53b58119b8": "Impossible d’ajouter t3 au PATH",
@@ -9097,6 +9240,22 @@
   "4a42ed8f9a4c6750": "Supprimer le profil",
   "90eae6ed93306de1": "Impossible d’ouvrir les Réglages Système",
   "e80b0936736a6dd8": "Ouvrez manuellement Confidentialité et sécurité → Accès complet au disque.",
+  "233bb96b8b75f2e1": "Demandes d’accès en attente : {count}",
+  "f35b0c99d0b021ff": "Impossible de modifier l’accès au site. Vérifiez la connexion à Chrome et réessayez.",
+  "d094eb782ff8d042": "Autoriser le débogage de Chrome ?",
+  "3788ee19b42fb4c0": "Autoriser l’accès au site ?",
+  "d548d58cc045a31a": "Le débogage peut révéler des activités sensibles, y compris celles d’autres pages qui partagent ce processus du navigateur.",
+  "cc4b47615c0ee13b": "Cette tâche peut lire le site et interagir avec lui via votre session Chrome.",
+  "d018e115c6c2c549": "Mémoriser pour les prochaines tâches",
+  "109fba4aa591fd35": "Toujours bloquer",
+  "0ea88bab90b019ce": "Toujours autoriser",
+  "826ea5d5c74897b4": "Autoriser pour cette tâche",
+  "054640138a68ceed": "Tâches actives",
+  "4dccb48528cb04d2": "Bloqué",
+  "1b17a66b6484b78e": "Toujours autorisé",
+  "3c97d423872c6285": "Autoriser la navigation sur tous les sites",
+  "03e91f5cc0df4720": "Les blocages et les révocations restent en vigueur. Le débogage nécessite toujours une autorisation distincte.",
+  "247b722632d39898": "Débogage",
   "742074ac5e6fa00e": "Navigation",
   "1c9c2e85e8153875": "Enregistrements",
   "fedb5397301d3392": "Remplir le panneau",
@@ -9294,6 +9453,18 @@
   "d3866ead082d14e5": "Ajouter un raccourci clavier",
   "d4345c90894a3220": "Ouvrir keybindings.json",
   "e56a8d51219efaa0": "Aucun raccourci clavier ne correspond à votre recherche.",
+  "b98fdb02fdc2a63d": "Impossible de vérifier l'état du navigateur Chrome.",
+  "89a1b3e8c6cd8569": "Activez le navigateur Chrome en arrière-plan avant de copier un code de connexion.",
+  "43cd7d7e82fa417c": "Impossible de copier dans le presse-papiers.",
+  "c40f4f64cd4d2110": "Impossible d'ouvrir le dossier d'extension TritonAI Browser.",
+  "c89c7d13daef04f7": "Impossible d'ouvrir le dossier d'extension.",
+  "ad6fcfb645a65a5b": "Impossible d’ouvrir la fiche Chrome Web Store.",
+  "670826ec8659bf4f": "Impossible de mettre à jour le paramètre du navigateur Chrome.",
+  "1a3b926e089887bf": "Échec du test de connexion Chrome.",
+  "713ef95c5ef1fcf5": "Automatisation arrêtée. Vérifiez dans Chrome quels onglets n’ont pas pu être fermés ou libérés. Reconnectez le profil d’origine et sélectionnez à nouveau « Arrêter toutes les tâches ».",
+  "22138ab5e2422011": "Impossible d'arrêter les tâches du navigateur Chrome.",
+  "048b187e6c53e5c5": "Mise à jour du pont Chrome…",
+  "521da74dec1490b2": "Vérification de l'état…",
   "90a258fff61fd77e": "Désactivé",
   "4060244a7079a0d2": "À ma demande",
   "e88c9d8769544731": "Automatique",
@@ -12484,6 +12655,7 @@
   "f2b07faba1229ce7": "Intervalle de vérification de l’état",
   "5c9dc9970db79fe2": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
   "056ba6a180d114b5": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",
+  "52bbc6a55632d2cd": "chrome extension arrière-plan connecté navigateur pont association onglets",
   "345075be6cacc171": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
   "a6b742430b05d6cc": "Les agents peuvent utiliser les appareils",
   "1d5d7418a83575c2": "autoriser simulateur émulateur ios android piloter outils sessions",
