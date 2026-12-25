@@ -21,6 +21,8 @@ export interface DispatchModeRefusal extends DispatchModes {
 /** Recheck target modes under the command lock; the user can raise them after preflight. */
 export interface DispatchModeLimitValue extends DispatchModes {
   readonly refused?: Ref.Ref<DispatchModeRefusal | undefined>;
+  /** Notify the calling tool for each committed change, even if a later command fails. */
+  readonly onThreadWrite?: (threadId: ThreadId, at: number) => void;
 }
 
 export const DispatchModeLimit = Context.Reference<DispatchModeLimitValue | undefined>(

@@ -16,7 +16,7 @@ import type { MFunctionType } from "gt-i18n/types";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
-  { readonly type: "secret_request" }
+  { readonly type: "secret_request" | "credential_request" }
 >;
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
@@ -135,7 +135,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "credentialUse">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: MFunctionType = mFallback,
 ): SecretRequestDisplay {
@@ -151,7 +151,9 @@ export function secretRequestDisplay(
       return {
         kind: "answered",
         outcome: "saved",
-        label: resolve(msg("Saved securely and kept private")),
+        label: item.credentialUse
+          ? resolve(msg("Approved"))
+          : resolve(msg("Saved securely and kept private")),
       };
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };

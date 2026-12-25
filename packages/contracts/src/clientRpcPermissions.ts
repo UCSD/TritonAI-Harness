@@ -21,6 +21,8 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.credentialsManage]: AuthProvidersManageScope,
+  [WS_METHODS.credentialsReview]: AuthProvidersManageScope,
   [WS_METHODS.helpGetContext]: AuthDiagnosticsReadScope,
   [WS_METHODS.helpAsk]: AuthOrchestrationOperateScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
@@ -128,6 +130,10 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.helpAsk) {
     return [AuthOrchestrationOperateScope, AuthDiagnosticsReadScope, AuthOrchestrationReadScope];
   }
+  if (method === WS_METHODS.credentialsManage)
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  if (method === WS_METHODS.credentialsReview)
+    return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
   if (method === WS_METHODS.helpGetContext) {
     return [AuthDiagnosticsReadScope, AuthOrchestrationReadScope];
   }

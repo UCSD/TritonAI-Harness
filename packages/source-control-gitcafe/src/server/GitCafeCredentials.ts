@@ -205,7 +205,9 @@ export const make = Effect.gen(function* () {
     }),
     cliEnv: Effect.fn("GitCafeCredentials.cliEnv")(function (host) {
       return fromSettings(host).pipe(
-        Effect.map((saved) => (saved === null ? {} : { CAFE_TOKEN: saved })),
+        Effect.map((saved): Readonly<Record<string, string>> =>
+          saved === null ? {} : { CAFE_TOKEN: saved },
+        ),
       );
     }),
   });

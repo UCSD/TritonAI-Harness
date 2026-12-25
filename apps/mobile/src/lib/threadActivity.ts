@@ -452,9 +452,9 @@ export function isContextHandoffActivityGroup(entry: ThreadFeedActivityGroup): b
 }
 
 export function isSecretRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  const type = entry.activities[0]?.projectedItem.item.type;
   return (
-    entry.activities.length === 1 &&
-    entry.activities[0]?.projectedItem.item.type === "secret_request"
+    entry.activities.length === 1 && (type === "secret_request" || type === "credential_request")
   );
 }
 
@@ -513,6 +513,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
+    item.type === "credential_request" ||
     item.type === "feedback_request" ||
     item.type === "link_request"
   );
@@ -635,6 +636,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "thread_created":
       return "zap";
     case "secret_request":
+    case "credential_request":
       return "lock";
     case "feedback_request":
       return "message";
@@ -711,6 +713,7 @@ function itemSummary(
     case "thread_created":
       return resolve(msg("Thread created"));
     case "secret_request":
+    case "credential_request":
       return item.label;
     case "feedback_request":
       return resolve(
@@ -784,6 +787,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
     case "thread_created":
       return item.targetThreadId;
     case "secret_request":
+    case "credential_request":
     case "link_request":
       return item.reason || null;
     case "feedback_request":

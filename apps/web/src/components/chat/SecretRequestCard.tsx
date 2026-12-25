@@ -20,6 +20,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  type CredentialPreview,
+  type ReviewCredentialInput,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
@@ -36,7 +38,7 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { serverEnvironment } from "../../state/server";
@@ -75,6 +77,8 @@ export function SecretRequestCard(props: {
       />
     );
   }
+  if (item.credentialUse)
+    return <CredentialApproval key={item.id} item={item} environmentId={props.environmentId} />;
   return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
 }
 
@@ -88,6 +92,143 @@ function useSecretRequestSources(environmentId: EnvironmentId) {
   return canUseReferences && hasFeatureFlag(config, "secretProviders")
     ? secretRequestSources(config, config?.settings.secretProviders ?? {}, messages)
     : NO_SOURCES;
+}
+
+function CredentialApproval({
+  environmentId,
+  item,
+}: {
+  environmentId: EnvironmentId;
+  item: SecretRequestItem;
+}) {
+  const gt = useGT();
+  const use = item.credentialUse!;
+  const allowed = useAtomValue(serverEnvironment.reviewCredential.permissionAtom(environmentId));
+  const review = useAtomCommand(serverEnvironment.reviewCredential, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [preview, setPreview] = useState<CredentialPreview | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // An answer stays sent until the server moves the card out of pending.
+  const [decided, setDecided] = useState(false);
+  const [error, setError] = useState(false);
+  const inFlight = useRef(false);
+  const opening = useRef<AbortController | null>(null);
+  const input = { threadId: item.threadId, turnItemId: item.id };
+  const send = async (action: ReviewCredentialInput["action"]) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    // An answer sent first ends the request, so the opening fetch would report it expired.
+    opening.current?.abort();
+    setLoaded(true);
+    setBusy(true);
+    const result = await review({ environmentId, input: { ...input, action } });
+    inFlight.current = false;
+    setBusy(false);
+    setError(result._tag !== "Success");
+    if (result._tag !== "Success") return;
+    if (action === "preview") setPreview(result.value);
+    else setDecided(true);
+  };
+  const load = useEffectEvent(async (signal: AbortSignal) => {
+    const result = await review(
+      { environmentId, input: { ...input, action: "preview" } },
+      { signal },
+    );
+    if (signal.aborted) return;
+    setLoaded(true);
+    if (result._tag === "Success") setPreview(result.value);
+    else setError(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The server holds the exact URL and body outside thread history. Fetch them for a reviewer as the card opens.
+  useEffect(() => {
+    if (!allowed) return;
+    const controller = new AbortController();
+    opening.current = controller;
+    // oxlint-disable-next-line react/set-state-in-effect -- The request appears only when the server answers.
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [allowed]);
+  const disabled = busy || decided;
+  const reads = use.method === "GET" || use.method === "HEAD";
+  const title = gt("Send {name} to this address?", { name: item.label });
+  const scope = gt(
+    "The main thread and all its active local subagents can read {path} with different query parameters. Writes always ask.",
+    { path: use.scope },
+  );
+  const unavailable = gt("An authorized user must review this request.");
+  const failed = gt("This request expired or could not be reviewed.");
+  return (
+    <div className="my-2 grid gap-2 rounded-lg border border-border bg-card p-3 text-sm">
+      <strong>{title}</strong>
+      <code dir="ltr" className="wrap-anywhere">
+        {use.method} {preview?.url ?? use.scope}
+      </code>
+      <p className="text-xs text-muted-foreground">
+        <T>
+          Harness sends the secret in the <Var>{use.header}</Var> header.
+        </T>
+      </p>
+      {preview?.body !== undefined && (
+        <pre
+          dir="ltr"
+          className="max-h-56 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+        >
+          {preview.body}
+        </pre>
+      )}
+      {preview && reads && <p className="text-xs text-muted-foreground">{scope}</p>}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {failed}
+        </p>
+      )}
+      {!allowed ? (
+        <p>{unavailable}</p>
+      ) : (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void send("deny")}>
+            <T>Deny</T>
+          </Button>
+          {preview ? (
+            <>
+              {reads && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={disabled}
+                    onClick={() => void send("session")}
+                  >
+                    <T>Allow reads for 4 hours</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={disabled}
+                    onClick={() => void send("thread")}
+                  >
+                    <T>Allow reads across the thread</T>
+                  </Button>
+                </>
+              )}
+              <Button size="sm" disabled={disabled} onClick={() => void send("once")}>
+                <T>Allow once</T>
+              </Button>
+            </>
+          ) : (
+            loaded && (
+              <Button size="sm" disabled={disabled} onClick={() => void send("preview")}>
+                <T>Review request</T>
+              </Button>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function PendingSecretRequestForm(props: {

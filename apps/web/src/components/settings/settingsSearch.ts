@@ -109,6 +109,7 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  readonly hasCustomCredentials?: boolean;
   readonly developerMode?: boolean;
 }
 
@@ -208,9 +209,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 export function settingsNavGroups(hasSecretProvidersEnvironment: boolean, developerMode = false) {
   return ALL_SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    ...(group.paths.includes("/settings/developer") && !developerMode
-      ? { headingHidden: true }
-      : {}),
     paths: group.paths.filter(
       (path) =>
         (hasSecretProvidersEnvironment || path !== "/settings/secrets") &&
@@ -1598,6 +1596,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "custom-credentials",
+    title: msg("Saved secrets"),
+    to: "/settings/secrets",
+    searchTerms: [msg("API key bearer token custom secrets authentication")],
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
@@ -1794,6 +1798,7 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
+      (item.id !== "custom-credentials" || availability.hasCustomCredentials === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );
   if (availability.developerMode) return available;

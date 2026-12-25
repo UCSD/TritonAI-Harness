@@ -2248,6 +2248,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
     }),
+    manageCredentials: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:credentials:manage",
+      tag: WS_METHODS.credentialsManage,
+    }),
+    reviewCredential: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:credentials:review",
+      tag: WS_METHODS.credentialsReview,
+    }),
     // Off the config lane: answering a card must not queue behind settings
     // edits. One answer per card at a time.
     answerSecretRequest: createEnvironmentRpcCommand(runtime, {
