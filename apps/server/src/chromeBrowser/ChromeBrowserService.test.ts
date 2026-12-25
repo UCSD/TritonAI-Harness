@@ -887,7 +887,7 @@ const withRestartableService = <E>(
     /** Runs against a new server process that shares the saved state. */
     readonly server: <A, E2>(
       use: (service: ChromeBrowserService.ChromeBrowserService["Service"]) => Effect.Effect<A, E2>,
-    ) => Effect.Effect<A, E2 | unknown>;
+    ) => Effect.Effect<A, E2>;
   }) => Effect.Effect<void, E>,
 ) =>
   Effect.gen(function* () {
@@ -917,6 +917,7 @@ const withRestartableService = <E>(
                   stateDir: dir,
                 }).pipe(Layer.provide(NodeServices.layer)),
               ),
+              Layer.orDie,
             ),
           ),
         ),

@@ -556,7 +556,16 @@ const make = Effect.gen(function* () {
 
   // A failed write stays due and is repeated until it succeeds, even if the
   // state in memory does not change again.
-  const makeSaver = (failure: string, write: Effect.Effect<void, unknown>) => {
+  const saveFile = (write: () => Promise<void>) =>
+    Effect.tryPromise({
+      try: write,
+      catch: () =>
+        new ChromeBrowserToolError({
+          code: "STATE_NOT_SAVED",
+          message: "Could not save Chrome task state.",
+        }),
+    });
+  const makeSaver = (failure: string, write: Effect.Effect<void, ChromeBrowserToolError>) => {
     let due = false;
     let retrying = false;
     const attempt = persistSemaphore.withPermits(1)(
@@ -602,7 +611,7 @@ const make = Effect.gen(function* () {
     "Could not save acknowledged Chrome stops. Retrying.",
     Ref.get(acknowledgedStopsRef).pipe(
       Effect.flatMap((acknowledged) =>
-        Effect.tryPromise(() => writeStopAcksFile(stopAcksPath, acknowledged)),
+        saveFile(() => writeStopAcksFile(stopAcksPath, acknowledged)),
       ),
     ),
   );
@@ -610,7 +619,7 @@ const make = Effect.gen(function* () {
     "Could not save pending Chrome tab cleanup. Retrying.",
     Ref.get(pendingCleanupRef).pipe(
       Effect.flatMap((pending) =>
-        Effect.tryPromise(() => writePrivateState(cleanupPath, Array.from(pending))),
+        saveFile(() => writePrivateState(cleanupPath, Array.from(pending))),
       ),
     ),
   );
@@ -626,7 +635,7 @@ const make = Effect.gen(function* () {
         const records = Array.from(open).slice(-MAX_PENDING_CLEANUPS);
         const next = encodeJson(records);
         if (next === savedOpenTasks) return Effect.void;
-        return Effect.tryPromise(() => writePrivateState(openTasksPath, records)).pipe(
+        return saveFile(() => writePrivateState(openTasksPath, records)).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               savedOpenTasks = next;
