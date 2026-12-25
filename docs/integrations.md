@@ -52,10 +52,10 @@ while Full access preauthorizes them.
 
 Codex and Claude approval prompts for a Harness tool show its name and the call's actual
 arguments, one bounded line each, with secret-looking arguments hidden
-([formatter](../apps/server/src/integrations/IntegrationToolPreview.ts)). A call with a non-empty
-string `summary` argument shows that summary alone instead, so a write tool that accepts `summary`
-must reject any value that does not exactly match the change it will make, typically a summary the
-provider generated in an earlier preview. ACP providers (Cursor, Grok, Antigravity) and OpenCode
+([formatter](../apps/server/src/integrations/IntegrationToolPreview.ts)). A call that applies an
+earlier preview, with a non-empty string `summary` and no arguments besides `planId` and
+`previewHash`, shows that summary alone instead, so a write tool with that shape must reject any
+summary that does not exactly match the change it will make. ACP providers (Cursor, Grok, Antigravity) and OpenCode
 still show their own permission titles, because their requests do not reliably identify a Harness
 tool. Choosing **Always allow this session** or Full access skips later prompts for that tool.
 
