@@ -239,7 +239,7 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 ].join(" ");
 
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
-export const OPEN_LINK_METHOD = "ui/open-link";
+const OPEN_LINK_METHOD = "ui/open-link";
 const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 // Custom bridge forwards app shortcuts because focused frames otherwise capture them.
 const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
@@ -281,8 +281,20 @@ interface HtmlRenderImage {
   readonly name: string;
 }
 
-function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | undefined {
-  if (typeof src !== "string" || !/^(?:https?:\/\/|data:image\/)/i.test(src)) return undefined;
+// The app itself loads the image, outside the page's policy, so another host would receive its URL.
+const isPageImage = (src: string, pageUrl: string) =>
+  /^data:image\//i.test(src) ||
+  (/^https?:\/\//i.test(src) &&
+    URL.canParse(src) &&
+    URL.canParse(pageUrl) &&
+    new URL(src).origin === new URL(pageUrl).origin);
+
+function readHtmlRenderImage(
+  src: unknown,
+  name: unknown,
+  pageUrl: string,
+): HtmlRenderImage | undefined {
+  if (typeof src !== "string" || !isPageImage(src, pageUrl)) return undefined;
   const trimmed = typeof name === "string" ? name.trim() : "";
   // The page sends any alt text; never end the label on half an emoji.
   const last = trimmed.charCodeAt(HTML_RENDER_MAX_TITLE_LENGTH - 1);
@@ -297,13 +309,14 @@ function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | und
  */
 export function readHtmlRenderImageRequest(
   data: unknown,
+  pageUrl: string,
 ): { readonly images: ReadonlyArray<HtmlRenderImage>; readonly index: number } | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== OPEN_IMAGE_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
   const { src, name, images, index } = params as Record<string, unknown>;
-  const clicked = readHtmlRenderImage(src, name);
+  const clicked = readHtmlRenderImage(src, name, pageUrl);
   if (clicked === undefined) return undefined;
   const gallery: HtmlRenderImage[] = [];
   let at = -1;
@@ -313,6 +326,7 @@ export function readHtmlRenderImageRequest(
       const image = readHtmlRenderImage(
         (entry as Record<string, unknown>).src,
         (entry as Record<string, unknown>).name,
+        pageUrl,
       );
       if (image === undefined) return;
       if (position === index) at = gallery.length;
@@ -497,6 +511,13 @@ export interface FilePreviewScroll {
  * a clicked link, which its frame would block.
  */
 export const FILE_PREVIEW_SCRIPT = `<script>(function(){var p=window.parent,f=0;if(p===window)return;addEventListener("scroll",function(){if(!f)f=requestAnimationFrame(function(){f=0;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_METHOD)},params:{x:scrollX,y:scrollY}},"*");});},{passive:true});addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source!==p||!d||d.jsonrpc!=="2.0"||d.method!==${JSON.stringify(FILE_PREVIEW_RESTORE_SCROLL_METHOD)}||!q||typeof q.x!=="number"||typeof q.y!=="number")return;scrollTo({left:q.x,top:q.y,behavior:"instant"});p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_RESTORED_METHOD)}},"*");});addEventListener("click",function(e){var l=e.isTrusted&&!e.defaultPrevented?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null;if(!l||!/^https?:$/.test(l.protocol)||l.host===location.host&&l.target!=="_blank")return;e.preventDefault();p.postMessage({jsonrpc:"2.0",id:"t3-link",method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:l.href}},"*");});})();</script>`;
+
+/** What a page may tell the app without the reader having clicked or typed in it. */
+export const HTML_PAGE_REPORT_METHODS = [
+  SIZE_CHANGED_METHOD,
+  FILE_PREVIEW_SCROLL_METHOD,
+  FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+];
 
 export const CONFINED_PAGE_PARAM = "t3-confined";
 

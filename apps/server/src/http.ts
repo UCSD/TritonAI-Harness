@@ -73,6 +73,7 @@ import {
   CONFINED_PAGE_HTML,
   CONFINED_PAGE_POLICY,
   htmlPageResourcePolicy,
+  PAGE_CONNECTION_ALLOWLIST,
 } from "./htmlRender/pagePolicy.ts";
 import { requestUrl } from "./requestUrl.ts";
 
@@ -125,6 +126,7 @@ export function assetResponseHeaders(
     readonly fileName?: string;
     readonly mimeType?: string;
     readonly folderUrl?: string;
+    readonly topLevel?: boolean;
   },
 ): Record<string, string> {
   const base = { "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" };
@@ -145,6 +147,9 @@ export function assetResponseHeaders(
       ...base,
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": `${htmlPageResourcePolicy(options?.folderUrl)}; ${HTML_SANDBOX_POLICY}`,
+      // It would also block outside links on a page opened by itself, which can leave regardless.
+      ...(options?.topLevel ? {} : { "Connection-Allowlist": PAGE_CONNECTION_ALLOWLIST }),
+      Vary: "Sec-Fetch-Dest",
     };
   }
   return {
@@ -189,6 +194,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly folderUrl?: string;
     readonly confined?: boolean;
+    readonly topLevel?: boolean;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -197,6 +203,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   const headers = assetResponseHeaders(asset.path, asset);
   if (asset.confined && headers["Content-Type"] === "text/html; charset=utf-8") {
     headers["Content-Security-Policy"] = `${CONFINED_PAGE_POLICY}; ${HTML_SANDBOX_POLICY}`;
+    // Only the page gets this. On its parent too, Chromium 152 to 156 kills the app's renderer
+    // when the page creates an RTCPeerConnection.
+    delete headers["Connection-Allowlist"];
     return HttpServerResponse.text(CONFINED_PAGE_HTML, { headers });
   }
   if (
@@ -206,6 +215,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   ) {
     // An MCP app's document already carries a policy naming the hosts its server declared.
     headers["Content-Security-Policy"] = HTML_SANDBOX_POLICY;
+    delete headers["Connection-Allowlist"];
     const bytes = yield* readMcpAppHtml(asset.path);
     if (bytes === null) {
       return HttpServerResponse.text("MCP app is too large to preview.", { status: 413 });
@@ -591,6 +601,7 @@ export const layerAssetRoute = HttpRouter.add(
         renderIntent: ("renderIntent" in asset ? asset.renderIntent : undefined) ?? "file-preview",
         folderUrl: `${url.value.origin}${ASSET_ROUTE_PREFIX}/${suffix.slice(0, separatorIndex + 1)}`,
         confined: url.value.searchParams.has(CONFINED_PAGE_PARAM),
+        topLevel: request.headers["sec-fetch-dest"] === "document",
       },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],

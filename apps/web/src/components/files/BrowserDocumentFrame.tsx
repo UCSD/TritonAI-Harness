@@ -446,7 +446,7 @@ export function HtmlRenderDocument(props: {
       }
       return;
     }
-    const imageRequest = readHtmlRenderImageRequest(event.data);
+    const imageRequest = readHtmlRenderImageRequest(event.data, props.src);
     if (imageRequest !== undefined) {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
     }

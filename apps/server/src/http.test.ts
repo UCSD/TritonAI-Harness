@@ -988,6 +988,13 @@ describe("assetResponseHeaders", () => {
       "allow-downloads",
     ]);
     expect(directives.get("script-src")).toContain("'unsafe-inline'");
+    // Every library host works only if both policies name it.
+    const allowlist =
+      assetResponseHeaders("/workspace/page.html")["Connection-Allowlist"] ?? "missing";
+    expect(new Set(allowlist.match(/https:[^"]+/g))).toEqual(
+      new Set([...directives.values()].flat().filter((source) => source.startsWith("https:"))),
+    );
+    expect(allowlist).toMatch(/^\(response-origin ("https:[^"]+" ?)+\); redirects=allow$/);
     // A page may run its own scripts, but nothing it requests or submits can name another host.
     for (const name of ["default-src", "img-src", "media-src", "connect-src", "form-action"]) {
       expect(
