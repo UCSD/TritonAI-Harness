@@ -154,5 +154,6 @@ identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.t
 grant access to sibling files, with one exception: the URL of an HTML page opened from a workspace
 also serves the files that page loads (styles, scripts, images, media, fonts and other pages) from
 the page's own folder and the folders below it. It serves no hidden file, and no file that a link
-in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
-issued URL remains valid until it expires even if the session or grant is revoked.
+in that folder points to outside it. Every URL except a project icon's names the session it was issued
+to and stops working when that session is revoked. `filesystem:read` is still checked only at mint
+time, so a URL outlives a session that merely expires, until the URL's own expiry.

@@ -14,6 +14,7 @@ import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetPreviewTypeValidationError,
+  AuthSessionId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
@@ -38,11 +39,18 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse } from "../http.ts";
-import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  issueAssetUrl as issueAssetUrlForSession,
+  readMcpAppHtml,
+  resolveAsset,
+} from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -111,7 +119,33 @@ const oversizedScreenshotItem = {
   },
 };
 
+const session: AuthSessions.CreateAuthSessionInput = {
+  sessionId: AuthSessionId.make("session-1"),
+  subject: "asset-test",
+  scopes: ["filesystem:read"],
+  method: "bearer-access-token",
+  client: {
+    label: null,
+    ipAddress: null,
+    userAgent: null,
+    deviceType: "mobile",
+    os: null,
+    browser: null,
+  },
+  // TestClock starts at the epoch.
+  issuedAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(10 * 60_000),
+};
+const issueAssetUrl = (input: Omit<Parameters<typeof issueAssetUrlForSession>[0], "sessionId">) =>
+  issueAssetUrlForSession({ ...input, sessionId: session.sessionId });
+const layerSessions = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* (yield* AuthSessions.AuthSessionRepository).create(session);
+  }),
+).pipe(Layer.provideMerge(AuthSessions.layer), Layer.provide(SqlitePersistence.layerMemory));
+
 const layerTest = Layer.mergeAll(
+  layerSessions,
   NodeHttpPlatform.layer,
   Layer.succeed(SourceControlDrivers, []),
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -226,6 +260,40 @@ describe("AssetAccess", () => {
       }).pipe(Effect.flip);
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("stops serving a session's URLs once it is revoked, but not when it expires", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sessions = yield* AuthSessions.AuthSessionRepository;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-revoked-" });
+      yield* fs.writeFile(path.join(root, "secret.png"), screenshotPng);
+      yield* fs.writeFile(path.join(root, "favicon.png"), screenshotPng);
+      const resolveUrl = (url: string) => {
+        const [token = "", name = ""] = url.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/");
+        return resolveAsset(token, name);
+      };
+      const file = yield* issueAssetUrl({
+        resource: {
+          _tag: "workspace-file",
+          threadId: ThreadId.make("thread-1"),
+          path: "secret.png",
+        },
+        workspaceRoot: root,
+      });
+      const icon = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: root },
+        projectFaviconPath: "favicon.png",
+      });
+
+      yield* TestClock.adjust("11 minutes");
+      expect(yield* resolveUrl(file.relativeUrl)).not.toBeNull();
+
+      yield* sessions.revoke({ sessionId: session.sessionId, revokedAt: yield* DateTime.now });
+      expect(yield* resolveUrl(file.relativeUrl)).toBeNull();
+      expect(yield* resolveUrl(icon.relativeUrl)).not.toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("serves the background image published beside an environment theme", () =>

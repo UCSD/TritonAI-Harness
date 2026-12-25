@@ -13,6 +13,7 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  AuthSessionId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   NativeAppIconReference,
@@ -48,6 +49,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Tuple from "effect/Tuple";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
@@ -56,6 +58,7 @@ import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../atta
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -220,7 +223,14 @@ const AssetClaimsSchema = Schema.Union([
     repository: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
-]);
+]).mapMembers(
+  Tuple.map(
+    Schema.fieldsAssign({
+      /** The session the URL was issued to, which revoking cuts off; absent on icons. */
+      sessionId: Schema.optionalKey(AuthSessionId),
+    }),
+  ),
+);
 type AssetClaims = typeof AssetClaimsSchema.Type;
 
 const AssetClaimsJson = Schema.fromJsonString(AssetClaimsSchema);
@@ -682,6 +692,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
 
 export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (input: {
   readonly resource: AssetResource;
+  readonly sessionId: AuthSessionId;
   readonly workspaceRoot?: string;
   readonly attachmentDisposition?: "inline" | "attachment";
   readonly attachmentFileName?: string;
@@ -1038,6 +1049,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       (Math.floor(issuedAt / PROJECT_FAVICON_TOKEN_BUCKET_MS) + 2) *
       PROJECT_FAVICON_TOKEN_BUCKET_MS;
     claims = { ...claims, expiresAt };
+  } else {
+    claims = { ...claims, sessionId: input.sessionId };
   }
   if (claims.kind === "attachment" && claims.mimeType === "text/html") {
     // Stable URLs let immutable HTML reloads hit the cache; image retries need fresh URLs.
@@ -1062,6 +1075,20 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+/** An expired session's URLs still run to their own expiry, so a client that renews keeps its media. */
+const isSessionUnrevoked = Effect.fn("AssetAccess.isSessionUnrevoked")(function* (
+  sessionId: AuthSessionId,
+) {
+  const sessions = yield* AuthSessions.AuthSessionRepository;
+  return yield* sessions.getById({ sessionId }).pipe(
+    Effect.map(Option.exists((session) => session.revokedAt === null)),
+    Effect.tapError((cause) =>
+      Effect.logError("Failed to check the session an asset URL was issued to.", { cause }),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
@@ -1078,6 +1105,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   const claims = decodeClaims(encodedPayload);
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+  if (claims.sessionId !== undefined && !(yield* isSessionUnrevoked(claims.sessionId))) return null;
 
   if (claims.kind === "attachment") {
     const config = yield* ServerConfig.ServerConfig;
@@ -1152,7 +1180,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   }
 
   if (claims.kind === SOURCE_CONTROL_MEDIA_ASSET) {
-    const { version: _version, ...media } = claims;
+    const { version: _version, sessionId: _sessionId, ...media } = claims;
     return { ...media, kind: "source-control-media" } satisfies ResolvedAsset;
   }
 
