@@ -11,8 +11,10 @@ export function SidebarAccount({
   controller,
   canSignIn,
   canSignOut,
-  teamsEnabled = false,
-}: ReturnType<typeof useUcsdAccount> & { teamsEnabled?: boolean }) {
+  teamsEnabled,
+}: ReturnType<typeof useUcsdAccount> & { teamsEnabled: boolean }) {
+  // Teams is the only feature using this account so far, so its sidebar entry stays hidden without it.
+  if (!teamsEnabled) return null;
   if (account?.configured === false && !error) return null;
   const profile = account?.status === "signed-in" ? account.profile : null;
   if (profile) {
@@ -40,7 +42,7 @@ export function SidebarAccount({
           <span className="min-w-0 truncate text-xs">{profile.displayName}</span>
         </MenuTrigger>
         <MenuPopup side="top" align="start">
-          {teamsEnabled ? <MenuItem render={<Link to="/teams" />}>Teams</MenuItem> : null}
+          <MenuItem render={<Link to="/teams" />}>Teams</MenuItem>
           <MenuItem render={<Link to="/settings/connections" hash="ucsd-account" />}>
             Account settings
           </MenuItem>

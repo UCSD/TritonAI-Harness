@@ -25,20 +25,34 @@ const account = (configured: boolean, error: string | null = null) =>
   }) as unknown as ReturnType<typeof useUcsdAccount>;
 it("hides an unconfigured campus account footer", async () => {
   setup();
-  await using _screen = await mount(<SidebarAccount {...account(false)} />);
+  await using _screen = await mount(<SidebarAccount {...account(false)} teamsEnabled />);
   expect(container.textContent).toBe("");
 });
 it("keeps a connection error visible when account availability could not be checked", async () => {
   setup();
   await using _screen = await mount(
-    <SidebarAccount {...account(false, "Connection unavailable")} />,
+    <SidebarAccount {...account(false, "Connection unavailable")} teamsEnabled />,
   );
   expect(container.querySelector('[role="alert"]')?.textContent).toBe("Connection unavailable");
+});
+it("hides the campus account while Teams is off, signed out or signed in", async () => {
+  setup();
+  const signedOut = account(true);
+  await using _screen = await mount(<SidebarAccount {...signedOut} teamsEnabled={false} />);
+  expect(container.textContent).toBe("");
+  const signedIn = {
+    ...signedOut,
+    account: { configured: true, status: "signed-in", profile: { displayName: "Test Person" } },
+  } as unknown as ReturnType<typeof useUcsdAccount>;
+  await mount(<SidebarAccount {...signedIn} teamsEnabled={false} />);
+  expect(container.textContent).toBe("");
+  await mount(<SidebarAccount {...signedIn} teamsEnabled />);
+  expect(container.textContent).toContain("Test Person");
 });
 it("offers sign-in for a configured campus account", async () => {
   setup();
   const props = account(true);
-  await using _screen = await mount(<SidebarAccount {...props} />);
+  await using _screen = await mount(<SidebarAccount {...props} teamsEnabled />);
   const button = container.querySelector("button")!;
   expect(button.disabled).toBe(false);
   await act(async () => button.click());
@@ -51,7 +65,7 @@ it("disables pending sign-in cancel when sign-out is unavailable", async () => {
     account: { configured: true, status: "pending", userCode: "ABCD1234" },
     canSignOut: false,
   } as unknown as ReturnType<typeof useUcsdAccount>;
-  await using _screen = await mount(<SidebarAccount {...props} />);
+  await using _screen = await mount(<SidebarAccount {...props} teamsEnabled />);
   const cancel = [...container.querySelectorAll("button")].find(
     (button) => button.textContent === "Cancel",
   )!;
