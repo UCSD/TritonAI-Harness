@@ -218,7 +218,10 @@ export const make = Effect.fn("AccountService.make")(function* (
     }
     return credential;
   });
-  const request = (path: string, input?: { token?: string; body?: unknown; method?: string }) =>
+  const request = (
+    path: string,
+    input?: { token?: string; body?: unknown; method?: string; timeoutMs?: number },
+  ) =>
     Effect.tryPromise({
       try: (signal) =>
         fetchImpl(`${serviceUrl}${path}`, {
@@ -231,7 +234,7 @@ export const make = Effect.fn("AccountService.make")(function* (
           ...(input?.body === undefined ? {} : { body: encodeBody(input.body) }),
           redirect: "error",
           credentials: "omit",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(input?.timeoutMs ?? 10_000)]),
         }),
       catch: () => error("unavailable", "The account service could not be reached. Try again."),
     });
@@ -547,21 +550,22 @@ export const make = Effect.fn("AccountService.make")(function* (
           });
         const generation = lane.generation;
         yield* allowed;
+        const reading =
+          command.action === "list" || command.action === "get" || command.action === "admin-list";
         const response = yield* request("/v1/teams", {
           token: credential.accessToken,
           body: command,
+          // The account service has 30 seconds to update SharePoint permissions before it answers.
+          ...(reading ? {} : { timeoutMs: 35_000 }),
         }).pipe(
           Effect.mapError(
             () =>
               new TeamsError({
                 code: "unavailable",
                 // An unanswered change can still be running on the account service.
-                message:
-                  command.action === "list" ||
-                  command.action === "get" ||
-                  command.action === "admin-list"
-                    ? "Teams could not be reached. Refresh before retrying a change."
-                    : "Teams did not confirm this change, and it may still be in progress. Refresh before trying again.",
+                message: reading
+                  ? "Teams could not be reached. Refresh before retrying a change."
+                  : "Teams did not confirm this change, and it may still be in progress. Refresh before trying again.",
               }),
           ),
         );

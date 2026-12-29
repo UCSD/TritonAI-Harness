@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -679,6 +680,30 @@ describe("Teams account proxy", () => {
         "sign_in_required",
       );
       expect(teamRequests).toBe(2);
+    }),
+  );
+  it.effect("waits for a membership change as long as the account service can take", () =>
+    Effect.gen(function* () {
+      const f = fixture({
+        fetch: async (input, init) =>
+          String(input).endsWith("/v1/teams")
+            ? Response.json({ teams: [], invitations: [], team: null, invitationCode: null })
+            : f.defaultFetch(input, init),
+      });
+      const account = yield* f.make;
+      yield* account.startLogin("owner-session");
+      f.advance(5);
+      yield* account.pollLogin("owner-session");
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      yield* Effect.addFinalizer(() => Effect.sync(() => timeout.mockRestore()));
+      yield* account.teams("owner-session", { action: "list" });
+      yield* account.teams("owner-session", {
+        action: "remove-member",
+        teamId: "b284157c-032d-4c05-98e7-df7b47023ee3",
+        revision: 3,
+        identityId: "x".repeat(43),
+      });
+      expect(timeout.mock.calls).toEqual([[10_000], [35_000]]);
     }),
   );
   it.effect("says an unanswered change may still be in progress", () =>

@@ -15,6 +15,12 @@ export interface TeamsState {
   } | null;
 }
 
+const INVITATION_ACTIONS: ReadonlySet<TeamCommand["action"]> = new Set([
+  "accept",
+  "accept-pending",
+  "decline",
+]);
+
 /**
  * Owned by one account/environment and shared by the views that show it. Closing or changing
  * accounts discards all team data.
@@ -42,16 +48,17 @@ export function createTeamsController(
     for (const listener of listeners) listener();
   };
   const failed = (error: unknown) => {
+    const code = error instanceof Error && "code" in error ? String(error.code) : null;
+    // A transport failure does not revoke the account's last confirmed data, and neither does an
+    // invitation that is mistyped, expired, or withdrawn.
+    const keepsResult =
+      code === "not_found"
+        ? pendingAction !== null && INVITATION_ACTIONS.has(pendingAction)
+        : code !== null && ["unavailable", "conflict", "invalid_request"].includes(code);
     pendingAction = null;
     pendingCreation = null;
     publish({
-      // A transport failure does not revoke the account's last confirmed data.
-      result:
-        error instanceof Error &&
-        "code" in error &&
-        ["unavailable", "conflict", "invalid_request"].includes(String(error.code))
-          ? state.result
-          : null,
+      result: keepsResult ? state.result : null,
       busy: false,
       creation: null,
       error: error instanceof Error ? error.message : "Teams could not be reached.",

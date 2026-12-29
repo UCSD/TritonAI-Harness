@@ -269,6 +269,25 @@ describe("team account lifecycle", () => {
     await controller.run({ action: "get", teamId: "team" });
     expect(controller.getSnapshot().result).toBeNull();
   });
+  it("keeps the account's teams when an invitation is refused", async () => {
+    const listed: TeamsResult = { ...empty, teams: [openedTeam] };
+    const execute = vi
+      .fn()
+      .mockResolvedValueOnce(listed)
+      .mockRejectedValue(new TeamsError({ code: "not_found", message: "Not available" }));
+    const controller = createTeamsController(execute);
+    controller.activate();
+    await Promise.resolve();
+    const invitationId = "11111111-2222-4333-8444-555555555555";
+    for (const command of [
+      { action: "accept", invitationId, token: "A".repeat(43) },
+      { action: "accept-pending", invitationId },
+      { action: "decline", invitationId },
+    ] as const) {
+      expect(await controller.run(command)).toBe(false);
+      expect(controller.getSnapshot()).toMatchObject({ result: listed, error: "Not available" });
+    }
+  });
   it("discards a late response after sign out and cannot repopulate private data", async () => {
     const pending = Promise.withResolvers<TeamsResult>();
     const controller = createTeamsController(() => pending.promise);
