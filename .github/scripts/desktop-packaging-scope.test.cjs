@@ -57,7 +57,9 @@ test("a pull request skips native packaging for source Preflight covers, a push 
     "apps/server/package.json",
     "apps/server/scripts/cli.ts",
     "apps/server/src/integrations/productionBuiltins.ts",
+    "apps/server/src/mcp/IntegrationTools.ts",
     "apps/web/vite.config.ts",
+    "packages/contracts/src/integrationManifest.ts",
     "packages/shared/src/pluginHostRuntime.ts",
   ]) {
     assert.equal(needs(true, path), true, path);
