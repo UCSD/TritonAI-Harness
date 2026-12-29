@@ -12,6 +12,7 @@ import { expect, it, vi } from "vite-plus/test";
 type Reply = TeamsResult | TeamsError | Promise<TeamsResult | TeamsError>;
 const mocks = vi.hoisted(() => ({
   calls: [] as TeamCommand[],
+  copyCommands: [] as unknown[],
   permission: "allowed" as "allowed" | "pending" | "refused",
   teamsEnabled: true,
   serverConfigs: new Map<string, unknown>(),
@@ -51,7 +52,12 @@ vi.mock("../../hooks/useUcsdAccount", () => ({ useUcsdAccount: vi.fn() }));
 vi.mock("./TeamSharedStorage", () => ({ TeamSharedStorage: () => null }));
 vi.mock("./TeamProjects", () => ({ TeamProjects: () => null, StuckProjectLinks: () => null }));
 vi.mock("./TeamMemoryCopies", () => ({
-  useTeamMemoryCopies: () => ({ mirrors: [], busy: false, error: null, apply: async () => {} }),
+  useTeamMemoryCopies: () => ({
+    mirrors: [],
+    busy: false,
+    error: null,
+    apply: async (command: unknown) => void mocks.copyCommands.push(command),
+  }),
   TeamMemoryCopyList: () => null,
   TeamMemoryCopyControl: () => null,
 }));
@@ -126,6 +132,7 @@ async function mount(ui: import("react").ReactNode) {
 function setup() {
   view = null;
   mocks.calls = [];
+  mocks.copyCommands = [];
   mocks.reply = () => teamResult(3);
 }
 
@@ -535,6 +542,8 @@ it("archives only after a confirmation naming the team, then offers only removal
   expect(mocks.calls).toEqual([{ action: "archive", teamId: TEAM_ID, revision: 3 }]);
   await expect.poll(dialog).toBeNull();
   expect(container.textContent).toContain("This team is archived.");
+  // The server deleted its local copy with the team, so the page asks what is left.
+  expect(mocks.copyCommands).toEqual([{ action: "mirror-list" }]);
   // Nothing about the team can be managed any more, and there is no second archive.
   for (const label of ["Remove", "Role for", "Cancel invitation", "Leave team", "Archive team"])
     expect(document.querySelector(`[aria-label^="${label}"]`)).toBeNull();
@@ -548,6 +557,19 @@ it("archives only after a confirmation naming the team, then offers only removal
   );
   expect(mocks.calls).toEqual([{ action: "leave", teamId: TEAM_ID, revision: 4 }]);
   expect(container.textContent).not.toContain("This team is archived.");
+});
+
+it("looks at the local copies again when a refresh finds this account was removed", async () => {
+  setup();
+  await using _screen = await renderWorkspace();
+  mocks.reply = () => new TeamsError({ code: "not_found", message: "Not available." });
+  await press(
+    [...container.querySelectorAll("button")].find(
+      (entry) => entry.textContent === "Refresh teams",
+    ),
+  );
+  expect(mocks.calls).toEqual([{ action: "get", teamId: TEAM_ID }]);
+  await expect.poll(() => mocks.copyCommands).toEqual([{ action: "mirror-list" }]);
 });
 
 it("shows a reader recorded before owners and members as read-only and offers only member or owner", async () => {

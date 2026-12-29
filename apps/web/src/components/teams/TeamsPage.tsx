@@ -370,6 +370,14 @@ function MembershipReviewDialog({
   );
 }
 
+/** Changes that give or end this account's access, which the server's local copies follow. */
+const ACCESS_CHANGES: ReadonlySet<TeamCommand["action"]> = new Set([
+  "accept",
+  "accept-pending",
+  "leave",
+  "archive",
+]);
+
 export function TeamWorkspace({
   environmentId,
   profile,
@@ -414,6 +422,7 @@ export function TeamWorkspace({
         setName("");
         creation.current = null;
       }
+      if (ok && ACCESS_CHANGES.has(command.action)) void applyCopies({ action: "mirror-list" });
       return ok;
     });
   };
@@ -529,7 +538,7 @@ export function TeamWorkspace({
           onClick={() =>
             void run(
               team && !creatingTeam ? { action: "get", teamId: team.id } : { action: "list" },
-            )
+            ).then(() => applyCopies({ action: "mirror-list" }))
           }
         >
           {creatingTeam
