@@ -6,6 +6,7 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 const test = require("node:test");
 const { parse } = createRequire(path.resolve("scripts/package.json"))("yaml");
+const { decide, readWorkspace } = require("./ci-changes.cjs");
 
 const workflow = parse(fs.readFileSync(path.resolve(".github/workflows/ci.yml"), "utf8"));
 const step = workflow.jobs.check.steps.find((step) => step.name === "Require every job to pass");
@@ -14,6 +15,7 @@ function results(changed = "true") {
   const needs = Object.fromEntries(
     workflow.jobs.check.needs.map((id) => [id, { result: "success" }]),
   );
+  needs.changes.outputs = {};
   needs.mobile_native_changes.outputs = { changed };
   needs.desktop_packaging_scope.outputs = { changed: "true" };
   return needs;
@@ -44,6 +46,23 @@ for (const result of ["failure", "cancelled", "skipped"]) {
     const needs = results();
     needs.test.result = result;
     assert.notEqual(check(needs).status, 0);
+  });
+}
+
+for (const id of ["test", "test_mobile", "test_web", "test_server", "rust", "release_smoke"]) {
+  test(`${id} may skip only when a successful changes job excludes it`, posix, () => {
+    const needs = results();
+    needs[id].result = "skipped";
+    for (const value of ["true", "", undefined]) {
+      needs.changes.outputs = { [id]: value };
+      assert.notEqual(check(needs).status, 0, String(value));
+    }
+    needs.changes.outputs = { [id]: "false" };
+    assert.equal(check(needs).status, 0);
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      needs.changes.result = result;
+      assert.notEqual(check(needs).status, 0, result);
+    }
   });
 }
 
@@ -81,3 +100,23 @@ test(
     }
   },
 );
+
+test("a pull request runs the test jobs that read the files it changes", () => {
+  const packages = readWorkspace();
+  const jobs = (files, full = false) => {
+    const { outputs } = decide(files, packages, full);
+    return ["test_web", "test_mobile", "test_server"].filter((id) => outputs[id]);
+  };
+  const every = ["test_web", "test_mobile", "test_server"];
+  assert.deepEqual(jobs(["docs/internals/15_testing.md"]), []);
+  assert.deepEqual(jobs(["apps/web/src/main.tsx"]), ["test_web"]);
+  assert.deepEqual(jobs(["apps/mobile/src/App.tsx"]), ["test_mobile"]);
+  assert.deepEqual(jobs(["apps/server/src/ws.ts"]), ["test_server"]);
+  assert.deepEqual(jobs(["apps/web/public/.well-known/assetlinks.json"]), [
+    "test_web",
+    "test_mobile",
+  ]);
+  assert.deepEqual(jobs(["packages/client-runtime/src/errors.ts"]), every);
+  assert.deepEqual(jobs(["some-new-folder/file.txt"]), every);
+  assert.deepEqual(jobs(["docs/internals/15_testing.md"], true), every);
+});

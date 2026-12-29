@@ -45,6 +45,11 @@ when desktop, server, web, shared-package, dependency, native-tool, or packaging
 change. Documentation and mobile-source-only changes skip these jobs; an unknown diff runs
 them. A failed scope job or missing scope output cannot excuse a skipped package check.
 
+Pull requests also skip them when only tests or web, server and workspace-package source
+changed, because Preflight builds that source and opens it in the desktop app. Server and
+package files named for plugins or integrations still run them. Every push to `main` packages
+all of these inputs, so check that run after merging.
+
 The jobs build unsigned Nightly candidates with the pinned Nightly plugin composition
 and public fixture configuration. Windows embeds a matching Linux WSL archive and runs
 the existing install, upgrade, and boot verifier. macOS runs the existing final ZIP
