@@ -9,6 +9,8 @@ param(
   [string[]]$ExpectedPluginIds = @(),
 
   [int]$WindowTimeoutSeconds = 45,
+  # The desktop app gives its own backend this long to start.
+  [int]$PluginReportTimeoutSeconds = 180,
   [int]$HealthyRuntimeSeconds = 20
 )
 
@@ -86,12 +88,13 @@ function Invoke-TritonAIProcessTreeTermination {
 
   $taskkillPath = Join-Path $env:SystemRoot "System32\taskkill.exe"
   & $taskkillPath /PID $Process.Id /T /F | Out-Null
-  if ($LASTEXITCODE -ne 0) {
-    throw "Could not terminate packaged-boot process tree $($Process.Id); taskkill exited with $LASTEXITCODE."
-  }
+  $taskkillExitCode = $LASTEXITCODE
   if (-not $Process.WaitForExit(10000)) {
-    throw "Could not confirm packaged-boot process tree $($Process.Id) exited."
+    throw "Could not terminate packaged-boot process tree $($Process.Id); taskkill exited with $taskkillExitCode."
   }
+  # taskkill also fails when a child exits before its turn. The app is gone, so do not let that
+  # exit code become the CI step's result.
+  $global:LASTEXITCODE = 0
 }
 
 $resolvedInstaller = (Resolve-Path -LiteralPath $InstallerPath).Path
@@ -191,6 +194,15 @@ try {
     throw "Installed Harness did not open a visible window within $WindowTimeoutSeconds seconds."
   }
 
+  # The connecting splash counts as a window, and the backend loads plugins behind it. Start the
+  # runtime probe only once they have loaded, or a slow runner fails it.
+  $deadline = (Get-Date).AddSeconds($PluginReportTimeoutSeconds)
+  while ($ExpectedPluginIds.Count -gt 0 -and -not $app.HasExited -and (Get-Date) -lt $deadline -and
+      -not (Test-Path -LiteralPath $pluginBootReport -PathType Leaf)) {
+    Start-Sleep -Milliseconds 500
+    $app.Refresh()
+  }
+
   Start-Sleep -Seconds $HealthyRuntimeSeconds
   $app.Refresh()
   if ($app.HasExited) {
@@ -222,7 +234,8 @@ try {
   if ($ExpectedPluginIds.Count -gt 0) {
     $expected = ($ExpectedPluginIds | Sort-Object -Unique) -join ","
     if (-not (Test-Path -LiteralPath $pluginBootReport -PathType Leaf)) {
-      throw "Installed Harness did not report its loaded managed plugins."
+      Write-TritonAIBootDiagnostics
+      throw "Installed Harness did not report its loaded managed plugins within $PluginReportTimeoutSeconds seconds."
     }
     $report = Get-Content -LiteralPath $pluginBootReport -Raw | ConvertFrom-Json
     $loaded = ($report.pluginIds | Sort-Object -Unique) -join ","

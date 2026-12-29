@@ -3,6 +3,7 @@
  * Keep notes plain Markdown with Obsidian wiki links. The model writes prose;
  * code owns filenames and links so references always identify real notes.
  */
+import { DAILY_MEMORY_ACTIVITY_LIMIT } from "@t3tools/provider-core/server/textGenerationPrompts";
 import type { DailyMemoryGenerationResult } from "../textGeneration/TextGeneration.ts";
 
 const HARNESS_NOTE_SOURCE = "tritonai-harness";
@@ -67,13 +68,39 @@ function formatLocalTime(iso: string): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+// Keep short excerpts from user messages ahead of the day cutoff. The model
+// still interprets the request in context (e.g. "don't forget" is a reminder).
+const FORGET_LANGUAGE =
+  /\b(?:forget|redact|erase|(?:do not|don['’]t|never) (?:remember|retain|store|save)|(?:remove|delete)\b.{0,100}\b(?:memory|notes?|summar(?:y|ies)))\b/giu;
+
+function userExcerpts(threads: ReadonlyArray<MemoryThreadActivity>): string {
+  const excerpts = new Set<string>();
+  let remaining = 8_000;
+  for (const thread of threads.toReversed()) {
+    for (const message of thread.messages.toReversed()) {
+      if (message.role !== "user") continue;
+      const text = message.text;
+      for (const match of text.matchAll(FORGET_LANGUAGE)) {
+        const excerpt = text.slice(Math.max(0, match.index - 160), match.index + 640).trim();
+        const line = `[${formatLocalTime(message.createdAt)}] User: ${excerpt}`;
+        if (excerpts.has(line)) continue;
+        if (line.length + 1 > remaining) return [...excerpts].reverse().join("\n");
+        excerpts.add(line);
+        remaining -= line.length + 1;
+      }
+    }
+  }
+  return [...excerpts].reverse().join("\n");
+}
+
 /** The thread activity section of the summary prompt. */
 export function formatMemoryActivity(
   threads: ReadonlyArray<MemoryThreadActivity>,
   /** Project id to note name; the model reports work under these names. */
   projectNoteNames: ReadonlyMap<string, string>,
 ): string {
-  return threads
+  let clipped = false;
+  const activity = threads
     .map((thread) => {
       const header = [
         `## Thread: ${singleLine(thread.title)}`,
@@ -84,11 +111,17 @@ export function formatMemoryActivity(
       const body = thread.messages.map((message) => {
         const speaker = message.role === "user" ? "User" : "Agent";
         const limit = message.role === "user" ? USER_MESSAGE_LIMIT : AGENT_MESSAGE_LIMIT;
+        if (message.role === "user" && message.text.length > limit) clipped = true;
         return `[${formatLocalTime(message.createdAt)}] ${speaker}: ${clip(message.text, limit)}`;
       });
-      return clip([...header, "", ...body].join("\n"), THREAD_ACTIVITY_LIMIT);
+      const block = [...header, "", ...body].join("\n");
+      if (block.length > THREAD_ACTIVITY_LIMIT) clipped = true;
+      return clip(block, THREAD_ACTIVITY_LIMIT);
     })
     .join("\n\n");
+  if (!clipped && activity.length <= DAILY_MEMORY_ACTIVITY_LIMIT) return activity;
+  const excerpts = userExcerpts(threads);
+  return excerpts ? `User excerpts from truncated activity:\n${excerpts}\n\n${activity}` : activity;
 }
 
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com\d|lpt\d)$/iu;

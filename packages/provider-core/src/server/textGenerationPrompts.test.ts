@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
+import { buildDailyMemoryPrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("normalizeCliError", () => {
@@ -33,5 +33,20 @@ describe("buildThreadTitlePrompt", () => {
     expect(buildThreadTitlePrompt({ message: "Fix login", instructions: " " }).prompt).toContain(
       "3-8 words, fewer than 40 characters.",
     );
+  });
+});
+
+describe("buildDailyMemoryPrompt", () => {
+  it("applies a forget request to all fields even when the inbox repeats the detail", () => {
+    const { prompt } = buildDailyMemoryPrompt({
+      day: "2026-12-21",
+      projectNames: ["Reports"],
+      activity: "Forget the old report label. Keep the CSV decision.",
+      inboxNotes: "Remember the old report label.",
+    });
+    expect(prompt).toContain(
+      "omit it from every field even if other messages or inbox notes repeat it",
+    );
+    expect(prompt).toContain("Omit the forget request itself. Keep unrelated work.");
   });
 });

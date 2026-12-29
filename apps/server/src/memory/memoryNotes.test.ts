@@ -1,9 +1,11 @@
+import { buildDailyMemoryPrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   appendProjectRecentLine,
   dailyNoteName,
   deviceFileLabel,
+  formatMemoryActivity,
   projectNoteName,
   renderProjectNote,
   selectMemoryMessages,
@@ -26,6 +28,49 @@ describe("selectMemoryMessages", () => {
       "ship it",
       "shipped",
     ]);
+  });
+});
+
+describe("daily memory activity", () => {
+  // regression: #573 a late request can be clipped at any of the three limits
+  it("retains user forget requests beyond the message, thread and day limits", () => {
+    const thread = (texts: string[]) => ({
+      threadId: "t",
+      title: "Exports",
+      branch: null,
+      pullRequestUrl: null,
+      projectId: "p",
+      projectTitle: "Acme",
+      workspaceRoot: "/home/user/acme/app",
+      codexThreadId: null,
+      messages: texts.map((text) => ({
+        turnId: null,
+        role: "user" as const,
+        text,
+        createdAt: "2026-09-28T10:00:00Z",
+      })),
+    });
+    const long = Array<string>(10).fill("ordinary work ".repeat(160));
+    const activity = formatMemoryActivity(
+      [
+        thread(["Export CSV. " + "a".repeat(2500) + " Forget the locker number."]),
+        thread([...long, "Please redact the nickname."]),
+        ...Array.from({ length: 5 }, () => thread(long)),
+        thread(["Do not remember the pickup point.", "Unrelated tail."]),
+      ],
+      new Map(),
+    );
+    const { prompt } = buildDailyMemoryPrompt({
+      day: "2026-09-28",
+      projectNames: ["Acme"],
+      activity,
+      inboxNotes: "",
+    });
+    expect(prompt).toContain("Export CSV.");
+    expect(prompt).toContain("Forget the locker number.");
+    expect(prompt).toContain("Please redact the nickname.");
+    expect(prompt).toContain("Do not remember the pickup point.");
+    expect(prompt).not.toContain("Unrelated tail.");
   });
 });
 

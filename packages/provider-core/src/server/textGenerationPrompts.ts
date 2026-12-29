@@ -736,6 +736,8 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
 
 // Daily memory
 
+export const DAILY_MEMORY_ACTIVITY_LIMIT = 80_000;
+
 export interface DailyMemoryPromptInput {
   /** The local day being summarized, `YYYY-MM-DD`. */
   day: string;
@@ -761,13 +763,14 @@ export function buildDailyMemoryPrompt(input: DailyMemoryPromptInput) {
     "- openLoops: concrete unfinished work, unanswered questions, or promised follow-ups",
     "- say only what the activity supports; mark anything unverified as unverified",
     "- never include secrets, tokens, keys, or credentials",
+    "- if the user asks to forget a detail, omit it from every field even if other messages or inbox notes repeat it. Omit the forget request itself. Keep unrelated work.",
     "- write plain sentences without markdown headings; each bullet is one string",
     "",
     "Project names:",
     ...(input.projectNames.length > 0 ? input.projectNames.map((name) => `- ${name}`) : ["(none)"]),
     "",
     "Thread activity:",
-    limitSection(input.activity, 80_000),
+    limitSection(input.activity, DAILY_MEMORY_ACTIVITY_LIMIT),
     "",
     "Inbox notes:",
     input.inboxNotes.trim().length > 0 ? limitSection(input.inboxNotes, 20_000) : "(none)",
