@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
+declare const __T3CODE_BUILD_CLOUD_AUTH_MODE__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 declare const __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
@@ -55,6 +56,11 @@ const buildTimeRelayUrl =
   typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
     ? ""
     : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
+const buildTimeCloudAuthMode = readBuildTimeValue(
+  typeof __T3CODE_BUILD_CLOUD_AUTH_MODE__ === "undefined"
+    ? undefined
+    : __T3CODE_BUILD_CLOUD_AUTH_MODE__,
+).toLowerCase();
 const buildTimeClerkPublishableKey = readBuildTimeValue(
   typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined
@@ -218,8 +224,80 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+export type CloudAuthMode = "clerk" | "ucsd";
+
+const DEFAULT_TRITONAI_ACCOUNT_SERVICE_URL =
+  "https://23ys8aak93.execute-api.us-west-2.amazonaws.com";
+
+export function resolveAccountServiceOriginFromEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const raw = env.TRITONAI_ACCOUNT_SERVICE_URL?.trim() || DEFAULT_TRITONAI_ACCOUNT_SERVICE_URL;
+  if (!raw || raw === "disabled") return null;
+  try {
+    const url = new URL(raw);
+    const allowLoopback = env.TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK?.trim() === "1";
+    const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+    if (
+      (url.protocol !== "https:" && !(allowLoopback && loopback && url.protocol === "http:")) ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    ) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveCloudAuthMode(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  fallbacks: {
+    readonly relayUrl?: string;
+    readonly cloudAuthMode?: string;
+    readonly clerkPublishableKey?: string;
+    readonly clerkCliOAuthClientId?: string;
+  } = {},
+): CloudAuthMode | null {
+  const relayUrlFallback = fallbacks.relayUrl ?? buildTimeRelayUrl;
+  const relayUrl = normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") ?? relayUrlFallback;
+  if (!relayUrl) {
+    return null;
+  }
+  const explicit = (
+    env.T3CODE_CLOUD_AUTH_MODE?.trim() ||
+    fallbacks.cloudAuthMode?.trim() ||
+    buildTimeCloudAuthMode
+  ).toLowerCase();
+  const clerkPublishableKey =
+    env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ||
+    fallbacks.clerkPublishableKey?.trim() ||
+    buildTimeClerkPublishableKey;
+  const clerkCliOAuthClientId =
+    env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() ||
+    fallbacks.clerkCliOAuthClientId?.trim() ||
+    buildTimeClerkCliOAuthClientId;
+  if (explicit === "ucsd") {
+    return resolveAccountServiceOriginFromEnv(env) ? "ucsd" : null;
+  }
+  if (explicit === "clerk") {
+    return clerkPublishableKey && clerkCliOAuthClientId ? "clerk" : null;
+  }
+  if (clerkPublishableKey && clerkCliOAuthClientId) {
+    return "clerk";
+  }
+  return resolveAccountServiceOriginFromEnv(env) ? "ucsd" : null;
+}
+
+export function defaultManagedEndpointProviderKind(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): "cloudflare_tunnel" | "t3_relay" {
+  const explicit = env.T3CODE_MANAGED_ENDPOINT_PROVIDER?.trim().toLowerCase();
+  if (explicit === "t3_relay") return "t3_relay";
+  if (explicit === "cloudflare_tunnel") return "cloudflare_tunnel";
+  return resolveCloudAuthMode(env) === "ucsd" ? "t3_relay" : "cloudflare_tunnel";
+}
+
+export const hasCloudPublicConfig = Boolean(resolveCloudAuthMode());

@@ -13456,5 +13456,46 @@
   "1f4e429b52dc4756": "Harness kunde inte verifiera den här uppdateringen, så den installerades inte. Installera om från TritonAI-webbplatsen; dina trådar och inställningar finns kvar.",
   "23b90885b86b75bd": "Utvecklarläge",
   "8fe86e427b40498e": "Visa Git-kontroller, ärenden, pull requests, terminalen och utvecklarinställningar. Agenter kan skriva och köra kod även när läget är avstängt.",
-  "6696edb7adb48d77": "git grenar terminal versionshantering ärenden pull requests worktrees skillnader enheter simulatorer skript"
+  "6696edb7adb48d77": "git grenar terminal versionshantering ärenden pull requests worktrees skillnader enheter simulatorer skript",
+  "e8cbd8f1faf0ab0a": "Koppla dina datorer via UC San Diegos {connect}-betarelä med din UC San Diego-inloggning. När detta är avstängt döljer enheten {connect}-kontroller och skickar inga reläförfrågningar.",
+  "c5707e459a4df8a3": "beta tritonai connect t3 connect relä ucsd dsmlp tunnel fjärrdatorer",
+  "5524e6751b43136d": "Kunde inte utfärda {connect}-token.",
+  "79b66397b60e17fa": "UC San Diego",
+  "ca0651aa06332efd": "Använd ditt UC San Diego Single Sign-On-konto för att koppla och nå dina miljöer.",
+  "9e360f625c309665": "Anslut till din lokala miljö först för att logga in med UC San Diego.",
+  "cac8391e596af633": "UC San Diego-inloggning är inte konfigurerad på den här servern.",
+  "c1ab65a0e8a57d8c": "Slutför inloggningen med UC San Diego i webbläsaren.",
+  "33153339258fb505": "Bekräftelsekod:",
+  "7c0468f75c217cc8": [
+    "Detta öppnar UC San Diego-inloggning i webbläsaren och ansluter ditt konto till",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "fa9e283f17497586": "Öppna webbläsaren igen",
+  "165b1e80e7911320": "Öppnar…",
+  "0a46bc3ed49db83e": "Logga in med UC San Diego",
+  "cf7757fed575ddf7": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "-konto"
+  ],
+  "9c25cb074d8f049f": "Mobilklienter",
+  "d46f03007cd3a3ee": [
+    "Den här sessionen saknar behörighet att hantera",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " i den här miljön."
+  ]
 }

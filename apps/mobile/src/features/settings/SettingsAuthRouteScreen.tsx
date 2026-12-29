@@ -1,4 +1,3 @@
-import { useAuth } from "@clerk/expo";
 import { TRITONAI_CONNECT_NAME } from "@t3tools/contracts";
 import {
   AuthView,
@@ -9,8 +8,9 @@ import { useNavigation } from "@react-navigation/native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
-import { hasCloudPublicConfig } from "../cloud/publicConfig";
+import { useCloudAuth } from "../cloud/cloudAuth";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
+import { UcsdAccountRouteScreen } from "../cloud/UcsdAccountRouteScreen";
 
 const USER_PROFILE_CUSTOM_PAGES = [
   {
@@ -23,23 +23,25 @@ const USER_PROFILE_CUSTOM_PAGES = [
 
 // Without cloud config the app has no entry point here and appLinking drops the deep link.
 export function SettingsAuthRouteScreen() {
-  return hasCloudPublicConfig() ? <ConfiguredSettingsAuthRouteScreen /> : null;
+  const { mode } = useCloudAuth();
+  if (mode === "ucsd") return <UcsdAccountRouteScreen />;
+  return mode === "clerk" ? <ClerkAccountRouteScreen /> : null;
 }
 
-function ConfiguredSettingsAuthRouteScreen() {
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+function ClerkAccountRouteScreen() {
+  const { isLoaded, isSignedIn } = useCloudAuth();
   const navigation = useNavigation();
   const handleHostBack = () => navigation.goBack();
   // Once signed in, stay on the profile view so signing out pops back instead of
   // flashing the sign-in form.
-  const [hasBeenSignedIn, setHasBeenSignedIn] = useState(isSignedIn === true);
+  const [hasBeenSignedIn, setHasBeenSignedIn] = useState(isSignedIn);
   if (isSignedIn && !hasBeenSignedIn) setHasBeenSignedIn(true);
 
   // Clerk reports sign-out only through its auth store (the native profile view
   // and the T3 Connect page can both sign out), so this follows that store.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator when Clerk's auth store reports a sign-out from the profile view or Connect page
   useEffect(() => {
-    if (hasBeenSignedIn && isLoaded && isSignedIn === false) {
+    if (hasBeenSignedIn && isLoaded && !isSignedIn) {
       navigation.goBack();
     }
   }, [hasBeenSignedIn, isLoaded, isSignedIn, navigation]);

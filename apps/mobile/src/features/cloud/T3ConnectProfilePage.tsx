@@ -8,7 +8,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import {
+  isManagedTunnelProviderKind,
+  type RelayClientEnvironmentRecord,
+} from "@t3tools/contracts/relay";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -39,7 +42,7 @@ function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
 ): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
+  return isManagedTunnelProviderKind(environment.endpoint.providerKind)
     ? resolve(msg("Managed tunnel"))
     : resolve(msg("Activity publishing only"));
 }
@@ -61,7 +64,8 @@ function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm:
   });
 }
 
-export function T3ConnectProfilePage() {
+/** `header` scrolls with the list, for a host without an account page of its own. */
+export function T3ConnectProfilePage(props: { readonly header?: ReactNode }) {
   const gt = useGT();
   const m = useMessages();
   const environmentsState = useManagedRelayEnvironments();
@@ -164,6 +168,7 @@ export function T3ConnectProfilePage() {
         />
       }
     >
+      {props.header}
       <ClerkSectionHeader>{gt("Registered servers")}</ClerkSectionHeader>
 
       {environmentsState.error ? (

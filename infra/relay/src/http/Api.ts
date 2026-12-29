@@ -23,6 +23,7 @@ import * as HttpApiError from "effect/http-api/HttpApiError";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import {
+  isManagedTunnelProviderKind,
   RelayApi,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
@@ -60,6 +61,7 @@ import {
 import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "../agentActivity/AgentActivityRows.ts";
 import * as Devices from "../agentActivity/Devices.ts";
+import * as ClientTokenVerifier from "../auth/ClientTokenVerifier.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
@@ -305,10 +307,21 @@ export const layerClientAuth = Layer.effect(
   RelayClientAuth,
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
+    const tokenVerifier = Option.getOrUndefined(
+      yield* Effect.serviceOption(ClientTokenVerifier.ClientTokenVerifier),
+    );
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
-        const verified = yield* verifyRelayClientBearerToken(config, token).pipe(
+        const verifyBearer = tokenVerifier
+          ? tokenVerifier.verifyClientBearer(token)
+          : verifyRelayClientBearerToken(config, token).pipe(
+              Effect.mapError(
+                (error) =>
+                  new ClientTokenVerifier.ClientTokenVerificationFailed({ cause: error.cause }),
+              ),
+            );
+        const verified = yield* verifyBearer.pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
               "relay.auth.clerk_verification_failure",
@@ -635,7 +648,7 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
   if (
     link === null ||
     link.environmentPublicKey !== input.environmentPublicKey ||
-    link.endpoint.providerKind !== "cloudflare_tunnel"
+    !isManagedTunnelProviderKind(link.endpoint.providerKind)
   ) {
     return yield* new HttpApiError.Unauthorized({});
   }
@@ -673,7 +686,7 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
   if (
     link === null ||
     link.environmentPublicKey !== input.environmentPublicKey ||
-    link.endpoint.providerKind !== "cloudflare_tunnel"
+    !isManagedTunnelProviderKind(link.endpoint.providerKind)
   ) {
     return yield* new HttpApiError.Unauthorized({});
   }
@@ -724,7 +737,7 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     const currentLink = target === null ? null : yield* links.getForUser(input);
     if (
       target !== null &&
-      (currentLink === null || currentLink.endpoint.providerKind !== "cloudflare_tunnel")
+      (currentLink === null || !isManagedTunnelProviderKind(currentLink.endpoint.providerKind))
     ) {
       yield* managedEndpointProvider.deprovision({ ...owner, target }).pipe(
         Effect.catch((cause) =>
@@ -1039,6 +1052,9 @@ export const layerTokenApi = HttpApiBuilder.group(
     const random = yield* SecureRandom.SecureRandom;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     const relayTokens = yield* RelayTokens.RelayTokens;
+    const tokenVerifier = Option.getOrUndefined(
+      yield* Effect.serviceOption(ClientTokenVerifier.ClientTokenVerifier),
+    );
     return handlers.handle(
       "exchangeDpopAccessToken",
       Effect.fn("relay.api.token.exchangeDpopAccessToken")(function* (args) {
@@ -1049,7 +1065,9 @@ export const layerTokenApi = HttpApiBuilder.group(
           scope: args.payload.scope,
         });
         yield* Effect.annotateCurrentSpan({
-          "relay.auth.mode": "clerk_bearer_token_exchange",
+          "relay.auth.mode": tokenVerifier
+            ? "jwks_bearer_token_exchange"
+            : "clerk_bearer_token_exchange",
           "relay.oauth.client_id": args.payload.client_id,
           "relay.oauth.scopes": args.payload.scope,
         });
@@ -1057,12 +1075,23 @@ export const layerTokenApi = HttpApiBuilder.group(
           return yield* new HttpApiError.Unauthorized({});
         }
 
-        const verified = yield* verifyClerkBearerToken(config, args.payload.subject_token).pipe(
-          Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
-        );
-        if (!verified.sub || !hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)) {
-          return yield* relayAuthInvalidError("invalid_bearer");
-        }
+        const subjectSub = tokenVerifier
+          ? (yield* tokenVerifier
+              .verifyTokenExchangeSubject(args.payload.subject_token)
+              .pipe(Effect.catch(() => relayAuthInvalidError("invalid_bearer")))).sub
+          : yield* Effect.gen(function* () {
+              const verified = yield* verifyClerkBearerToken(
+                config,
+                args.payload.subject_token,
+              ).pipe(Effect.catch(() => relayAuthInvalidError("invalid_bearer")));
+              if (
+                !verified.sub ||
+                !hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)
+              ) {
+                return yield* relayAuthInvalidError("invalid_bearer");
+              }
+              return verified.sub;
+            });
         const proofKeyThumbprint = yield* requireDpopProof().pipe(
           Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs),
         );
@@ -1072,7 +1101,7 @@ export const layerTokenApi = HttpApiBuilder.group(
         return {
           access_token: yield* relayTokens
             .issueDpopAccessToken({
-              userId: verified.sub,
+              userId: subjectSub,
               proofKeyThumbprint,
               jti,
               issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),

@@ -3,6 +3,7 @@ import type { ScheduledTaskWebhookEndpoint } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { environmentEndpointUrl } from "./environment/endpoint.ts";
 
 export interface WebhookAddress {
   readonly address: string;
@@ -29,7 +30,7 @@ export function webhookAddress(
       ),
     };
   }
-  const url = new URL(endpoint.path, httpBaseUrl);
+  const url = new URL(environmentEndpointUrl(httpBaseUrl, endpoint.path));
   return {
     address: url.href,
     copyable: true,

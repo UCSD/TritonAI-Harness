@@ -223,6 +223,31 @@ describe("project favicon URL cache", () => {
       registry.dispose();
     }
   });
+
+  it("preserves path-prefixed tunnel base URLs when resolving project favicon URLs", () => {
+    const registry = AtomRegistry.make();
+    const result = Atom.make<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>(
+      AsyncResult.success({
+        expiresAt: 4_000_000_000_000,
+        relativeUrl: "/api/assets/token/icon.svg",
+      }),
+    );
+    const favicon = createProjectFaviconUrlAtomFamily({
+      createUrl: () => result,
+      preparedConnection: () =>
+        Atom.make(Option.some({ httpBaseUrl: "https://pod2.david.apps.ucsd.edu/t/env-slug" })),
+    });
+    const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
+    const unmount = registry.mount(favicon(target));
+    try {
+      expect(registry.get(favicon(target))).toBe(
+        "https://pod2.david.apps.ucsd.edu/t/env-slug/api/assets/token/icon.svg",
+      );
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
 });
 
 /**

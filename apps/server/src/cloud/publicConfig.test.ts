@@ -4,9 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import {
+  defaultManagedEndpointProviderKind,
   hostedAppUrlConfig,
   makeCloudCliOAuthConfig,
   makeRelayUrlConfig,
+  resolveCloudAuthMode,
   resolveRelayClientTracingConfig,
 } from "./publicConfig.ts";
 
@@ -78,5 +80,35 @@ it("product opt-out disables relay tracing with either built-in or runtime crede
       fallback,
     ),
     null,
+  );
+});
+
+it("resolves ucsd cloud auth mode and t3_relay provider from build-time or runtime relay config", () => {
+  assert.equal(resolveCloudAuthMode({}, { relayUrl: "" }), null);
+  assert.equal(
+    resolveCloudAuthMode(
+      {},
+      { relayUrl: "https://pod2.david.apps.ucsd.edu", cloudAuthMode: "ucsd" },
+    ),
+    "ucsd",
+  );
+  assert.equal(
+    resolveCloudAuthMode(
+      {},
+      {
+        relayUrl: "https://pod2.david.apps.ucsd.edu",
+        cloudAuthMode: "ucsd",
+        clerkPublishableKey: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+        clerkCliOAuthClientId: "oauth_client_embedded",
+      },
+    ),
+    "ucsd",
+  );
+  assert.equal(
+    defaultManagedEndpointProviderKind({
+      T3CODE_RELAY_URL: "https://pod2.david.apps.ucsd.edu",
+      T3CODE_CLOUD_AUTH_MODE: "ucsd",
+    }),
+    "t3_relay",
   );
 });

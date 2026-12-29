@@ -14,7 +14,16 @@ export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPubli
   }
 }
 
+export type CloudAuthMode = "clerk" | "ucsd";
+
+const DEFAULT_ACCOUNT_SERVICE_URL = "https://23ys8aak93.execute-api.us-west-2.amazonaws.com";
+
 export interface CloudPublicConfig {
+  readonly cloudAuth: {
+    /** The build's requested provider; `resolveCloudAuthMode` decides whether it is usable. */
+    readonly mode: string | null;
+    readonly accountServiceUrl: string | null;
+  };
   readonly clerk: {
     readonly publishableKey: string | null;
     readonly jwtTemplate: string | null;
@@ -56,8 +65,30 @@ function normalizeSecureUrl(value: unknown): string | null {
   }
 }
 
+/** Null when campus sign-in is switched off or the override is not a bare HTTPS origin. */
+function resolveAccountServiceUrl(value: unknown): string | null {
+  const raw = trimNonEmpty(value) ?? DEFAULT_ACCOUNT_SERVICE_URL;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" &&
+      url.pathname === "/" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+      ? url.origin
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
   return {
+    cloudAuth: {
+      mode: trimNonEmpty(extra?.cloudAuth?.mode)?.toLowerCase() ?? null,
+      accountServiceUrl: resolveAccountServiceUrl(extra?.cloudAuth?.accountServiceUrl),
+    },
     clerk: {
       publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),
       jwtTemplate: trimNonEmpty(extra?.clerk?.jwtTemplate),
@@ -73,9 +104,23 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
   } satisfies CloudPublicConfig;
 }
 
+/**
+ * The sign-in provider this build uses, or null when it ships without a usable relay. Matches the
+ * server's and web's rules, so one set of environment variables configures every client.
+ */
+export function resolveCloudAuthMode(
+  config: CloudPublicConfig = resolveCloudPublicConfig(),
+): CloudAuthMode | null {
+  if (!config.relay.url) return null;
+  const clerk = config.clerk.publishableKey && config.clerk.jwtTemplate ? "clerk" : null;
+  const ucsd = config.cloudAuth.accountServiceUrl ? "ucsd" : null;
+  if (config.cloudAuth.mode === "ucsd") return ucsd;
+  if (config.cloudAuth.mode === "clerk") return clerk;
+  return clerk ?? ucsd;
+}
+
 export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
-  return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
+  return resolveCloudAuthMode() !== null;
 }
 
 type Configured<T> = {

@@ -488,6 +488,16 @@ const config: ExpoConfig = {
       publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
       jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
     },
+    // Left out when unset: Expo hashes `extra` into the native fingerprint, so an empty section
+    // would cut existing binaries off from updates.
+    ...(repoEnv.T3CODE_CLOUD_AUTH_MODE || repoEnv.TRITONAI_ACCOUNT_SERVICE_URL
+      ? {
+          cloudAuth: {
+            mode: repoEnv.T3CODE_CLOUD_AUTH_MODE ?? null,
+            accountServiceUrl: repoEnv.TRITONAI_ACCOUNT_SERVICE_URL ?? null,
+          },
+        }
+      : {}),
     // Clerk reads these exact names at prebuild. Omit unset values: manifest null becomes truthy {}.
     EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
     EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,

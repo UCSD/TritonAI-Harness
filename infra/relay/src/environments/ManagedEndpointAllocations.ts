@@ -10,7 +10,13 @@ import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import * as RelayDb from "../db.ts";
-import { isManagedEndpointHostname, managedEndpointForHostname } from "../deploymentConfig.ts";
+import {
+  isManagedEndpointHostname,
+  isReverseTunnelHostname,
+  managedEndpointForHostname,
+  managedEndpointForReverseTunnel,
+  REVERSE_TUNNEL_DNS_RECORD_MARKER,
+} from "../deploymentConfig.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 
 export interface ManagedEndpointAllocation {
@@ -36,11 +42,22 @@ const MANAGED_ENDPOINT_ALLOCATION_LOOKUP_BATCH_SIZE = 500;
 export function resolveReadyManagedEndpoint(input: {
   readonly allocation: ManagedEndpointAllocation;
   readonly baseDomain: string | undefined;
+  readonly relayIssuer?: string | undefined;
 }): RelayManagedEndpoint | null {
+  if (input.allocation.readyAt === null || input.allocation.tunnelId === null) {
+    return null;
+  }
+  if (input.allocation.dnsRecordId === REVERSE_TUNNEL_DNS_RECORD_MARKER) {
+    if (
+      !input.relayIssuer ||
+      !isReverseTunnelHostname(input.allocation.hostname, input.relayIssuer)
+    ) {
+      return null;
+    }
+    return managedEndpointForReverseTunnel(input.relayIssuer, input.allocation.hostname);
+  }
   if (
     !input.baseDomain ||
-    input.allocation.readyAt === null ||
-    input.allocation.tunnelId === null ||
     input.allocation.dnsRecordId === null ||
     !isManagedEndpointHostname(input.allocation.hostname, input.baseDomain)
   ) {
@@ -415,7 +432,10 @@ const make = Effect.gen(function* () {
                     eq(relayEnvironmentLinks.userId, input.userId),
                     eq(relayEnvironmentLinks.environmentId, input.environmentId),
                     eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
-                    eq(relayEnvironmentLinks.endpointProviderKind, "cloudflare_tunnel"),
+                    inArray(relayEnvironmentLinks.endpointProviderKind, [
+                      "cloudflare_tunnel",
+                      "t3_relay",
+                    ]),
                     isNull(relayEnvironmentLinks.revokedAt),
                   ),
                 )

@@ -1,4 +1,5 @@
 import type { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
+import { REVERSE_TUNNEL_ERROR_HEADER } from "@t3tools/shared/reverseTunnelProtocol";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -73,6 +74,19 @@ export const diagnoseEndpointFailure = Effect.fnUntraced(function* (cause: unkno
         cause.reason._tag === "TransportError"
           ? classifyTransportFailure(cause.reason.cause)
           : "unknown",
+    } satisfies EndpointFailureDiagnosis;
+  }
+  const tunnelError = response.headers[REVERSE_TUNNEL_ERROR_HEADER]?.trim().toLowerCase();
+  if (tunnelError === "tunnel_down") {
+    return {
+      endpointFailure: "tunnel_down",
+      endpointStatus: response.status,
+    } satisfies EndpointFailureDiagnosis;
+  }
+  if (tunnelError === "origin_unreachable") {
+    return {
+      endpointFailure: "origin_unreachable",
+      endpointStatus: response.status,
     } satisfies EndpointFailureDiagnosis;
   }
   // Only Cloudflare's 530 needs the body to tell a dead tunnel from a DNS error.

@@ -519,7 +519,7 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import { HelpAskInput, HelpAskResult, HelpContext, HelpError } from "./help.ts";
-import { AccountStatus, ServerAccountError } from "./account.ts";
+import { AccountRelayToken, AccountStatus, ServerAccountError } from "./account.ts";
 import { ServerTritonAiUsageError, ServerTritonAiUsageSnapshot } from "./tritonaiUsage.ts";
 import {
   ServerMemoryStatus,
@@ -681,6 +681,7 @@ export const WS_METHODS = {
   serverStartAccountLogin: "server.startAccountLogin",
   serverPollAccountLogin: "server.pollAccountLogin",
   serverSignOutAccount: "server.signOutAccount",
+  serverGetAccountRelayToken: "server.getAccountRelayToken",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
@@ -1178,6 +1179,11 @@ const WsServerPollAccountLoginRpc = Rpc.make(WS_METHODS.serverPollAccountLogin, 
 const WsServerSignOutAccountRpc = Rpc.make(WS_METHODS.serverSignOutAccount, {
   payload: Schema.Struct({}),
   success: AccountStatus,
+  error: Schema.Union([ServerAccountError, EnvironmentAuthorizationError]),
+});
+const WsServerGetAccountRelayTokenRpc = Rpc.make(WS_METHODS.serverGetAccountRelayToken, {
+  payload: Schema.Struct({}),
+  success: AccountRelayToken,
   error: Schema.Union([ServerAccountError, EnvironmentAuthorizationError]),
 });
 
@@ -2974,6 +2980,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerStartAccountLoginRpc,
   WsServerPollAccountLoginRpc,
   WsServerSignOutAccountRpc,
+  WsServerGetAccountRelayTokenRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,

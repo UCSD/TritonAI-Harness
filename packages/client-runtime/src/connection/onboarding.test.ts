@@ -697,6 +697,62 @@ describe("connection onboarding", () => {
     }),
   );
 
+  it.effect("keeps a tunnel's path when an environment is renamed", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("environment-tunnel");
+      const profile = new BearerConnectionProfile({
+        connectionId: "bearer:environment-tunnel",
+        environmentId,
+        label: "Old label",
+        httpBaseUrl: "https://tunnel.example.test/t/env-slug",
+        wsBaseUrl: "wss://tunnel.example.test/t/env-slug",
+      });
+      const registration = yield* prepareBearerConnectionUpdate({
+        input: { environmentId, label: "New label", httpBaseUrl: `${profile.httpBaseUrl}/` },
+        entry: Option.some({
+          target: new BearerConnectionTarget({
+            environmentId,
+            label: "Old label",
+            connectionId: profile.connectionId,
+          }),
+          profile: Option.some(profile),
+          enabled: true,
+        }),
+        credential: Option.some(new BearerConnectionCredential({ token: "bearer-token" })),
+      });
+
+      expect(registration.profile).toMatchObject({
+        label: "New label",
+        httpBaseUrl: profile.httpBaseUrl,
+        wsBaseUrl: profile.wsBaseUrl,
+      });
+
+      const retargeted = yield* prepareBearerConnectionUpdate({
+        input: {
+          environmentId,
+          label: "New tunnel",
+          httpBaseUrl: "https://relay2.example.test/t/env-slug-2/",
+        },
+        entry: Option.some({
+          target: new BearerConnectionTarget({
+            environmentId,
+            label: "Old label",
+            connectionId: profile.connectionId,
+          }),
+          profile: Option.some(profile),
+          enabled: true,
+        }),
+        credential: Option.some(new BearerConnectionCredential({ token: "bearer-token" })),
+      });
+
+      expect(retargeted.profile).toMatchObject({
+        label: "New tunnel",
+        httpBaseUrl: "https://relay2.example.test/t/env-slug-2",
+        wsBaseUrl: "wss://relay2.example.test/t/env-slug-2",
+      });
+    }),
+  );
+
   it.effect("prepares an SSH registration from the provisioned platform environment", () =>
     Effect.gen(function* () {
       const target = {

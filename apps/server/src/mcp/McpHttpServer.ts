@@ -119,12 +119,12 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { requestBaseOrigin } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
-  requestUrl(request).pipe(
-    Option.map((url) => `${url.origin}/.well-known/oauth-protected-resource/mcp`),
+  requestBaseOrigin(request).pipe(
+    Option.map((base) => `${base}/.well-known/oauth-protected-resource/mcp`),
   );
 
 /** Launched agents cannot open OAuth browsers; OAuth would mint credentials outliving their session. */
@@ -387,7 +387,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
     const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
-    const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
+    const origin = Option.getOrUndefined(requestBaseOrigin(request));
     const forge =
       limited.thread === undefined
         ? undefined

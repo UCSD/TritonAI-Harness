@@ -9,7 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentLinks } from "../persistence/schema.ts";
@@ -410,7 +410,7 @@ const make = Effect.gen(function* () {
           and(
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
             isNull(relayEnvironmentLinks.revokedAt),
-            eq(relayEnvironmentLinks.endpointProviderKind, "cloudflare_tunnel"),
+            inArray(relayEnvironmentLinks.endpointProviderKind, ["cloudflare_tunnel", "t3_relay"]),
             eq(relayEnvironmentLinks.managedTunnelsEnabled, true),
             input.userId === undefined ? undefined : eq(relayEnvironmentLinks.userId, input.userId),
             input.environmentPublicKey === undefined

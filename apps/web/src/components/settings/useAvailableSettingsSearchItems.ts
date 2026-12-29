@@ -8,7 +8,10 @@ import {
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import {
+  isUcsdConnectLabsToggleAvailable,
+  useCloudConnectEnabled,
+} from "~/cloud/useCloudConnectEnabled";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
@@ -87,7 +90,8 @@ export function useAvailableSettingsSearchItems() {
     isElectron && canManageLocalBackend ? desktopWslStateAtom : null,
     useMessages(),
   );
-  const cloudPublicConfig = hasCloudPublicConfig() === true;
+  const cloudPublicConfig = useCloudConnectEnabled() === true;
+  const ucsdConnectLabsToggle = isUcsdConnectLabsToggleAvailable();
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
@@ -96,6 +100,7 @@ export function useAvailableSettingsSearchItems() {
     localEnvironmentDisabled,
     hasStageArtwork: resolveSidebarStageBackdropVariant(stageLabel) !== null,
     hasCloudPublicConfig: cloudPublicConfig,
+    hasUcsdConnectLabsToggle: ucsdConnectLabsToggle,
     hasEnvironment,
     hasProviderSettingsEnvironment,
     canManageLocalBackend,

@@ -158,6 +158,10 @@ export const RelayManagedEndpointProviderKind = Schema.Literals([
 ]);
 export type RelayManagedEndpointProviderKind = typeof RelayManagedEndpointProviderKind.Type;
 
+export const isManagedTunnelProviderKind = (
+  kind: RelayManagedEndpointProviderKind | string | undefined | null,
+): kind is "cloudflare_tunnel" | "t3_relay" => kind === "cloudflare_tunnel" || kind === "t3_relay";
+
 export const RelayManagedEndpoint = Schema.Struct({
   httpBaseUrl: TrimmedNonEmptyString,
   wsBaseUrl: TrimmedNonEmptyString,

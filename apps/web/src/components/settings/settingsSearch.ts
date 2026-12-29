@@ -76,6 +76,7 @@ export interface SettingsSearchItem {
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   readonly cloudOnly?: boolean;
+  readonly ucsdConnectLabsOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
@@ -96,6 +97,7 @@ export interface SettingsSearchAvailability {
   readonly hasStageArtwork?: boolean;
   readonly localEnvironmentDisabled?: boolean;
   readonly hasCloudPublicConfig: boolean;
+  readonly hasUcsdConnectLabsToggle?: boolean;
   readonly hasEnvironment: boolean;
   readonly hasProviderSettingsEnvironment: boolean;
   readonly canManageLocalBackend: boolean;
@@ -598,6 +600,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Working section"),
     to: "/settings/general",
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
+  },
+  {
+    id: "triton-connect-beta",
+    title: TRITONAI_CONNECT_NAME,
+    to: "/settings/labs",
+    ucsdConnectLabsOnly: true,
+    searchTerms: [msg("beta tritonai connect t3 connect relay ucsd dsmlp tunnel remote machines")],
   },
   {
     id: "boring-sidebar",
@@ -1778,6 +1787,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.feature || isFeatureAvailable(item.feature)) &&
       (item.id !== "environment-identification" || availability.hasStageArtwork === true) &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
+      (!item.ucsdConnectLabsOnly || availability.hasUcsdConnectLabsToggle === true) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&

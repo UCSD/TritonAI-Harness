@@ -18,9 +18,10 @@ import {
   WS_METHODS,
   TRITONAI_CONNECT_NAME,
 } from "@t3tools/contracts";
-import type {
-  RelayEnvironmentLinkResponse,
-  RelayManagedEndpointProviderKind,
+import {
+  isManagedTunnelProviderKind,
+  type RelayEnvironmentLinkResponse,
+  type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { EnvironmentRegistry, EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import { request, runStream } from "@t3tools/client-runtime/rpc";
@@ -186,8 +187,9 @@ function endpointOrigin(httpBaseUrl: string) {
   };
 }
 
-const MANAGED_ENDPOINT_PROVIDER_KIND =
-  "cloudflare_tunnel" satisfies RelayManagedEndpointProviderKind;
+function resolveManagedEndpointProviderKind(): RelayManagedEndpointProviderKind {
+  return resolveCloudPublicConfig().managedEndpointProviderKind;
+}
 
 function ensureLinkedEnvironmentMatches(input: {
   readonly expectedEnvironmentId: string;
@@ -199,7 +201,10 @@ function ensureLinkedEnvironmentMatches(input: {
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-  if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
+  const providerMatches = isManagedTunnelProviderKind(input.expectedProviderKind)
+    ? isManagedTunnelProviderKind(input.link.endpoint.providerKind)
+    : input.link.endpoint.providerKind === input.expectedProviderKind;
+  if (!providerMatches) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
@@ -411,12 +416,12 @@ export const linkEnvironmentToCloud: (input: {
   }
   const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
   const providerKind = managedTunnelsEnabled
-    ? MANAGED_ENDPOINT_PROVIDER_KIND
+    ? resolveManagedEndpointProviderKind()
     : PUBLISH_ONLY_PROVIDER_KIND;
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   // The environment only signs a proof for the loopback origin this request reaches it on.
   const endpoint = yield* preparedEndpoint(input.target);
-  if (managedTunnelsEnabled) {
+  if (managedTunnelsEnabled && providerKind === "cloudflare_tunnel") {
     yield* ensureRelayClientAvailable(input.target.environmentId);
   }
 

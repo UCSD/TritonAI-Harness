@@ -346,4 +346,63 @@ describe("remote environment authorization", () => {
       expect(url.toString()).not.toContain("device-1");
     }),
   );
+
+  it.effect(
+    "preserves path-prefixed tunnel URLs for DPoP exchange, proofs, and websocket URL",
+    () =>
+      Effect.gen(function* () {
+        const fetch = recordedFetch(
+          Response.json({
+            access_token: "dpop-access-token",
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "DPoP",
+            expires_in: 3600,
+            scope: "orchestration:read",
+          }),
+          Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        );
+        const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+
+        const token = yield* exchangeRemoteDpopAccessToken({
+          httpBaseUrl: "https://pod2.david.apps.ucsd.edu/t/env-slug",
+          credential: "one-time-credential",
+          dpopProof: "token-proof",
+        }).pipe(provideRemoteHttp(fetch.fetchFn));
+
+        const wsUrl = yield* resolveRemoteDpopWebSocketConnectionUrl({
+          wsBaseUrl: "wss://pod2.david.apps.ucsd.edu/t/env-slug",
+          httpBaseUrl: "https://pod2.david.apps.ucsd.edu/t/env-slug",
+          accessToken: token.access_token,
+          createProof: (input) => {
+            proofs.push(input);
+            return Effect.succeed(`proof-${proofs.length}`);
+          },
+          connectionMethod: "relay",
+        }).pipe(provideRemoteHttp(fetch.fetchFn));
+
+        expectFetchCall(fetch.calls, 1, {
+          url: "https://pod2.david.apps.ucsd.edu/t/env-slug/oauth/token",
+          method: "POST",
+        });
+        expectFetchCall(fetch.calls, 2, {
+          url: "https://pod2.david.apps.ucsd.edu/t/env-slug/api/auth/websocket-ticket/rpc",
+          method: "POST",
+        });
+        expect(proofs).toEqual([
+          {
+            method: "POST",
+            url: "https://pod2.david.apps.ucsd.edu/t/env-slug/api/auth/websocket-ticket/rpc",
+            accessToken: "dpop-access-token",
+          },
+          {
+            method: "GET",
+            url: "https://pod2.david.apps.ucsd.edu/t/env-slug/ws",
+            accessToken: "ws-ticket",
+          },
+        ]);
+        expect(wsUrl).toBe(
+          "wss://pod2.david.apps.ucsd.edu/t/env-slug/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
+        );
+      }),
+  );
 });

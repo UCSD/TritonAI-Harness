@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:node": "node scripts/build-node.mjs",
     "deploy": "alchemy deploy",
     "push:android:smoke": "node scripts/android-push-smoke.ts",
     "push:android:watch": "node scripts/android-push-watch.ts",
@@ -18,8 +19,10 @@
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
     "@distilled.cloud/cloudflare": "catalog:",
+    "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
     "@effect/sql-sqlite-do": "catalog:",
+    "@electric-sql/pglite": "0.3.15",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@t3tools/client-runtime": "workspace:*",
@@ -27,15 +30,16 @@
     "@t3tools/shared": "workspace:*",
     "alchemy": "catalog:",
     "drizzle-orm": "1.0.0-rc.5",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "jose": "catalog:",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@alchemy.run/test": "catalog:",
     "@cloudflare/workers-types": "^4.20260601.1",
-    "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@electric-sql/pglite": "0.3.15",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "drizzle-kit": "1.0.0-rc.5",
     "vite": "catalog:",
     "vite-plus": "catalog:"

@@ -34,6 +34,8 @@ import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cloudCliOAuthConfig,
   hostedAppUrlConfig,
+  resolveAccountServiceOriginFromEnv,
+  resolveCloudAuthMode,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
@@ -123,12 +125,48 @@ const waitForLoopbackAuthorization = Effect.fn("cloud.cli_token.wait_for_loopbac
 );
 
 const PersistedToken = Schema.Struct({
+  provider: Schema.optional(Schema.Literals(["clerk", "ucsd"])),
   accessToken: Schema.String,
   refreshToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
+  accountSessionToken: Schema.optional(Schema.String),
+  accountSessionExpiresAtEpochMs: Schema.optional(Schema.Number),
   identity: Schema.optional(Schema.String),
 });
 export type PersistedToken = typeof PersistedToken.Type;
+
+const UcsdLoginStartResponse = Schema.Struct({
+  requestId: Schema.String,
+  verificationUrl: Schema.String,
+  userCode: Schema.NullOr(Schema.String),
+  expiresAt: Schema.Number,
+  pollIntervalSeconds: Schema.Number,
+});
+
+const UcsdLoginTokenResponse = Schema.Struct({
+  accessToken: Schema.String,
+  expiresAt: Schema.Number,
+  renewalToken: Schema.optional(Schema.String),
+  renewalExpiresAt: Schema.optional(Schema.Number),
+  profile: Schema.Struct({
+    issuer: Schema.String,
+    subject: Schema.String,
+    email: Schema.String,
+    displayName: Schema.String,
+  }),
+});
+
+const UcsdRelayTokenResponse = Schema.Struct({
+  token: Schema.String,
+  expiresAt: Schema.Number,
+  sub: Schema.String,
+  profile: Schema.Struct({
+    issuer: Schema.String,
+    subject: Schema.String,
+    email: Schema.String,
+    displayName: Schema.String,
+  }),
+});
 
 const PersistedTokenJson = Schema.fromJsonString(PersistedToken);
 const decodePersistedToken = Schema.decodeUnknownEffect(PersistedTokenJson);
@@ -436,8 +474,125 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
   }
 });
 
+const exchangeUcsdRelayToken = Effect.fn("cloud.cli_token.ucsd.relay_token")(function* (input: {
+  readonly accountServiceUrl: string;
+  readonly sessionAccessToken: string;
+  readonly sessionExpiresAtEpochMs: number;
+  readonly renewalToken: string;
+  readonly fallbackIdentity?: string | undefined;
+}) {
+  const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const response = yield* HttpClientRequest.post(
+    `${input.accountServiceUrl}/v1/connect/relay-token`,
+  ).pipe(
+    HttpClientRequest.bearerToken(input.sessionAccessToken),
+    httpClient.execute,
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(UcsdRelayTokenResponse)),
+    Effect.timeout(OAUTH_REQUEST_TIMEOUT),
+  );
+  const identity =
+    response.profile.email.trim() ||
+    response.profile.displayName.trim() ||
+    input.fallbackIdentity ||
+    response.sub;
+  return {
+    token: {
+      provider: "ucsd" as const,
+      accessToken: response.token,
+      refreshToken: input.renewalToken,
+      expiresAtEpochMs: response.expiresAt * 1_000,
+      accountSessionToken: input.sessionAccessToken,
+      accountSessionExpiresAtEpochMs: input.sessionExpiresAtEpochMs,
+      identity,
+    } satisfies PersistedToken,
+    identity,
+  };
+});
+
+const ucsdAccountLoginFlow = Effect.fn("cloud.cli_token.ucsd.login")(function* <E, R>(
+  accountServiceUrl: string,
+  showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>,
+) {
+  const { verifier, challenge } = yield* makePkceRequest;
+  const httpClient = yield* HttpClient.HttpClient;
+  const started = yield* HttpClientRequest.post(`${accountServiceUrl}/v1/login/start`).pipe(
+    HttpClientRequest.bodyJson({ codeChallenge: challenge }),
+    Effect.flatMap(httpClient.pipe(HttpClient.filterStatusOk).execute),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(UcsdLoginStartResponse)),
+    Effect.timeout(OAUTH_REQUEST_TIMEOUT),
+  );
+  const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
+  const expiresInSeconds = Math.max(30, started.expiresAt - nowSeconds);
+  const expiresIn = Duration.seconds(expiresInSeconds);
+  const interval = Duration.seconds(Math.max(1, started.pollIntervalSeconds));
+
+  yield* showPrompt({
+    verificationUri: started.verificationUrl,
+    verificationUriComplete: started.verificationUrl,
+    userCode: started.userCode ?? "",
+    expiresIn,
+  });
+
+  const session = yield* Effect.gen(function* () {
+    while (true) {
+      yield* Effect.sleep(interval);
+      const response = yield* HttpClientRequest.post(`${accountServiceUrl}/v1/login/token`).pipe(
+        HttpClientRequest.bodyJson({
+          requestId: started.requestId,
+          codeVerifier: verifier,
+        }),
+        Effect.flatMap(httpClient.execute),
+        Effect.timeoutOption(OAUTH_REQUEST_TIMEOUT),
+        Effect.catchIf(isTransportError, () => Effect.succeedNone),
+      );
+      if (Option.isNone(response) || response.value.status >= 500) {
+        if (Option.isSome(response)) yield* Effect.ignore(response.value.text);
+        continue;
+      }
+      if (response.value.status === 202) {
+        yield* Effect.ignore(response.value.text);
+        continue;
+      }
+      if (response.value.status === 200) {
+        return yield* HttpClientResponse.schemaBodyJson(UcsdLoginTokenResponse)(response.value);
+      }
+      if (response.value.status === 410) {
+        return yield* new CloudCliAuthorizationTimeoutError({ cause: "login_expired" });
+      }
+      return yield* new CloudCliAuthorizationError({
+        cause: `Account login rejected with HTTP ${response.value.status}`,
+      });
+    }
+  }).pipe(
+    Effect.timeout(expiresIn),
+    Effect.catchTags({
+      TimeoutError: (cause) => Effect.fail(new CloudCliAuthorizationTimeoutError({ cause })),
+    }),
+  );
+
+  return yield* exchangeUcsdRelayToken({
+    accountServiceUrl,
+    sessionAccessToken: session.accessToken,
+    sessionExpiresAtEpochMs: session.expiresAt * 1_000,
+    renewalToken: session.renewalToken ?? "",
+    fallbackIdentity:
+      session.profile.email || session.profile.displayName || session.profile.subject,
+  });
+});
+
 export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_authorization_login")(
   function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
+    if (resolveCloudAuthMode() === "ucsd") {
+      const accountServiceUrl = resolveAccountServiceOriginFromEnv();
+      if (!accountServiceUrl) {
+        return yield* new CloudCliAuthorizationError({
+          cause: "UC San Diego account service URL is not configured.",
+        });
+      }
+      return yield* ucsdAccountLoginFlow(accountServiceUrl, showPrompt).pipe(
+        Effect.provide(Layer.merge(Digest.layerWebCrypto, SecureRandom.layerWebCrypto)),
+      );
+    }
     const metadata = yield* cloudCliOAuthConfig;
     const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
     const authorization = yield* HttpClientRequest.post(metadata.deviceAuthorizationEndpoint).pipe(
@@ -499,6 +654,54 @@ export const make = Effect.gen(function* () {
   });
 
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
+    const tokenProvider = token.provider ?? "clerk";
+    const activeMode = resolveCloudAuthMode();
+    if (activeMode && tokenProvider !== activeMode) {
+      return yield* new CloudCliCredentialRefreshError({
+        cause: `Persisted credential belongs to '${tokenProvider}' authentication, but '${activeMode}' mode is active. Sign in again.`,
+        status: 401,
+      });
+    }
+    if (tokenProvider === "ucsd") {
+      const accountServiceUrl = resolveAccountServiceOriginFromEnv();
+      if (!accountServiceUrl) {
+        return yield* new CloudCliCredentialRefreshError({
+          cause: "UC San Diego account service URL is not configured.",
+          status: 401,
+        });
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      let sessionAccessToken = token.accountSessionToken ?? "";
+      let sessionExpiresAtEpochMs = token.accountSessionExpiresAtEpochMs ?? 0;
+      let renewalToken = token.refreshToken;
+      if (!sessionAccessToken || sessionExpiresAtEpochMs - 60_000 <= nowMs) {
+        if (!renewalToken) {
+          return yield* new CloudCliCredentialRefreshError({
+            cause: "Missing renewal token for UC San Diego session.",
+            status: 401,
+          });
+        }
+        const refreshed = yield* HttpClientRequest.post(
+          `${accountServiceUrl}/v1/session/refresh`,
+        ).pipe(
+          HttpClientRequest.bearerToken(renewalToken),
+          httpClient.pipe(HttpClient.filterStatusOk).execute,
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(UcsdLoginTokenResponse)),
+          Effect.timeout(OAUTH_REQUEST_TIMEOUT),
+        );
+        sessionAccessToken = refreshed.accessToken;
+        sessionExpiresAtEpochMs = refreshed.expiresAt * 1_000;
+        renewalToken = refreshed.renewalToken ?? renewalToken;
+      }
+      const { token: minted } = yield* exchangeUcsdRelayToken({
+        accountServiceUrl,
+        sessionAccessToken,
+        sessionExpiresAtEpochMs,
+        renewalToken,
+        fallbackIdentity: token.identity,
+      });
+      return minted;
+    }
     const metadata = yield* cloudCliOAuthConfig;
     const { token: refreshed } = yield* exchangeToken(metadata, {
       grant_type: "refresh_token",
@@ -511,6 +714,29 @@ export const make = Effect.gen(function* () {
   });
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
+    if (resolveCloudAuthMode() === "ucsd") {
+      const accountServiceUrl = resolveAccountServiceOriginFromEnv();
+      if (!accountServiceUrl) {
+        return yield* new CloudCliAuthorizationError({
+          cause: "UC San Diego account service URL is not configured.",
+        });
+      }
+      const { token } = yield* ucsdAccountLoginFlow(accountServiceUrl, (prompt) =>
+        Effect.gen(function* () {
+          const minutes = Math.max(1, Math.round(Duration.toMinutes(prompt.expiresIn)));
+          yield* Console.log(
+            [
+              "Sign in with UC San Diego to authorize TritonAI Connect:",
+              `  ${prompt.verificationUri}`,
+              ...(prompt.userCode ? [`Code: ${prompt.userCode}`] : []),
+              `Waiting for sign-in confirmation. Expires in ${minutes} min. Ctrl+C cancels.`,
+            ].join("\n"),
+          );
+          yield* externalLauncher.launchBrowser(prompt.verificationUri).pipe(Effect.ignore);
+        }),
+      );
+      return { _tag: "Authorized", token } as const;
+    }
     const metadata = yield* cloudCliOAuthConfig;
     const hostedAppUrl = yield* hostedAppUrlConfig;
     const { verifier, challenge, state } = yield* makePkceRequest;
@@ -579,6 +805,11 @@ export const make = Effect.gen(function* () {
   const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* () {
     const token = yield* read();
     if (Option.isNone(token)) return token;
+    const tokenProvider = token.value.provider ?? "clerk";
+    const activeMode = resolveCloudAuthMode();
+    if (activeMode && tokenProvider !== activeMode) {
+      return Option.none<PersistedToken>();
+    }
     const now = yield* Clock.currentTimeMillis;
     if (token.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS > now) {
       return token;
