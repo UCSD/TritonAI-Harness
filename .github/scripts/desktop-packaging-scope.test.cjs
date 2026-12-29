@@ -39,3 +39,29 @@ test("native packaging runs for transitive inputs and unknown diffs, and skips u
     true,
   );
 });
+
+test("a pull request skips native packaging for source Preflight covers, a push to main does not", () => {
+  const refs = { base: "a".repeat(40), head: "b".repeat(40) };
+  const paths = [
+    "apps/web/src/new-route.tsx",
+    "apps/server/src/new-chunk.ts",
+    "packages/shared/src/native.ts",
+    "apps/desktop/src/main.test.ts",
+  ];
+  const needs = (pullRequest, ...extra) =>
+    needsDesktopPackaging({ ...refs, pullRequest }, () => [...paths, ...extra]);
+  assert.equal(needs(true), false);
+  assert.equal(needs(false), true);
+  for (const path of [
+    "apps/desktop/src/main.ts",
+    "apps/server/package.json",
+    "apps/server/scripts/cli.ts",
+    "apps/server/src/integrations/productionBuiltins.ts",
+    "apps/server/src/mcp/IntegrationTools.ts",
+    "apps/web/vite.config.ts",
+    "packages/contracts/src/integrationManifest.ts",
+    "packages/shared/src/pluginHostRuntime.ts",
+  ]) {
+    assert.equal(needs(true, path), true, path);
+  }
+});
