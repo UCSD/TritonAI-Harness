@@ -1,9 +1,11 @@
 const fs = require("node:fs");
 const { readChangedPaths } = require("./windows-test-scope.cjs");
 
-// Web source builds to the same files on every platform, and Preflight builds it and opens
-// it in the desktop app. Test files are never packaged. Pushes to main still package both.
-const COVERED_BY_PREFLIGHT = /^apps\/web\/src\/|\.test\.tsx?$/;
+// Preflight builds web, server and shared source and opens it in the desktop app, and test files
+// are never packaged. Preflight has no managed plugins, so code that loads them still packages.
+// Pushes to main package all of it.
+const COVERED_BY_PREFLIGHT =
+  /^(apps\/(server|web)|packages\/[^/]+)\/src\/(?!integrations\/|plugin)|\.test\.tsx?$/;
 
 function affectsDesktopPackaging(path) {
   return (
