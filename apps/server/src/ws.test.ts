@@ -178,7 +178,6 @@ import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
-import * as TeamStorage from "./teams/TeamStorageService.ts";
 import * as TeamProjects from "./teams/TeamProjectService.ts";
 import { noTeamMirrorHost } from "./memory/sync/teamMirror.ts";
 import { noTeamDailyHost } from "./memory/teamDailySource.ts";
@@ -863,7 +862,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(Ideas.Ideas)({}),
   Layer.mock(Help.Help)({}),
   Layer.mock(MemorySync.MemorySync)({ teams: noTeamMirrorHost }),
-  Layer.mock(TeamStorage.TeamStorageService)({}),
   Layer.mock(TeamProjects.TeamProjectService)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),

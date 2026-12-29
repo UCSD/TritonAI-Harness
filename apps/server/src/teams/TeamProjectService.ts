@@ -20,6 +20,7 @@ import {
   type TeamCommand,
   teamNoteHeader,
   TeamStorage,
+  type TeamStorageCommand,
   type TeamStorageStatus,
   TeamsError,
   type TeamsResult,
@@ -183,6 +184,11 @@ export class TeamProjectService extends Context.Service<
       sessionId: string,
       command: TeamCommand,
     ) => Effect.Effect<TeamsResult, TeamsError>;
+    /** A shared storage command. Connecting Microsoft also shares the daily work that waited for it. */
+    readonly executeStorage: (
+      sessionId: string,
+      command: TeamStorageCommand,
+    ) => Effect.Effect<TeamStorageStatus, TeamsError>;
     readonly execute: (
       sessionId: string,
       command: TeamProjectCommand,
@@ -308,8 +314,38 @@ export const make = Effect.gen(function* () {
         result.push({ ...link, sharingSince: link.sharingSince ?? link.linkedAt });
     return result;
   });
+  /**
+   * Starts sharing with these teams over, at `since` or when the links are next used to share. Work
+   * done while the account was out of a team is never shared, as if the project were linked again.
+   */
+  const restartSharing = Effect.fn("TeamProjectService.restartSharing")(function* (
+    teamIds: readonly string[],
+    since?: string,
+  ) {
+    yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const links = yield* readLinks;
+        const restarted = (link: Link) =>
+          teamIds.includes(link.teamId) && link.sharingSince !== since;
+        if (!links.some(restarted)) return;
+        yield* writeLinks(
+          links.map((link) => {
+            if (!restarted(link)) return link;
+            const { sharingSince: _sharingSince, ...kept } = link;
+            return since === undefined ? kept : { ...kept, sharingSince: since };
+          }),
+        );
+      }),
+    );
+  });
   yield* daily.attach(
-    makeTeamDailySource({ account, storage, memoryAccount: readMemoryAccount, links: dailyLinks }),
+    makeTeamDailySource({
+      account,
+      storage,
+      memoryAccount: readMemoryAccount,
+      links: dailyLinks,
+      accessLost: (teamIds) => restartSharing(teamIds).pipe(Effect.ignore),
+    }),
   );
   const readEnabled = secrets.get(ENABLED_SECRET_NAME).pipe(
     Effect.flatMap((value) =>
@@ -367,6 +403,18 @@ export const make = Effect.gen(function* () {
         .filter((team) => team.state === "archived")
         .map((team) => team.id),
     );
+    // Only the account whose work is shared here restarts it; another session's teams don't matter.
+    if ((yield* readMemoryAccount)?.sessionId === sessionId) {
+      if (command.action === "list") {
+        const member = new Set(result.teams.map((team) => team.id));
+        const links = yield* readLinks;
+        yield* restartSharing(
+          links.map((link) => link.teamId).filter((teamId) => !member.has(teamId)),
+        );
+      }
+      if ((command.action === "accept" || command.action === "accept-pending") && result.team)
+        yield* restartSharing([result.team.id], DateTime.formatIso(yield* DateTime.now));
+    }
     return result;
   });
   const archived = () => new TeamsError({ code: "not_found", message: "This team was archived." });
@@ -1446,6 +1494,18 @@ export const make = Effect.gen(function* () {
       ? { ...prepared, teamReferences: references.map((entry) => entry.id) }
       : prepared;
   });
+  const executeStorage = Effect.fn("TeamProjectService.executeStorage")(function* (
+    sessionId: string,
+    command: TeamStorageCommand,
+  ) {
+    const status = yield* storage.execute(sessionId, command);
+    if (
+      (command.action === "connect" || command.action === "poll") &&
+      status.status === "connected"
+    )
+      yield* daily.run.pipe(Effect.forkDetach);
+    return status;
+  });
   const signOutAccount = Effect.fn("TeamProjectService.signOutAccount")(function* (
     sessionId: string,
   ) {
@@ -1509,6 +1569,7 @@ export const make = Effect.gen(function* () {
   );
   return TeamProjectService.of({
     teams,
+    executeStorage,
     execute,
     authorizeOutgoingCommand,
     prepareOutgoingCommand,

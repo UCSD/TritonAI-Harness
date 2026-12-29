@@ -254,6 +254,31 @@ describe("Daily team memory writes", () => {
     }),
   );
 
+  it.effect.each(["a pass", "the Teams page", "neither"] as const)(
+    "never shares work done while out of the team, when %s saw it end",
+    (seen) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-10-01T09:00:00.000Z"));
+        const team = yield* linked;
+        const since = Effect.map(team.source.account([teamA]), (account) =>
+          account.kind === "signed-in" ? account.workspaces[0]?.projects : null,
+        );
+        delete team.f.roles[teamA]!.alice;
+        yield* TestClock.setTime(Date.parse("2026-10-02T09:00:00.000Z"));
+        if (seen === "a pass") expect(yield* since).toEqual([]);
+        if (seen === "the Teams page") yield* team.service.teams("s", { action: "list" });
+        yield* TestClock.setTime(Date.parse("2026-10-05T09:00:00.000Z"));
+        if (seen === "neither")
+          yield* team.service.teams("s", { action: "accept-pending", invitationId: teamA });
+        // The invitation may have been accepted on another computer.
+        else team.f.roles[teamA]!.alice = "member";
+        expect(yield* since).toEqual([{ projectId, sharingSince: "2026-10-05T09:00:00.000Z" }]);
+        yield* TestClock.setTime(Date.parse("2026-10-06T09:00:00.000Z"));
+        yield* team.service.teams("s", { action: "list" });
+        expect(yield* since).toEqual([{ projectId, sharingSince: "2026-10-05T09:00:00.000Z" }]);
+      }),
+  );
+
   it.effect("shares nothing while the Teams account's session belongs to someone else", () =>
     Effect.gen(function* () {
       const team = yield* linked;

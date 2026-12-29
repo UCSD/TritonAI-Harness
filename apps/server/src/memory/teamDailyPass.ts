@@ -907,7 +907,8 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
     for (const workspace of account.workspaces) {
       const teamId = workspace.teamId;
       if (workspace.access === "lost") {
-        delete state.teams[teamId];
+        // The record stays, unused, so this account can still update and withdraw its own files if
+        // it joins the team again.
         statuses.delete(teamId);
         continue;
       }
@@ -954,7 +955,6 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       // A thread chosen as Don't share, or Memory turned off, mid-pass: render again.
       if (outcome === "retry") outcome = yield* publishTeam(attached, state, team, workspace);
       if (outcome === "lost") {
-        delete state.teams[teamId];
         statuses.delete(teamId);
       } else if (outcome === "done" && !held) {
         // Memory may have been turned off while this pass ran.

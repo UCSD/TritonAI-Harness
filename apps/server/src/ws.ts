@@ -1,4 +1,3 @@
-import * as TeamStorage from "./teams/TeamStorageService.ts";
 import * as TeamProject from "./teams/TeamProjectService.ts";
 import { credentialManagerSubmission } from "./orchestration-v2/CredentialProvenance.ts";
 import { commandFeatureUsage } from "./telemetry/FeatureUsage.ts";
@@ -1587,7 +1586,6 @@ type WsRpcServices =
   | ResourceTelemetry.ResourceTelemetry
   | RelayClient.RelayClient
   | Account.AccountService
-  | TeamStorage.TeamStorageService
   | TeamProject.TeamProjectService
   | MemorySync.MemorySync
   | Ideas.Ideas
@@ -2329,7 +2327,6 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
-      const teamStorage = Context.get(requestServices, TeamStorage.TeamStorageService);
       const teamProject = Context.get(requestServices, TeamProject.TeamProjectService);
       const account = Context.get(requestServices, Account.AccountService);
       const memorySync = Context.get(requestServices, MemorySync.MemorySync);
@@ -4135,7 +4132,8 @@ export const layerWsRpc = (
           ),
 
         [WS_METHODS.serverGetTritonAiUsage]: (_input) => fetchTritonAiUsage(),
-        [WS_METHODS.serverTeamStorage]: (input) => teamStorage.execute(currentSessionId, input),
+        [WS_METHODS.serverTeamStorage]: (input) =>
+          teamProject.executeStorage(currentSessionId, input),
         [WS_METHODS.serverTeamProjects]: (input) => teamProject.execute(currentSessionId, input),
         [WS_METHODS.serverTeams]: (input) => teamProject.teams(currentSessionId, input),
         [WS_METHODS.serverGetAccountStatus]: (_input) => account.getStatus(currentSessionId),
@@ -4252,7 +4250,6 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const sql = yield* SqlClient.SqlClient;
     const account = yield* Account.AccountService;
-    const teamStorage = yield* TeamStorage.TeamStorageService;
     const teamProject = yield* TeamProject.TeamProjectService;
     return HttpRouter.add(
       "GET",
@@ -4344,7 +4341,6 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(Account.AccountService, account),
-                  Layer.succeed(TeamStorage.TeamStorageService, teamStorage),
                   Layer.succeed(TeamProject.TeamProjectService, teamProject),
                 ),
               ),

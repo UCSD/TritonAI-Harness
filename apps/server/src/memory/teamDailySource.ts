@@ -11,7 +11,7 @@ export interface TeamDailyWorkspace {
   readonly teamName: string;
   /**
    * `ready`: the author can write to the team now. `held`: access couldn't be confirmed, so keep
-   * everything and try later. `lost`: access ended, so stop and forget the team's record here.
+   * everything and try later. `lost`: access ended, so stop; the team's record waits, unused.
    */
   readonly access: "ready" | "held" | "lost";
   readonly message?: string;

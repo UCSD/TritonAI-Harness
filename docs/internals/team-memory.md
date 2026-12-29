@@ -24,8 +24,10 @@ environment (which local projects are linked). The rules below hold across all o
 - The local record keeps the text last published for each thread. Unlinking a project keeps
   published text and never adds to it; choosing Don't share removes it. Unpublished text from a
   thread that no longer qualifies is dropped for good, even if the thread qualifies again.
-- When access ends, the record is cleared and published files stay with the team. Signing out keeps
-  the record unused until the same account returns; another account never reads or writes with it.
+- When access ends, published files stay with the team. The record waits, unused, until the same
+  account returns, as it does after signing out; another account never reads or writes with it.
+- Sharing starts over when access returns, as if the project were linked again. Work done while the
+  account was out of the team is never shared.
 - A new file is reserved empty and memory is written only with `If-Match`. Otherwise a write whose
   answer was lost could recreate a file that was removed.
 

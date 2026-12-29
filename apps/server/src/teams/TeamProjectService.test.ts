@@ -1118,6 +1118,28 @@ describe("Team skills turned on for a project", () => {
     }),
   );
 
+  it.effect("shares waiting daily work as soon as Microsoft connects", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const { service } = yield* f.make;
+      const flow = yield* service.executeStorage("s", { action: "connect", teamId: teamA });
+      yield* Effect.yieldNow;
+      expect(flow.status).toBe("pending");
+      expect(f.daily.runs).toBe(0);
+      const connected = yield* service.executeStorage("s", {
+        action: "poll",
+        teamId: teamA,
+        flowId: flow.flowId!,
+      });
+      yield* Effect.yieldNow;
+      expect(connected.status).toBe("connected");
+      expect(f.daily.runs).toBe(1);
+      yield* service.executeStorage("s", { action: "status", teamId: teamA });
+      yield* Effect.yieldNow;
+      expect(f.daily.runs).toBe(1);
+    }),
+  );
+
   it.effect("archiving a team unlinks its projects and turns its skills off for everyone", () =>
     Effect.gen(function* () {
       const { f, service, connect, enable, enabled, sent } = yield* linked;

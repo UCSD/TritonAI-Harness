@@ -213,7 +213,8 @@ share this thread** still removes your earlier work from the team's files.
 Unlinking a project stops sharing its work. What was already shared stays with
 the team, and anything not yet shared is dropped. Leaving or being removed from
 a team stops sharing too; your earlier daily files stay with the team, as all
-team files do. Owners and members can change or delete any file in the team,
+team files do. If you join again, sharing in your linked projects starts over
+from then, and work you did while you were away isn't shared. Owners and members can change or delete any file in the team,
 including daily files: Harness only writes its own, but the shared folder trusts
 every member. If someone changes one of your daily files in SharePoint, Harness leaves that
 day as it is, doesn't overwrite or remove the change, and says so, including

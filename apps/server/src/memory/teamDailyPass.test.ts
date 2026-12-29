@@ -1001,31 +1001,41 @@ it.layer(NodeServices.layer)("team daily memory", (it) => {
       }),
   );
 
-  it.effect("stops for a team whose access ended without removing its files, and forgets it", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({});
-      yield* Effect.gen(function* () {
-        yield* TestClock.setTime(new Date(2026, 9, 10, 20).getTime());
-        yield* seedWorld;
-        yield* say("t-a1", "team owned", at(10, 12));
-        const teams = fakeTeams();
-        teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
-        const pass = yield* makePass(harness.baseDir);
-        yield* pass.attach(teams.source);
-        yield* pass.run;
-        const writes = teams.writes.length;
+  it.effect(
+    "stops for a team whose access ended, and catches up on withdrawals if it returns",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({});
+        yield* Effect.gen(function* () {
+          yield* TestClock.setTime(new Date(2026, 9, 10, 20).getTime());
+          yield* seedWorld;
+          yield* say("t-a1", "team owned", at(10, 12));
+          const teams = fakeTeams();
+          teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
+          const pass = yield* makePass(harness.baseDir);
+          yield* pass.attach(teams.source);
+          yield* pass.run;
+          const writes = teams.writes.length;
 
-        teams.setWorkspaces([teams.workspace(TEAM_A, [], "lost")]);
-        yield* setSharing("t-a1", false);
-        yield* pass.run;
-        assert.strictEqual(teams.writes.length, writes);
-        assert.strictEqual(teams.teamFiles(TEAM_A).length, 1);
-        // Access coming back starts from an empty record: nothing old is rewritten.
-        teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
-        yield* pass.run;
-        assert.strictEqual(teams.writes.length, writes);
-      }).pipe(Effect.provide(harness.layer));
-    }),
+          teams.setWorkspaces([teams.workspace(TEAM_A, [], "lost")]);
+          yield* setSharing("t-a1", false);
+          yield* pass.run;
+          assert.strictEqual(teams.writes.length, writes);
+          assert.strictEqual(teams.teamFiles(TEAM_A).length, 1);
+          // Access coming back shares only work since then, in the file this device already wrote,
+          // and takes out the thread withdrawn in the meantime.
+          yield* say("t-a1-other", "while away", at(10, 20));
+          yield* say("t-a1-other", "back again", at(10, 22));
+          yield* TestClock.setTime(new Date(2026, 9, 11, 1).getTime());
+          teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(10, 21)]])]);
+          yield* pass.run;
+          assert.strictEqual(teams.teamFiles(TEAM_A).length, 1);
+          const text = teams.file(TEAM_A, dayOf(10), yield* deviceIdOf(harness.baseDir))!;
+          assert.include(text, "back again");
+          assert.notInclude(text, "while away");
+          assert.notInclude(text, "team owned");
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 
   it.effect(

@@ -44,6 +44,8 @@ export const makeTeamDailySource = (input: {
   readonly memoryAccount: Effect.Effect<TeamMemoryAccount | null, TeamsError>;
   /** This environment's links whose projects still exist, each with when it began sharing. */
   readonly links: Effect.Effect<ReadonlyArray<TeamDailyLink>, TeamsError>;
+  /** Told of linked teams the account is no longer in, so sharing starts over if it returns. */
+  readonly accessLost: (teamIds: ReadonlyArray<string>) => Effect.Effect<void>;
 }): TeamDailySource => {
   const { account, storage } = input;
   const unavailable = (message: string) =>
@@ -151,6 +153,9 @@ export const makeTeamDailySource = (input: {
           })),
       });
     }
+    yield* input.accessLost(
+      workspaces.filter((team) => team.access === "lost").map((team) => team.teamId),
+    );
     return {
       kind: "signed-in",
       author: identityOf(session.profile),

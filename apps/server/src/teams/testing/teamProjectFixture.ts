@@ -139,7 +139,14 @@ export function teamProjectFixture() {
             team: null,
             invitationCode: null,
           });
-        const teamId = "teamId" in command ? command.teamId : "";
+        // An invitation here has its team's id.
+        const teamId =
+          "teamId" in command
+            ? command.teamId
+            : command.action === "accept-pending"
+              ? command.invitationId
+              : "";
+        if (command.action === "accept-pending") (roles[teamId] ??= {})[subject] ??= "member";
         const role = signedIn ? roles[teamId]?.[subject] : undefined;
         if (!role)
           return Effect.fail(new TeamsError({ code: "not_found", message: "Team unavailable" }));
