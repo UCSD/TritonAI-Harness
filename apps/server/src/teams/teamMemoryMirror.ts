@@ -643,12 +643,19 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
 
   return {
     /** The caller's copies: kept, stopped, and detached. */
-    list: (profile: { issuer: string; subject: string }) =>
-      reconcile.pipe(
-        Effect.ignore,
-        Effect.andThen(recheckMicrosoft(identityOf(profile)).pipe(Effect.ignore)),
-        Effect.andThen(listFor(identityOf(profile))),
-      ),
+    list: Effect.fn("teamMemoryMirror.listCopies")(function* (profile: {
+      issuer: string;
+      subject: string;
+    }) {
+      const kept = (mirrors: readonly Mirror[]) => mirrors.filter((mirror) => !mirror.detached);
+      const before = kept(yield* read);
+      yield* reconcile.pipe(Effect.ignore);
+      const after = new Set(kept(yield* read).map((mirror) => mirror.teamId));
+      // The answer says a detached copy was removed, so its files go first.
+      if (before.some((mirror) => !after.has(mirror.teamId))) yield* host.prune;
+      yield* recheckMicrosoft(identityOf(profile)).pipe(Effect.ignore);
+      return yield* listFor(identityOf(profile));
+    }),
     /** Keeps a stopped copy of a team the caller belongs to again. */
     enable: Effect.fn("teamMemoryMirror.enable")(function* (
       profile: { issuer: string; subject: string },

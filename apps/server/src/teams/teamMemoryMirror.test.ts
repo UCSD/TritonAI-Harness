@@ -378,6 +378,20 @@ describe("Local team copies", () => {
     }),
   );
 
+  it.effect("removes the files before the Teams page says a copy was removed", () =>
+    Effect.gen(function* () {
+      const team = yield* memberOfTeam;
+      const prunes = team.f.mirror.prunes;
+      expect(yield* team.mirrors).toEqual([expect.objectContaining({ state: "mirrored" })]);
+      expect(team.f.mirror.prunes).toBe(prunes);
+      delete team.f.roles[teamA]!.alice;
+      expect(yield* team.mirrors).toEqual([expect.objectContaining({ state: "detached" })]);
+      expect(team.f.mirror.prunes).toBe(prunes + 1);
+      yield* team.mirrors;
+      expect(team.f.mirror.prunes).toBe(prunes + 1);
+    }),
+  );
+
   it.effect("removes copies read through a session when it signs out", () =>
     Effect.gen(function* () {
       const team = yield* memberOfTeam;
