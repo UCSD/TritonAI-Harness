@@ -112,7 +112,8 @@ const Me = Schema.Struct({
   id: Schema.String,
   userPrincipalName: Schema.optionalKey(Schema.NullOr(Schema.String)),
   mail: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  userType: Schema.optionalKey(Schema.String),
+  // Null on accounts older than the property.
+  userType: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 const decodeMe = Schema.decodeUnknownEffect(Me);
 
@@ -313,7 +314,7 @@ export const make = Effect.fn("microsoftSignIn.make")(function* (
       !config ||
       config.tenantId.toLowerCase() !== required.tenantId.toLowerCase() ||
       !me ||
-      me.userType !== "Member" ||
+      (me.userType !== "Member" && me.userType !== null) ||
       (me.userPrincipalName?.toLowerCase() !== required.email.toLowerCase() &&
         me.mail?.toLowerCase() !== required.email.toLowerCase()) ||
       (priorAccountId && me.id !== priorAccountId)

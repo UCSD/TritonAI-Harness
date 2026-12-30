@@ -16,7 +16,7 @@ function fixture() {
   const reads: string[] = [];
   let email = "alice@ucsd.edu";
   let oid = "alice-object";
-  let userType = "Member";
+  let userType: string | null = "Member";
   let identityStatus = 200;
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
@@ -68,10 +68,10 @@ function fixture() {
     setIdentityStatus: (status: number) => {
       identityStatus = status;
     },
-    setIdentity: (next: { email?: string; oid?: string; userType?: string }) => {
+    setIdentity: (next: { email?: string; oid?: string; userType?: string | null }) => {
       email = next.email ?? email;
       oid = next.oid ?? oid;
-      userType = next.userType ?? userType;
+      userType = next.userType === undefined ? userType : next.userType;
     },
     connect: (secretName = "team-alice") =>
       make(oauth, {
@@ -102,6 +102,17 @@ describe("account-bound team Microsoft connection", () => {
       expect(yield* second.account).toBeNull();
       expect((yield* Effect.flip(second.accessToken))._tag).toBe("MemorySyncSignInRequired");
       expect(yield* first.accessToken).toBe("graph-token");
+    }),
+  );
+  it.effect("connects an account whose type Microsoft leaves empty", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      f.setIdentity({ userType: null });
+      const connection = yield* f.connect();
+      const flow = yield* connection.start(Effect.void);
+      if (flow.kind !== "device_code") throw new Error("Expected device-code sign-in");
+      expect((yield* connection.pollDeviceCode(flow.flowId, Effect.void)).state).toBe("connected");
+      expect(yield* connection.account).toMatchObject({ account: "alice@ucsd.edu" });
     }),
   );
   it.effect("rejects a wrong Microsoft account and a guest before saving credentials", () =>
