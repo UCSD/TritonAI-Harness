@@ -531,7 +531,11 @@ function ContextPicker({
           skillFiles || (current && teamNoteHeader(current.text).files)
             ? await run({ action: "skill-read", projectId, path: note.path })
             : null;
-        setSkillFiles(again && !("error" in again) ? again.skillFiles : undefined);
+        const reread = again && !("error" in again) ? again : null;
+        // Scripts are shown only with the instructions they came with.
+        if (again && (!current || reread?.storage?.document?.text !== current.text))
+          return setNotice("This skill is still changing. Try again in a moment.");
+        setSkillFiles(reread?.skillFiles);
         if (current) setNote(current);
         setIssued(reference);
         setChanged(true);

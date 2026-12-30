@@ -48,6 +48,7 @@ function fixture() {
   let beforeWrite = () => {};
   let beforeFolderCreate = (_name: string) => {};
   let hideSuccessfulWrite = false;
+  let refusedDelete: RegExp | null = null;
   const etag = (item: Item) => `"${item.id}-${item.version}"`;
   const metadata = (item: Item) => ({
     id: item.id,
@@ -125,6 +126,7 @@ function fixture() {
       if (request.method === "GET") return target ? response(200, metadata(target)) : response(404);
       if (request.method === "DELETE") {
         if (!target) return response(404);
+        if (refusedDelete?.test(target.name)) return response(423);
         if (stale) return response(412);
         items.delete(target.id);
         return response(204);
@@ -215,6 +217,9 @@ function fixture() {
     },
     beforeFolderCreate: (hook: (name: string) => void) => {
       beforeFolderCreate = hook;
+    },
+    refuseDelete: (names: RegExp | null) => {
+      refusedDelete = names;
     },
     hideWrite: (next: boolean) => {
       hideSuccessfulWrite = next;
@@ -504,7 +509,13 @@ describe("private team document transport", () => {
         "invalid_request",
       );
 
-      yield* f.execute({ action: "delete-file", teamId, path, etag: document!.etag });
+      const remove = { action: "delete-file", teamId, path, etag: document!.etag } as const;
+      // Files that can't be removed keep the document listed, so removing it can be tried again.
+      f.refuseDelete(/\.json$/u);
+      expect(yield* code(remove)).toBe("unavailable");
+      expect(names()).toHaveLength(2);
+      f.refuseDelete(null);
+      yield* f.execute(remove);
       expect(names()).toEqual([]);
     }),
   );

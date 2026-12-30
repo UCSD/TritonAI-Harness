@@ -2,10 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import { teamNoteHeader, TeamsError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import {
+  deviceId,
   identityOf,
   otherProject,
   projectId,
+  recordId,
   teamA,
+  teamB,
   teamProjectFixture as fixture,
 } from "./testing/teamProjectFixture.ts";
 import { patchOf, versionOf } from "./teamSharedSkills.ts";
@@ -47,6 +50,7 @@ const sharing = Effect.gen(function* () {
       const result = yield* service.execute("s", {
         action: "skill-share",
         projectId,
+        teamId: teamA,
         localPath,
         version: options.version ?? skill!.version,
         ...(options.replace ? { replace: true } : {}),
@@ -261,6 +265,67 @@ describe("Sharing your own skills with a team", () => {
     }),
   );
 
+  it.effect("sends no files beside a copy a teammate edited or removed", () =>
+    Effect.gen(function* () {
+      const { f, save, share, shared, pass, copy } = yield* sharing;
+      save("Run lookup.py.", { "lookup.py": "print(1)" });
+      const { path } = yield* share();
+      const bundles = () => [...f.contents.keys()].filter((key) => key.endsWith(".json"));
+      const first = bundles();
+      f.editInTeam(`rootA:${path}`, `${copy(path)}\n\nCite the award.`);
+      save("Run lookup.py.", { "lookup.py": "print(2)" });
+      yield* pass;
+      expect((yield* shared)[0]?.state).toBe("edited");
+      expect(bundles()).toEqual(first);
+
+      expect((yield* share({ replace: true })).state).toBe("current");
+      expect(bundles()).toHaveLength(1);
+      f.contents.delete(`rootA:${path}`);
+      save("Run lookup.py.", { "lookup.py": "print(3)" });
+      yield* pass;
+      expect(bundles()).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps sharing a skill it couldn't confirm was removed", () =>
+    Effect.gen(function* () {
+      const { f, service, share, shared, copy } = yield* sharing;
+      const { path } = yield* share();
+      const unshare = service.execute("s", { action: "skill-unshare", projectId, path });
+      f.interleave(Effect.sync(() => void delete f.roles[teamA]!.alice));
+      expect(yield* code(unshare)).toBe("not_found");
+      f.roles[teamA]!.alice = "member";
+      expect(copy(path)).toBeDefined();
+      expect((yield* shared)[0]?.path).toBe(path);
+      yield* unshare;
+      expect(copy(path)).toBeUndefined();
+    }),
+  );
+
+  it.effect("shares nothing with a team other than the one the user was shown", () =>
+    Effect.gen(function* () {
+      const { f, service, share } = yield* sharing;
+      f.roles[teamB]!.alice = "member";
+      yield* service.execute("s", { action: "unbind", teamId: teamA, projectId });
+      yield* service.execute("s", { action: "bind", teamId: teamB, projectId });
+      expect(yield* code(share())).toBe("conflict");
+      expect(
+        yield* code(
+          service.execute("s", {
+            action: "memory-publish",
+            projectId,
+            teamId: teamA,
+            recordId,
+            deviceId,
+            title: "T",
+            text: "For Team A",
+          }),
+        ),
+      ).toBe("conflict");
+      expect(f.writes).toHaveLength(0);
+    }),
+  );
+
   it.effect("stops when unshared, unlinked, removed by the team, or no longer a member", () =>
     Effect.gen(function* () {
       const { f, service, save, local, share, shared, pass, copy } = yield* sharing;
@@ -358,6 +423,7 @@ describe("Sharing your own skills with a team", () => {
       const other = (path: string) => ({
         action: "skill-share" as const,
         projectId,
+        teamId: teamA,
         localPath: path,
         version: versionOf("x"),
       });

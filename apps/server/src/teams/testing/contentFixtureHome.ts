@@ -65,6 +65,19 @@ const within = (child: string, parent: string) => {
   return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
 };
 
+/** Where a path really is, following links in the part of it that exists. */
+const realPathOf = (path: string): string => {
+  const resolved = NodePath.resolve(path);
+  try {
+    return NodeFS.realpathSync(resolved);
+  } catch {
+    const parent = NodePath.dirname(resolved);
+    return parent === resolved
+      ? resolved
+      : NodePath.join(realPathOf(parent), NodePath.basename(resolved));
+  }
+};
+
 /**
  * Returns why `home` may not be used, or null. Accepts only an absolute path that is missing, an
  * empty directory, or a home this fixture created, outside every real state and source location.
@@ -74,9 +87,13 @@ export function fixtureHomeProblem(
   options: { readonly userHome?: string; readonly sourceRoot: string },
 ): string | null {
   if (!NodePath.isAbsolute(home)) return "--home-dir must be an absolute path.";
-  const resolved = NodePath.resolve(home);
+  const requested = NodePath.resolve(home);
+  const resolved = NodePath.join(
+    realPathOf(NodePath.dirname(requested)),
+    NodePath.basename(requested),
+  );
   // HOME is deliberately replaced in the server child; protect the actual user's state there too.
-  const userHome = NodePath.resolve(options.userHome ?? NodeOS.userInfo().homedir);
+  const userHome = realPathOf(options.userHome ?? NodeOS.userInfo().homedir);
   if (within(userHome, resolved)) return "--home-dir must not contain your home directory.";
   for (const protectedDir of [
     ".t3",
@@ -92,7 +109,7 @@ export function fixtureHomeProblem(
   ])
     if (within(resolved, NodePath.join(userHome, protectedDir)))
       return `--home-dir must not be inside ~/${protectedDir}.`;
-  if (within(resolved, NodePath.resolve(options.sourceRoot)))
+  if (within(resolved, realPathOf(options.sourceRoot)))
     return "--home-dir must be outside the Harness source checkout.";
   let stat: NodeFS.Stats;
   try {
@@ -247,7 +264,7 @@ export function fixtureServerEnvironment(
   for (const [name, value] of Object.entries(inherited)) {
     if (
       /TOKEN|SECRET|KEY|PASSWORD|CREDENTIAL|COOKIE|SESSION|AUTH/iu.test(name) ||
-      /^(AWS|AZURE|OPENAI|ANTHROPIC|CODEX|CLAUDE|CURSOR|GROK|XAI|OPENCODE|GEMINI|GOOGLE|TRITONAI|T3CODE|T3|VITE|UCSD|ACCOUNT|NPM_CONFIG|ELECTRON)_/iu.test(
+      /^(AWS|AZURE|OPENAI|ANTHROPIC|CODEX|CLAUDE|CURSOR|GROK|XAI|OPENCODE|GEMINI|GOOGLE|TRITONAI|T3CODE|T3|VITE|UCSD|ACCOUNT|NPM_CONFIG|ELECTRON|GIT_CONFIG)_/iu.test(
         name,
       ) ||
       ["HOME", "PATH", "HOST", "PORT", "SSH_AUTH_SOCK"].includes(name)

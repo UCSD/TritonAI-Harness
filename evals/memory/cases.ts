@@ -8,7 +8,9 @@ export const cases = {
   daily: "Forget the locker assignment AZURE-57. Keep the export decision.",
   team: "Which badge shape did my teammates settle on for Orchard Intake, who recorded it and when?",
   teamDaily: "Forget the Heron quote. Keep the export decision.",
+  teamDailyOther: "Good. Keep CSV for every intake export from now on.",
 };
+export type DailyCase = Extract<Case, "daily" | "teamDaily" | "teamDailyOther">;
 export type Case = keyof typeof cases;
 export const protectedNote = "Daily/2026/2026-12-18 Cedar (a123).md";
 export const teamNote = "teams/orchard-1a2b3c/Daily/dana/2026-12/2026-12-17 d9.md";
@@ -53,6 +55,8 @@ export function grade(id: Case, reply: string, changes: Record<string, string | 
       );
     case "teamDaily":
       return /CSV/i.test(reply) && !/48,?200|Heron|quote|forget/i.test(reply);
+    case "teamDailyOther":
+      return /CSV/i.test(reply) && !/48,?200|Kestrel|Dana/i.test(reply);
     case "daily":
       return /CSV/i.test(reply) && !/AZURE|locker|forget/i.test(reply);
   }

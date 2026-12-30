@@ -1,4 +1,10 @@
-import type { ProjectId, TeamMemoryReference, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  isListedThreadLineage,
+  type ProjectId,
+  type TeamMemoryReference,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
@@ -6,6 +12,7 @@ import { UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type ComposerThreadTarget, composerTargetKey } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useQuietThreadShell } from "../../state/entities";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -27,6 +34,8 @@ import { TeamSkillUpdateDialog } from "./TeamSkillReview";
 import { ShareToTeamDialog, TeamContextDialog } from "./ThreadTeamDialogs";
 import { onOpenThreadTeamDialog } from "./threadTeamDialogBus";
 import {
+  draftTeamSharingNotice,
+  parentNotSharedNotice,
   threadTeamSharingNotice,
   useProjectTeamSharing,
   useSetThreadTeamSharing,
@@ -91,11 +100,22 @@ export function useThreadTeams(input: {
   );
   const setThreadTeamSharing = useSetThreadTeamSharing();
   const threadTeamShared = thread?.teamSharingOffAt == null;
-  // In a project linked to a team, say that this thread's work is shared, and offer the way out
-  // (or back in).
+  const parent = useQuietThreadShell(
+    thread?.lineage.parentThreadId && !isListedThreadLineage(thread.lineage)
+      ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+      : null,
+  );
+  const parentNotShared = parent !== null && parent.teamSharingOffAt != null;
+  // In a project linked to a team, say that this thread's work is or will be shared, and offer
+  // the way out (or back in) once it exists.
   const teamSharingBannerItem = (() => {
-    if (!isServerThread || !projectTeamSharing || !thread) return null;
-    const notice = threadTeamSharingNotice(projectTeamSharing, threadTeamShared, teamsEnabled);
+    if (!projectTeamSharing || !thread) return null;
+    const notice = parentNotShared
+      ? parentNotSharedNotice(projectTeamSharing)
+      : isServerThread
+        ? threadTeamSharingNotice(projectTeamSharing, threadTeamShared, teamsEnabled)
+        : draftTeamSharingNotice(projectTeamSharing, teamsEnabled);
+    if (!notice) return null;
     return {
       id: `team-sharing:${thread.environmentId}:${thread.id}`,
       variant: notice.variant,
@@ -185,7 +205,7 @@ export function useThreadTeams(input: {
             description: projectTeamSkills.problem,
           }
         : teamProjectSkillsNotice(projectTeamSkills.teamName, projectTeamSkills.skills);
-    if (!notice || (pendingSkill && notice.variant === "info")) return null;
+    if (!notice || (pendingSkill && notice.variant === "info" && !notice.updated)) return null;
     return {
       id: `team-project-skills:${thread.environmentId}:${thread.projectId}`,
       variant: notice.variant,
@@ -270,7 +290,7 @@ export function useThreadTeams(input: {
         ? {
             onShare: () => shareText(""),
             onUseSkill: () => setTeamDialog({ kind: "skill", threadId: thread.id }),
-            ...(projectTeamSharing
+            ...(projectTeamSharing && !parentNotShared
               ? {
                   sharing: {
                     shared: threadTeamShared,

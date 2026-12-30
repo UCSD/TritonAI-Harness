@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { threadTeamSharingNotice } from "./useProjectTeamSharing";
+import { draftTeamSharingNotice, threadTeamSharingNotice } from "./useProjectTeamSharing";
 
 const sharing = {
   teamId: "11111111-2222-4333-8444-555555555555",
@@ -8,6 +8,13 @@ const sharing = {
   message: null,
   lastPublishedAt: null,
 };
+
+describe("draftTeamSharingNotice", () => {
+  it("says a new thread will be shared before its first message, unless Teams is off", () => {
+    expect(draftTeamSharingNotice(sharing)).toMatchObject({ title: "Will be shared with Alpha" });
+    expect(draftTeamSharingNotice(sharing, false)).toBeNull();
+  });
+});
 
 describe("threadTeamSharingNotice", () => {
   it("shows paused sharing while Teams is off and keeps the privacy opt-out available", () => {

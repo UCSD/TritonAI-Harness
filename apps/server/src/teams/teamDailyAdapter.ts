@@ -294,10 +294,15 @@ export const makeTeamDailySource = (input: {
         { storage: ready.folder },
       )
       .pipe(Effect.result);
-    if (read._tag === "Failure")
-      return read.failure.code === "not_found"
-        ? ({ kind: "missing" } satisfies TeamDailyInspection)
-        : ({ kind: "held", message: read.failure.message } satisfies TeamDailyInspection);
+    if (read._tag === "Failure") {
+      const held = (message: string) => ({ kind: "held", message }) satisfies TeamDailyInspection;
+      if (read.failure.code !== "not_found") return held(read.failure.message);
+      // Losing the team answers the same way, and says nothing about the file.
+      const still = yield* acting(request);
+      if (still.kind === "lost") return still;
+      if (still.kind !== "ready") return held(still.message);
+      return { kind: "missing" } satisfies TeamDailyInspection;
+    }
     const document = read.success.document;
     if (!document)
       return {

@@ -56,6 +56,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       expect(problem(`${sourceRoot}/.t3`)).toContain("source checkout");
       expect(problem(`${userHome}/Documents/new-fixture-home`)).toBeNull();
 
+      const linkedHome = tempDir();
+      NodeFS.mkdirSync(NodePath.join(linkedHome, ".t3"));
+      const alias = NodePath.join(tempDir(), "alias");
+      NodeFS.symlinkSync(NodePath.join(linkedHome, ".t3"), alias);
+      expect(
+        fixtureHomeProblem(NodePath.join(alias, "new", "home"), {
+          userHome: linkedHome,
+          sourceRoot,
+        }),
+      ).toContain("must not be inside ~/.t3");
+
       const used = tempDir();
       NodeFS.writeFileSync(NodePath.join(used, "state.sqlite"), "");
       expect(problem(used)).toContain("did not create");
@@ -121,6 +132,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           TRITONAI_HOME: `${userHome}/.t3`,
           AWS_PROFILE: "synthetic",
           GITHUB_TOKEN: "synthetic",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "user.name",
+          GIT_CONFIG_VALUE_0: "Synthetic",
           T3_SERVICE_LAUNCHER_CONTEXT: "synthetic",
         },
         "/synthetic/node/bin",

@@ -19,7 +19,11 @@ import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/h
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { MAX_CATCH_UP_DAYS, PARTIAL_INTERVAL_MS } from "../../memory/DailyMemory.ts";
-import { TeamMirrorHost, type TeamMirrorSource } from "../../memory/sync/teamMirror.ts";
+import {
+  noTeamMirrorHost,
+  TeamMirrorHost,
+  type TeamMirrorSource,
+} from "../../memory/sync/teamMirror.ts";
 import { teamDailyPath } from "../../memory/teamDaily.ts";
 import { makeTeamDailyPass } from "../../memory/teamDailyPass.ts";
 import { TeamDailyHost } from "../../memory/teamDailySource.ts";
@@ -142,9 +146,8 @@ describe("Daily team memory over the synthetic world", () => {
             Effect.provideService(
               TeamMirrorHost,
               TeamMirrorHost.of({
+                ...noTeamMirrorHost,
                 attach: (source) => Effect.sync(() => void (mirror = source)),
-                sync: Effect.void,
-                prune: Effect.void,
               }),
             ),
           );

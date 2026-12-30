@@ -93,10 +93,11 @@ const listSkillFiles = Effect.fn("ownProviderSkills.files")(function* (skillPath
       if (name.startsWith(".") || GENERATED.test(name)) continue;
       const at = path.join(folder.at, name);
       if (at === skillPath || (yield* isSymbolicLinkPath(fs, at))) continue;
-      if (++seen > MAX_ENTRIES || found.length > MAX_SKILL_FILES) return null;
+      if (++seen > MAX_ENTRIES) return null;
       const info = yield* fs.stat(at);
       if (info.type === "Directory") folders.push({ at, prefix: `${folder.prefix}${name}/` });
       else if (info.type === "File") found.push({ path: `${folder.prefix}${name}`, at, info });
+      if (found.length > MAX_SKILL_FILES) return null;
     }
   return found;
 });

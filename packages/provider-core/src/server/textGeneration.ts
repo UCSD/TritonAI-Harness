@@ -132,8 +132,6 @@ export interface DailyMemoryGenerationResult {
 }
 
 export interface TeamDailyMemoryGenerationInput {
-  /** Working directory for the generation process. Nothing in it is read. */
-  cwd: string;
   /** The local day being summarized, `YYYY-MM-DD`. */
   day: string;
   teamName: string;

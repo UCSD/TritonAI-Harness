@@ -326,7 +326,10 @@ export function addDraftTeamMemory(
   const current = liveEntries(useDraftTeamMemoryStore.getState().entries);
   const replacing = (existing: DraftTeamMemory) =>
     existing.id === entry.id ||
-    (draftKey(existing.thread) === key && header(existing.block) === header(entry.block));
+    // Edited text of another account's stays that account's, even beside the same note.
+    (draftKey(existing.thread) === key &&
+      existing.identity === entry.identity &&
+      header(existing.block) === header(entry.block));
   const previous = current.filter(
     (existing) => draftKey(existing.thread) === key && replacing(existing),
   );

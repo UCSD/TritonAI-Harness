@@ -54,12 +54,15 @@ function SharedFiles({ files, all }: { files: TeamLocalSkill["files"]; all: bool
 export function ShareSkillsDialog({
   environmentId,
   projectId,
+  teamId,
   teamName,
   onClose,
   onShared,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  /** The team named here, so nothing goes to another one the project is linked to meanwhile. */
+  teamId: string;
   teamName: string;
   onClose: () => void;
   /** At least one skill was shared. */
@@ -77,7 +80,10 @@ export function ShareSkillsDialog({
   const [problem, setProblem] = useState<string | null>(null);
   const load = useStableCallback(async () => {
     const result = await run({ action: "skill-local", projectId });
-    if (result && !("error" in result)) setSkills(result.localSkills ?? []);
+    if (!result || "error" in result) return;
+    setSkills(result.localSkills ?? []);
+    // The open text may be older than what was just listed.
+    setReading(null);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the user's own skills when the dialog opens.
   useEffect(() => {
@@ -99,15 +105,14 @@ export function ShareSkillsDialog({
     const result = await run({ action: "skill-local-read", projectId, localPath });
     if (!result || "error" in result || result.localText === undefined) return;
     setReading({ localPath, text: result.localText });
-    // What is shared is the text just shown, even if the file changed after it was listed.
-    setSkills(
-      (current) =>
-        current?.map((skill) =>
-          skill.localPath === localPath && result.version
-            ? { ...skill, version: result.version }
-            : skill,
-        ) ?? null,
-    );
+    // What is shared is what is shown now, even if the skill changed after it was listed. An older
+    // server doesn't say which files that is, so its listed version stays and sharing is refused.
+    const latest = result.localSkills?.[0];
+    if (latest)
+      setSkills(
+        (current) =>
+          current?.map((skill) => (skill.localPath === localPath ? latest : skill)) ?? null,
+      );
   };
   const refresh = async () => {
     setProblem(null);
@@ -123,6 +128,7 @@ export function ShareSkillsDialog({
       const result = await run({
         action: "skill-share",
         projectId,
+        teamId,
         localPath: skill.localPath,
         version: skill.version,
       });

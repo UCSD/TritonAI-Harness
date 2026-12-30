@@ -138,6 +138,10 @@ const documentOf = Effect.fn("teamSharedSkills.documentOf")(function* (
   };
 });
 
+interface Files {
+  readonly bytes: Uint8Array;
+  readonly digest: string;
+}
 type Pushed =
   | { readonly kind: "saved"; readonly etag: string }
   | { readonly kind: "edited"; readonly change: TeamDocumentChange | null }
@@ -226,7 +230,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
   const pushFiles = (
     sessionId: string,
     skill: Pick<SharedSkill, "teamId" | "path" | "storage">,
-    bundle: { readonly bytes: Uint8Array; readonly digest: string } | null,
+    bundle: Files | null,
   ) =>
     bundle === null
       ? Effect.void
@@ -237,25 +241,54 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
             { storage: skill.storage },
           ),
         );
-  /** Removes files of earlier versions; ones left behind go with the next change. */
-  const removeOldFiles = (
+  const tidyFiles = (
     sessionId: string,
     skill: Pick<SharedSkill, "teamId" | "path" | "storage">,
     keep: string | null,
   ) =>
-    storage
-      .skillFiles(
+    Effect.asVoid(
+      storage.skillFiles(
         sessionId,
         { action: "files-tidy", teamId: skill.teamId, path: skill.path, digest: keep },
         { storage: skill.storage },
-      )
-      .pipe(Effect.ignore);
+      ),
+    );
+  /** Removes files of earlier versions; ones left behind go with the next change. */
+  const removeOldFiles = (...args: Parameters<typeof tidyFiles>) =>
+    tidyFiles(...args).pipe(Effect.ignore);
 
-  /** Saves `text` over the copy Harness last saved, or over anyone's copy with `replace`. */
+  /**
+   * Runs `gone` when a document isn't there anymore. A lost team answers with the same code, which
+   * says nothing about the document.
+   */
+  const ifGone = <A, B>(
+    sessionId: string,
+    teamId: string,
+    effect: Effect.Effect<A, TeamsError>,
+    gone: Effect.Effect<B, TeamsError>,
+  ) =>
+    effect.pipe(
+      Effect.catchIf(
+        (error) => error.code === "not_found",
+        (error) =>
+          account
+            .teams(sessionId, { action: "get", teamId })
+            .pipe(
+              Effect.flatMap(({ team }): Effect.Effect<B, TeamsError> =>
+                team?.id === teamId && team.state !== "archived" ? gone : Effect.fail(error),
+              ),
+            ),
+      ),
+    );
+
+  /**
+   * Saves a skill over the copy Harness last saved, or over anyone's copy with `replace`. Its files
+   * go only where that copy is known to be: nobody could see or remove them beside another one.
+   */
   const push = Effect.fn("teamSharedSkills.push")(function* (
     sessionId: string,
     skill: Pick<SharedSkill, "teamId" | "path" | "storage" | "etag" | "published">,
-    text: string,
+    { text, bundle }: { readonly text: string; readonly bundle: Files | null },
     replace: boolean,
   ) {
     const save = (etag: string) =>
@@ -269,35 +302,22 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
           Effect.flatMap(documentIn),
           Effect.map((document: TeamDocument): Pushed => ({ kind: "saved", etag: document.etag })),
         );
-    return yield* save(skill.etag).pipe(
+    const checkThenSave = Effect.gen(function* () {
+      const current = yield* readCopy(sessionId, skill);
+      if (current.text === text) return { kind: "saved", etag: current.etag } satisfies Pushed;
+      if (!replace && versionOf(current.text) !== skill.published)
+        return { kind: "edited", change: current.lastChange ?? null } satisfies Pushed;
+      yield* pushFiles(sessionId, skill, bundle);
+      return yield* save(current.etag);
+    });
+    const saved = (bundle === null ? save(skill.etag) : checkThenSave).pipe(
       // The copy isn't the version last saved, or access changed; reading it tells them apart.
       Effect.catchIf(
         (error) => error.code === "conflict",
-        () =>
-          Effect.gen(function* () {
-            const current = yield* readCopy(sessionId, skill);
-            if (current.text === text)
-              return { kind: "saved", etag: current.etag } satisfies Pushed;
-            if (!replace && versionOf(current.text) !== skill.published)
-              return { kind: "edited", change: current.lastChange ?? null } satisfies Pushed;
-            return yield* save(current.etag);
-          }),
-      ),
-      Effect.catchIf(
-        (error) => error.code === "not_found",
-        // The same code means the team is gone, which the caller must not take for a removed file.
-        (error) =>
-          account
-            .teams(sessionId, { action: "get", teamId: skill.teamId })
-            .pipe(
-              Effect.flatMap((result) =>
-                result.team?.id === skill.teamId && result.team.state !== "archived"
-                  ? Effect.succeed({ kind: "gone" } satisfies Pushed)
-                  : Effect.fail(error),
-              ),
-            ),
+        () => checkThenSave,
       ),
     );
+    return yield* ifGone(sessionId, skill.teamId, saved, Effect.succeed<Pushed>({ kind: "gone" }));
   });
 
   const listShared = Effect.fn("teamSharedSkills.list")(function* (
@@ -352,6 +372,25 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
       ),
     );
 
+  /** A local skill as sharing it now would publish it, and as the user chooses it. */
+  const describe = Effect.fnUntraced(function* (
+    sharing: Sharing,
+    localPath: string,
+    file: TeamLocalSkillFile,
+    known: SharedSkill | undefined,
+  ) {
+    const document = yield* documentOf(localPath, file, known?.project ?? sharing.project);
+    const skill: TeamLocalSkill = {
+      localPath,
+      title: document.title,
+      description: document.description,
+      version: document.version,
+      files: document.files,
+      ...(document.problem ? { problem: document.problem } : {}),
+      ...(known ? { sharedPath: known.path } : {}),
+    };
+    return { ...document, skill };
+  });
   const candidates = Effect.fn("teamSharedSkills.candidates")(function* (sharing: Sharing) {
     const shared = yield* sharedBy(sharing);
     const found = yield* Effect.forEach(
@@ -360,17 +399,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         Effect.gen(function* () {
           const file = yield* local.read(localPath).pipe(Effect.orElseSucceed(() => null));
           if (!file) return null;
-          const known = shared.get(localPath);
-          const document = yield* documentOf(localPath, file, known?.project ?? sharing.project);
-          return {
-            localPath,
-            title: document.title,
-            description: document.description,
-            version: document.version,
-            files: document.files,
-            ...(document.problem ? { problem: document.problem } : {}),
-            ...(known ? { sharedPath: known.path } : {}),
-          } satisfies TeamLocalSkill;
+          return (yield* describe(sharing, localPath, file, shared.get(localPath))).skill;
         }),
       { concurrency: 8 },
     );
@@ -390,8 +419,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         code: "not_found",
         message: "This skill isn’t one of yours on this computer anymore. Refresh the list.",
       });
-    const known = (yield* sharedBy(sharing)).get(localPath);
-    return yield* documentOf(localPath, file, known?.project ?? sharing.project);
+    return yield* describe(sharing, localPath, file, (yield* sharedBy(sharing)).get(localPath));
   });
 
   const share = Effect.fn("teamSharedSkills.share")(function* (
@@ -407,6 +435,8 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
       Effect.gen(function* () {
         const { identity, teamId, localPath } = request;
         const known = (yield* sharedBy(request)).get(localPath);
+        if (!known && (yield* readStore).skills.length >= MAX_SHARED)
+          return yield* failure("Too many skills are shared from this environment.");
         const project = known?.project ?? request.project;
         const document = yield* readOwn(request, localPath);
         if (document.problem)
@@ -448,25 +478,19 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
             Effect.flatMap(documentIn),
             Effect.map((saved): Pushed => ({ kind: "saved", etag: saved.etag })),
           );
-        yield* pushFiles(sessionId, target, document.bundle);
-        const again = known ? yield* push(sessionId, target, document.text, request.replace) : null;
+        // A copy may be there without a record, shared before the project was unlinked.
+        const again = yield* push(sessionId, target, document, request.replace);
         const result =
-          again && again.kind !== "gone"
+          again.kind !== "gone"
             ? again
-            : yield* publish.pipe(
-                // Already there: shared before its record was dropped, such as by unlinking.
-                Effect.catchIf(
-                  (error) => error.code === "conflict",
-                  () => push(sessionId, target, document.text, request.replace),
-                ),
-              );
+            : yield* pushFiles(sessionId, target, document.bundle).pipe(Effect.andThen(publish));
         if (result.kind === "gone")
           return yield* failure(
             "The team’s copy was removed while it was being shared. Try again.",
           );
         const digest = document.bundle?.digest;
-        // A skill shared again after its record was dropped may have older files there.
-        if (result.kind === "saved" && (known ? known.files !== digest : again === null))
+        // Without a record, any older files there are unknown.
+        if (result.kind === "saved" && (!known || known.files !== digest))
           yield* removeOldFiles(sessionId, target, digest ?? null);
         const sharedAt = known?.sharedAt ?? DateTime.formatIso(yield* DateTime.now);
         const files = result.kind === "saved" ? digest : known?.files;
@@ -487,10 +511,10 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         waiting.delete(next.path);
         settling.delete(next.path);
         unchanged.delete(next.path);
-        const kept = (store: Store) => store.skills.filter((skill) => skill.path !== next.path);
-        if (kept(yield* readStore).length >= MAX_SHARED)
-          return yield* failure("Too many skills are shared from this environment.");
-        yield* update((store) => ({ ...store, skills: [...kept(store), next] }));
+        yield* update((store) => ({
+          ...store,
+          skills: [...store.skills.filter((skill) => skill.path !== next.path), next],
+        }));
       }),
     );
   });
@@ -512,7 +536,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
             code: "not_found",
             message: "This skill isn’t shared from this computer.",
           });
-        yield* readCopy(sessionId, skill).pipe(
+        const removed = readCopy(sessionId, skill).pipe(
           Effect.flatMap((copy) =>
             storage.execute(
               sessionId,
@@ -520,11 +544,12 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
               { storage: skill.storage },
             ),
           ),
-          Effect.catchIf(
-            (error) => error.code === "not_found",
-            () => Effect.void,
+          Effect.flatMap(({ status }) =>
+            status === "connected" ? Effect.void : Effect.fail(input.storageUnavailable(status)),
           ),
         );
+        // Someone removed the document another way, which can leave its files behind.
+        yield* ifGone(sessionId, teamId, removed, tidyFiles(sessionId, skill, null));
         yield* forget((entry) => entry.path === path);
       }),
     );
@@ -548,7 +573,11 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
           Effect.asVoid,
           Effect.catchIf(
             (error) => error.code === "not_found",
-            () => Effect.asVoid(forget((entry) => entry.path === skill.path)),
+            () =>
+              removeOldFiles(sessionId, skill, null).pipe(
+                Effect.andThen(forget((entry) => entry.path === skill.path)),
+                Effect.asVoid,
+              ),
           ),
           Effect.ignore,
         ),
@@ -596,12 +625,14 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
       const sessionId = yield* authorSession(skill.identity);
       if (!sessionId)
         return yield* wait("Sign in with UC San Diego in Teams to share your latest edits.");
-      yield* pushFiles(sessionId, skill, document.bundle);
-      const pushed = yield* push(sessionId, skill, document.text, false);
+      const pushed = yield* push(sessionId, skill, document, false);
       settling.delete(path);
       waiting.delete(path);
       // Someone removed it from the team; sharing it again is the user's choice.
-      if (pushed.kind === "gone") return yield* Effect.asVoid(forget((e) => e.path === path));
+      if (pushed.kind === "gone") {
+        yield* removeOldFiles(sessionId, skill, null);
+        return yield* Effect.asVoid(forget((e) => e.path === path));
+      }
       const digest = document.bundle?.digest;
       yield* updateSkill(path, (current) => {
         if (pushed.kind === "edited") return { ...current, edited: pushed.change };

@@ -7,6 +7,7 @@ import {
   type TeamStorageStatus,
 } from "@t3tools/contracts";
 import { useRef, useState } from "react";
+import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -80,6 +81,18 @@ export function TeamDocuments({
     setHistory(null);
     setPrior(null);
   }
+  const open = async (path: string) => {
+    if (
+      document &&
+      path !== documentPath &&
+      edit !== documentText &&
+      !(await ensureLocalApi().dialogs.confirm(
+        `Discard your unsaved edits?\n\nYou changed “${files.find((file) => file.path === documentPath)?.summary?.title ?? document.path}” and haven’t saved it.`,
+      ))
+    )
+      return;
+    await run({ action: "read-file", teamId, path });
+  };
   const showHistory = async (path: string) => {
     if (history) {
       setHistory(null);
@@ -241,7 +254,7 @@ export function TeamDocuments({
                 type="button"
                 disabled={busy}
                 className="w-full break-all text-left text-xs text-primary underline-offset-4 hover:underline disabled:opacity-50"
-                onClick={() => void run({ action: "read-file", teamId, path: file.path })}
+                onClick={() => void open(file.path)}
               >
                 {file.summary?.title ? (
                   <>

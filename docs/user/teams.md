@@ -211,21 +211,26 @@ file for each person, computer, and day, the same way your own daily memory
 works. Each thread's section names its project, the thread, and the times you
 worked on it, and marks each point as proposed, tried, done, decided, or open,
 so readers can tell an idea or a failed attempt from a result. Full chats,
-files, and work in projects that aren't linked are never shared, and nothing
-from before a project was linked is shared. A project linked before automatic
-sharing started shares only work from then on. A reader's work isn't shared.
+files, and work in projects that aren't linked are never shared, and no work
+from before a project was linked is shared. If you go on with an older thread,
+its title is shown with the new work. A project linked before automatic sharing
+started shares only work from then on. A reader's work isn't shared.
 
-The composer in a linked project says the thread is shared with the team.
-Choose **Don't share this thread** there, or in the thread header's **Team**
-menu, to keep a thread out. Its section is removed from every day it appears
-in, including older days, and nothing more from it is shared; other members'
-copies drop it the next time they sync. Choose **Share this thread** to share it
-again; work from then on is included. Text an agent already read can't be
-recalled.
+Before a new thread's first message, the composer in a linked project says the
+thread will be shared; after it, that it is. Choose **Don't share this thread**
+there, or in the thread header's **Team** menu, to keep a thread out. Its
+section is removed from every day it appears in, including older days, and
+nothing more from it is shared; other members' copies drop it the next time
+they sync. You can still choose it while Teams is off. Choose **Share this
+thread** to share it again; work from then on is included. Text an agent
+already read can't be recalled.
+
+Side chats and tasks an agent hands off on this computer stay out with their
+thread. A fork starts with the same choice and then has its own.
 
 Summaries are written by your own Harness with your text generation model, at
 most every four hours during the day and once more after the day ends. They
-need Memory on under **Settings → General → Memory**, a Codex text generation
+need Memory on under **Settings → Maintenance → Memory**, a Codex text generation
 model, Microsoft connected for the team, and your UC San Diego sign-in. When
 something is missing, the composer says sharing is waiting and why, and
 nothing is lost: summaries are written once it's fixed. While Memory is off,

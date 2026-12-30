@@ -1587,9 +1587,21 @@ const make = Effect.gen(function* () {
                   : { outputSchema: input.initialMessage.outputSchema }),
                 ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
               };
+        // A replay keeps the message it already accepted, whatever preparing it now would add.
+        const alreadyAccepted =
+          requestedMessage !== undefined &&
+          input.prepareInitialCommand !== undefined &&
+          Option.isSome(launchReceipt) &&
+          launchReceipt.value.status === "accepted" &&
+          (yield* threads.getThreadRecords(candidateThreadId, ["runs"]).pipe(
+            Effect.map((records) => records.runs.length > 0),
+            Effect.orElseSucceed(() => false),
+          ));
         // The claim commits this message with its thread, so refuse it before either exists.
         const prepared =
-          requestedMessage === undefined || input.prepareInitialCommand === undefined
+          requestedMessage === undefined ||
+          input.prepareInitialCommand === undefined ||
+          alreadyAccepted
             ? undefined
             : yield* input
                 .prepareInitialCommand({

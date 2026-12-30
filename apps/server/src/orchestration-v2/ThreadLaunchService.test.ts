@@ -1197,6 +1197,14 @@ it.effect("prepares the first message for its sender before claiming a thread", 
     assert.deepEqual(sent?.type === "user_message" ? sent.teamReferences : undefined, [
       "reference-1",
     ]);
+
+    // Preparing the accepted message again could bind it to text the thread never got.
+    const replayed = yield* launches.launch({
+      ...input,
+      prepareInitialCommand: () =>
+        Effect.fail(new TeamsError({ code: "conflict", message: "Prepared twice" })),
+    });
+    assert.equal(replayed.threadId, launched.threadId);
   }).pipe(Effect.provide(harness.layer));
 });
 

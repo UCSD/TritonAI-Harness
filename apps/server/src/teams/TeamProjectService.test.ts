@@ -103,6 +103,7 @@ describe("Team project memory", () => {
           service.execute("s", {
             action: "memory-publish",
             projectId,
+            teamId: teamA,
             recordId,
             deviceId,
             title: "T",
@@ -136,6 +137,7 @@ describe("Team project memory", () => {
       yield* service.execute("s", {
         action: "memory-publish",
         projectId,
+        teamId: teamA,
         recordId,
         deviceId,
         title: "Weekly summary",
@@ -195,7 +197,15 @@ describe("Team project memory", () => {
         { action: "memory-status", projectId },
         { action: "memory-list", projectId },
         { action: "memory-read", projectId, path },
-        { action: "memory-publish", projectId, recordId, deviceId, title: "T", text: "x" },
+        {
+          action: "memory-publish",
+          projectId,
+          teamId: teamA,
+          recordId,
+          deviceId,
+          title: "T",
+          text: "x",
+        },
         { action: "memory-update", projectId, path, etag: "v1", text: "x" },
         { action: "memory-delete", projectId, path, etag: "v1" },
       ] as const;
@@ -234,6 +244,7 @@ describe("Team project memory", () => {
           service.execute("s", {
             action: "memory-publish",
             projectId,
+            teamId: teamA,
             recordId,
             deviceId,
             title: "T",
@@ -505,6 +516,17 @@ describe("Team context in unsent messages", () => {
           ),
         ),
       ).toBe("not_found");
+      // One closed wrapper is still found behind thousands that never close.
+      const unclosed = `<team-memory team="Team B" note="Memory/x.md">\n`.repeat(20_000);
+      yield* service.authorizeOutgoingCommand("s", turn(unclosed));
+      expect(
+        yield* code(
+          service.authorizeOutgoingCommand(
+            "s",
+            turn(`${unclosed}<team-skill team="B" skill="Skills/x.md">\nmade up\n</team-skill>`),
+          ),
+        ),
+      ).toBe("not_found");
     }),
   );
 
@@ -550,6 +572,7 @@ describe("Team skills in a linked project", () => {
     ({
       action: "skill-publish",
       projectId,
+      teamId: teamA,
       recordId,
       deviceId,
       title: "Grant summary",
@@ -926,6 +949,17 @@ describe("Team skills turned on for a project", () => {
       }),
   );
 
+  it.effect("still says which team has a project's work while the experiment is off", () =>
+    Effect.gen(function* () {
+      const { f, service } = yield* linked;
+      yield* f.setTeamsEnabled(false);
+      const status = service.execute("s", { action: "sharing-status", projectId });
+      expect((yield* status).sharing).toMatchObject({ teamId: teamA, teamName: "Team A" });
+      delete f.roles[teamA]!.alice;
+      expect(yield* code(status)).toBe("not_found");
+    }),
+  );
+
   it.effect("pauses approved skills and holds queued references when the experiment is off", () =>
     Effect.gen(function* () {
       const { f, service, enable, sent, gate } = yield* linked;
@@ -1231,6 +1265,23 @@ describe("Team skills turned on for a project", () => {
           path: otherSkillPath,
         });
         expect(kept()).toEqual([0, 0]);
+      }),
+    );
+
+    it.effect("keeps the files of a skill just added by hand while other skills change", () =>
+      Effect.gen(function* () {
+        const { f, service, enable, put, unpacked } = yield* withFiles;
+        const first = put("Run lookup.py.", { "lookup.py": "print(1)" });
+        yield* service.execute("s", { action: "skill-attach", projectId, path: otherSkillPath });
+        yield* enable();
+        yield* service.execute("s", { action: "skill-disable", projectId, path: skillPath });
+        expect(unpacked(first.digest)).toEqual([["lookup.py", "print(1)"]]);
+        // A restart keeps them too, until the project is unlinked.
+        yield* f.make;
+        expect(unpacked(first.digest)).toEqual([["lookup.py", "print(1)"]]);
+        yield* service.execute("s", { action: "unbind", teamId: teamA, projectId });
+        yield* f.make;
+        expect(unpacked(first.digest)).toBeUndefined();
       }),
     );
 

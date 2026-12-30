@@ -73,6 +73,7 @@ type Link = typeof Link.Type;
 const Links = Schema.fromJsonString(Schema.Array(Link).check(Schema.isMaxLength(MAX_LINKS)));
 const sameLink = (a: Link, b: Link | undefined) =>
   b !== undefined &&
+  a.projectId === b.projectId &&
   a.teamId === b.teamId &&
   a.linkedAt === b.linkedAt &&
   a.storage.tenantId === b.storage.tenantId &&
@@ -146,6 +147,13 @@ const notLinked = () =>
     code: "not_found",
     message: "This project is not linked to a team you can open. Link it from Teams.",
   });
+/** The project was linked to another team after the caller chose what to share with the first. */
+const otherTeam = () =>
+  new TeamsError({
+    code: "conflict",
+    message:
+      "This project is linked to a different team now, so nothing was shared. Reopen it to see which.",
+  });
 const storageUnavailable = (status: TeamStorageStatus["status"]) =>
   new TeamsError({
     code: "unavailable",
@@ -155,14 +163,27 @@ const storageUnavailable = (status: TeamStorageStatus["status"]) =>
         : "Connect Microsoft in Teams → your team → Shared storage, then try again.",
   });
 /** Complete wrappers emitted by formatTeamContext; ordinary mentions of tag names are prose. */
-const teamContextBlocks = (text: string) =>
-  [
-    ...text.matchAll(
-      /<team-(memory|skill) team="[^"\r\n]*" (note|skill)="[^"\r\n]*"(?: version="[a-f0-9]{12}")?>\r?\n[\s\S]*?\r?\n<\/team-\1>/gu,
-    ),
-  ]
-    .filter((match) => match[2] === (match[1] === "memory" ? "note" : "skill"))
-    .map((match) => match[0]);
+const teamContextBlocks = (text: string) => {
+  const opening =
+    /<team-(memory|skill) team="[^"\r\n]*" (note|skill)="[^"\r\n]*"(?: version="[a-f0-9]{12}")?>\r?\n/gu;
+  const blocks: string[] = [];
+  // A kind with no closing tag left is never searched for again, so any text takes linear time.
+  const unclosed = new Set<string>();
+  for (let match = opening.exec(text); match; match = opening.exec(text)) {
+    const [, kind, attribute] = match;
+    if (unclosed.has(kind!)) continue;
+    const closing = `\n</team-${kind}>`;
+    const end = text.indexOf(closing, opening.lastIndex);
+    if (end < 0) {
+      unclosed.add(kind!);
+      continue;
+    }
+    opening.lastIndex = end + closing.length;
+    if (attribute === (kind === "memory" ? "note" : "skill"))
+      blocks.push(text.slice(match.index, opening.lastIndex));
+  }
+  return blocks;
+};
 const teamContextHeader = (block: string) => block.split("\n", 1)[0]?.replace(/\r$/u, "") ?? "";
 const folders = { memory: "Memory", skill: "Skills" } as const;
 /** Documents a project's memory or skill list titles; the rest show their titles once previewed. */
@@ -420,22 +441,32 @@ export const make = Effect.gen(function* () {
       ),
       Effect.mapError(() => failure("Team skill settings could not be saved securely.")),
     );
-  /** Removes saved text and files that no skill someone has on uses; `signedOut`'s don't count. */
-  const tidySkills = (signedOut?: string) =>
-    readEnabled.pipe(
-      Effect.flatMap((entries) =>
-        skillStore.keepOnly(
-          new Set(
-            entries
-              .filter((entry) => entry.identity !== signedOut)
-              .flatMap(({ inUse }) =>
-                inUse ? [inUse.version, ...(inUse.files ? [inUse.files] : [])] : [],
-              ),
-          ),
-        ),
-      ),
-      Effect.ignore,
-    );
+  /**
+   * Removes saved text and files that no skill someone has on uses, and that no message the user
+   * recently added a skill to points an agent to. `signedOut`'s don't count.
+   */
+  const tidySkills = Effect.fn("TeamProjectService.tidySkills")(
+    function* (signedOut?: string) {
+      const inUse = (yield* readEnabled)
+        .filter((entry) => entry.identity !== signedOut)
+        .flatMap(({ inUse }) =>
+          inUse ? [inUse.version, ...(inUse.files ? [inUse.files] : [])] : [],
+        );
+      const links = yield* readLinks;
+      const attached = (yield* gate.recent)
+        .filter(
+          (entry) =>
+            !entry.applied &&
+            identityOf(entry) !== signedOut &&
+            links.some(
+              (link) => link.projectId === entry.projectId && link.teamId === entry.link.teamId,
+            ),
+        )
+        .flatMap(({ files }) => (files ? [files] : []));
+      yield* skillStore.keepOnly(new Set([...inUse, ...attached]));
+    },
+    (effect, _signedOut?: string) => effect.pipe(Effect.ignore),
+  );
   yield* tidySkills();
   /** Turns off the matching skills; callers hold `lock`. */
   const removeEnabled = Effect.fn("TeamProjectService.removeEnabled")(function* (
@@ -857,8 +888,7 @@ export const make = Effect.gen(function* () {
               ? error
               : new TeamsError({
                   code: "conflict",
-                  message:
-                    "A team skill on this queued message has newer files now. Edit the message before sending.",
+                  message: "A team skill on this queued message has newer files now.",
                 }),
           ),
         )
@@ -1333,7 +1363,7 @@ export const make = Effect.gen(function* () {
     const references = new Map<string, Issued>();
     if (command.type === "queued-run.edit") {
       const records = yield* projections
-        .getThreadRecords(command.threadId, ["runs", "messages"])
+        .getThreadRecords(command.threadId, ["runs"], { runIds: [command.runId] })
         .pipe(Effect.mapError(() => failure("The queued message could not be read.")));
       const run = records.runs.find((candidate) => candidate.id === command.runId);
       if (run)
@@ -1452,6 +1482,8 @@ export const make = Effect.gen(function* () {
     const link = yield* linkFor(command.projectId);
     const project = yield* activeProject(command.projectId);
     if (!link || !project) return yield* notLinked();
+    if (command.action === "skill-share" && command.teamId !== link.teamId)
+      return yield* otherTeam();
     const team = yield* readyTeam(sessionId, link.teamId);
     const sharing = { identity, teamId: team.id, project: project.title.slice(0, 80) };
     if (command.action === "skill-local")
@@ -1462,7 +1494,13 @@ export const make = Effect.gen(function* () {
       };
     if (command.action === "skill-local-read") {
       const own = yield* sharedSkills.readOwn(sharing, command.localPath);
-      return { projects: [], storage: null, localText: own.text, version: own.version };
+      return {
+        projects: [],
+        storage: null,
+        localText: own.text,
+        version: own.version,
+        localSkills: [own.skill],
+      };
     }
     if (command.action === "skill-unshare")
       yield* sharedSkills.unshare(sessionId, identity, team.id, command.path);
@@ -1536,6 +1574,29 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  /** Whether a project's work reaches its linked team, and what holds it up. */
+  const sharingStatus = Effect.fn("TeamProjectService.sharingStatus")(function* (
+    sessionId: string,
+    projectId: ProjectId,
+  ) {
+    const link = yield* linkFor(projectId);
+    if (!link || !(yield* activeProject(projectId)))
+      return { projects: [], storage: null, sharing: null };
+    const team = yield* readyTeam(sessionId, link.teamId);
+    const status = yield* daily.status(team.id);
+    return {
+      projects: [],
+      storage: null,
+      sharing: {
+        teamId: team.id,
+        teamName: team.name,
+        state: status?.state ?? ("sharing" as const),
+        message: status?.message ?? null,
+        lastPublishedAt: status?.lastPublishedAt ?? null,
+      },
+    };
+  });
+
   const execute = Effect.fn("TeamProjectService.execute")(function* (
     sessionId: string,
     command: TeamProjectCommand,
@@ -1545,6 +1606,11 @@ export const make = Effect.gen(function* () {
       if (command.action === "skill-disable-all")
         return yield* disableAllSkills(sessionId, command.projectId);
       if (command.action === "remove-link") return yield* removeLink(sessionId, command.projectId);
+      // Summaries already with the team can still be withdrawn, so a thread keeps saying so.
+      if (command.action === "sharing-status")
+        return yield* ExperimentalTeams.withPrivacyCleanup(
+          sharingStatus(sessionId, command.projectId),
+        );
       if (command.action === "unbind") {
         yield* signedInProfile(sessionId);
         return yield* lock.withPermits(1)(
@@ -1601,24 +1667,8 @@ export const make = Effect.gen(function* () {
         mirrors: yield* mirrors.enable(profile, team.id),
       };
     }
-    if (command.action === "sharing-status") {
-      const link = yield* linkFor(command.projectId);
-      if (!link || !(yield* activeProject(command.projectId)))
-        return { projects: [], storage: null, sharing: null };
-      const team = yield* readyTeam(sessionId, link.teamId);
-      const status = yield* daily.status(team.id);
-      return {
-        projects: [],
-        storage: null,
-        sharing: {
-          teamId: team.id,
-          teamName: team.name,
-          state: status?.state ?? "sharing",
-          message: status?.message ?? null,
-          lastPublishedAt: status?.lastPublishedAt ?? null,
-        },
-      };
-    }
+    if (command.action === "sharing-status")
+      return yield* sharingStatus(sessionId, command.projectId);
     if (command.action === "skill-enabled")
       return yield* enabledSkills(sessionId, command.projectId);
     if (
@@ -1694,6 +1744,11 @@ export const make = Effect.gen(function* () {
       return yield* wrongFolder();
     const scope = { storage: link.storage };
     const teamId = link.teamId;
+    if (
+      (command.action === "memory-publish" || command.action === "skill-publish") &&
+      command.teamId !== teamId
+    )
+      return yield* otherTeam();
     const browsing =
       command.action === "memory-list" ||
       command.action === "memory-read" ||
@@ -1864,7 +1919,7 @@ export const make = Effect.gen(function* () {
       });
     } else if (prepared.type === "queued-run.edit") {
       const records = yield* projections
-        .getThreadRecords(prepared.threadId, ["runs"])
+        .getThreadRecords(prepared.threadId, ["runs"], { runIds: [prepared.runId] })
         .pipe(Effect.mapError(() => failure("The queued message could not be read.")));
       const run = records.runs.find((candidate) => candidate.id === prepared.runId);
       if (run)
@@ -1920,7 +1975,12 @@ export const make = Effect.gen(function* () {
   yield* gate.registerValidator((entry) =>
     Effect.gen(function* () {
       yield* authorizeIssued(entry.sessionId, entry, true);
-      if (!entry.applied) return yield* restoreFiles(entry);
+      if (!entry.applied) {
+        yield* restoreFiles(entry);
+        // Downloading the files again may have raced sign-out or unlink.
+        if (entry.files) yield* authorizeIssued(entry.sessionId, entry, true);
+        return;
+      }
       const stillOn = readEnabled.pipe(
         Effect.map((enabled) =>
           enabled.find(
@@ -1935,16 +1995,14 @@ export const make = Effect.gen(function* () {
       if (!on)
         return yield* new TeamsError({
           code: "conflict",
-          message:
-            "A team skill on this queued message was turned off. Edit the message before sending.",
+          message: "A team skill on this queued message was turned off.",
         });
       // An edit made while the message waited doesn't hold it: it goes with the text it shows.
       const checked = yield* checkSkills(entry.sessionId, entry.link, [on]);
       if (checked[0]?.skill.state !== "active")
         return yield* new TeamsError({
           code: "conflict",
-          message:
-            "A team skill on this queued message can’t be used anymore. Edit the message before sending.",
+          message: "A team skill on this queued message can’t be used anymore.",
         });
       yield* restoreFiles(entry);
       // That read may have raced sign-out, unlink, or turning the skill off.

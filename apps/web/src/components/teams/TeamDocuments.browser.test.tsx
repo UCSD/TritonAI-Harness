@@ -1,7 +1,11 @@
 import { act, render as renderComponent, type Screen } from "../../../test/render";
 import { formatTeamNote, TeamStorageCommand, type TeamStorageStatus } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+
+const confirm = vi.hoisted(() => vi.fn());
+vi.mock("../../localApi", () => ({ ensureLocalApi: () => ({ dialogs: { confirm } }) }));
+
 import { TeamDocuments } from "./TeamDocuments";
 
 const teamId = "11111111-2222-4333-8444-555555555555";
@@ -150,4 +154,41 @@ it("can edit and save a formatted document accepted at the publishing body limit
     { action: "update-file", teamId, path, etag: current.etag, text: edited },
   ]);
   expect(isCommand(calls[0])).toBe(true);
+});
+
+it("asks before opening another document would drop unsaved edits", async () => {
+  setup();
+  const other = path.replace("record", "other");
+  const file = (id: string, at: string) => ({ id, path: at, etag: "e", size: 1 });
+  await mount(
+    <TeamDocuments
+      teamId={teamId}
+      document={current}
+      files={[file("1", path), file("2", other)]}
+      canWrite
+      busy={false}
+      run={run}
+    />,
+  );
+  await press(other);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(calls).toEqual([{ action: "read-file", teamId, path: other }]);
+
+  const content = container.querySelector<HTMLTextAreaElement>(
+    '[aria-label="Shared document content"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+      content,
+      "My unsaved edit",
+    );
+    content.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  confirm.mockResolvedValue(false);
+  await press(other);
+  expect(calls).toHaveLength(1);
+  expect(content.value).toBe("My unsaved edit");
+  confirm.mockResolvedValue(true);
+  await press(other);
+  expect(calls).toHaveLength(2);
 });

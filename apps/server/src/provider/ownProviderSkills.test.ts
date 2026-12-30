@@ -112,4 +112,18 @@ it.layer(NodeServices.layer)("reading a skill to share", (it) => {
       });
     }),
   );
+
+  it.effect("says so when a folder is one file over the limit", () =>
+    Effect.gen(function* () {
+      const { write, skill } = yield* folder;
+      yield* Effect.forEach(
+        Array.from({ length: 201 }, (_, index) => `f${index}.txt`),
+        (name) => write(name, "x"),
+      );
+      expect(yield* readOwnSkill(skill)).toMatchObject({
+        files: [],
+        problem: expect.stringContaining("200 files"),
+      });
+    }),
+  );
 });

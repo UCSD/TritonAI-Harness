@@ -40,6 +40,8 @@ const MAX_STOPPED_BY = 10;
 const ROOTS = ["Memory", "SOPs"] as const;
 /** How often every month of daily memory is listed, to catch changes made directly in SharePoint. */
 const FULL_DAILY_LISTING_MS = 24 * 60 * 60_000;
+/** Members' months one storage listing opens, well under the files it allows. */
+const MONTHS_PER_LISTING = 40;
 const Mirror = Schema.Struct({
   teamId: Schema.String,
   teamName: Schema.String,
@@ -108,7 +110,7 @@ export interface TeamMemoryAccount {
 /** What a copy has seen of each member's daily memory, for this server's life. */
 interface DailySeen {
   lastFullAt: number;
-  /** `<author>/<YYYY-MM>` to the change-marker stamp when it was last listed. */
+  /** `<author>/<YYYY-MM>` to each device's change-marker stamp when it was last listed. */
   readonly months: Map<string, string>;
   /** A listing's months, kept until MemorySync reports the copy matched them. */
   pending: { full: boolean; at: number; months: Map<string, string> } | null;
@@ -182,7 +184,7 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
       Effect.map((mirrors) => mirrors.find((m) => m.teamId === teamId && !m.detached && !m.off)),
     );
 
-  const toContract = (mirror: Mirror): TeamMemoryMirror => {
+  const toContract = (mirror: Mirror, onDisk: ReadonlySet<string>): TeamMemoryMirror => {
     const state = progress.get(mirror.teamId);
     return {
       teamId: mirror.teamId,
@@ -190,7 +192,10 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
       folder: `teams/${mirror.folder}`,
       state: mirror.detached ? "detached" : mirror.off ? "off" : "mirrored",
       lastSyncedAt: mirror.detached || mirror.off ? null : (state?.lastSyncedAt ?? null),
-      message: mirror.detached?.reason ?? (mirror.off ? null : (state?.message ?? null)),
+      message:
+        (mirror.detached || mirror.off) && onDisk.has(mirror.teamId)
+          ? `Harness couldn't remove the local copy in teams/${mirror.folder} yet. It will keep trying.`
+          : (mirror.detached?.reason ?? (mirror.off ? null : (state?.message ?? null))),
     };
   };
   const note = (teamId: string, message: string, reason?: "microsoft") =>
@@ -348,7 +353,7 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
     const top = yield* listFolder(mirror, folder, "Daily", (p) => depth(p) <= 2, monthFolders);
     if (top.kind !== "files") return top;
     const stamps = new Map<string, string>();
-    for (const file of top.files) {
+    for (const file of top.files.toSorted((a, b) => (a.path < b.path ? -1 : 1))) {
       const author = teamDailyMarkerAuthor(file.path);
       if (!author) continue;
       const marker = yield* readText(mirror, folder, file.path);
@@ -363,7 +368,8 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
       }
       for (const [month, stamp] of Object.entries(months)) {
         const key = `${author}/${month}`;
-        if (stamp > (stamps.get(key) ?? "")) stamps.set(key, stamp);
+        // Devices' clocks differ, so an older stamp from one of them can still be a change.
+        stamps.set(key, `${stamps.get(key) ?? ""}${file.path} ${stamp}\n`);
       }
     }
     const today = localDayAt(nowMs);
@@ -388,13 +394,21 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
       seen.pending = { full, at: nowMs, months: new Map() };
       return { kind: "files", files: [], unlisted } as const;
     }
-    const listed = yield* listFolder(
-      mirror,
-      folder,
-      "Daily",
-      (p) => depth(p) <= 2 || wanted.has(p),
-    );
-    if (listed.kind !== "files") return listed;
+    // Storage refuses one listing of a team's whole history, so it is read some months at a time.
+    const months = [...wanted];
+    const files: Array<{ path: string; etag: string }> = [];
+    for (let index = 0; index < months.length; index += MONTHS_PER_LISTING) {
+      const batch = new Set(months.slice(index, index + MONTHS_PER_LISTING));
+      const authors = new Set([...batch].map((month) => month.slice(0, month.lastIndexOf("/"))));
+      const listed = yield* listFolder(
+        mirror,
+        folder,
+        "Daily",
+        (p) => authors.has(p) || batch.has(p),
+      );
+      if (listed.kind !== "files") return listed;
+      files.push(...listed.files.filter((file) => isTeamDailyPath(file.path)));
+    }
     seen.pending = {
       full,
       at: nowMs,
@@ -407,7 +421,7 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
     };
     return {
       kind: "files",
-      files: listed.files.filter((file) => isTeamDailyPath(file.path)),
+      files,
       unlisted,
     } as const;
   });
@@ -630,15 +644,12 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
     yield* host.sync.pipe(Effect.forkDetach);
   });
   const listFor = (identity: string) =>
-    read.pipe(
-      Effect.map((mirrors) =>
-        mirrors
-          .filter(
-            (mirror) =>
-              mirror.identity === identity && mirror.detached?.reason !== reasons.dismissed,
-          )
-          .map(toContract),
-      ),
+    Effect.zipWith(read, host.copied, (mirrors, onDisk) =>
+      mirrors
+        .filter(
+          (mirror) => mirror.identity === identity && mirror.detached?.reason !== reasons.dismissed,
+        )
+        .map((mirror) => toContract(mirror, onDisk)),
     );
 
   return {
@@ -647,12 +658,11 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
       issuer: string;
       subject: string;
     }) {
-      const kept = (mirrors: readonly Mirror[]) => mirrors.filter((mirror) => !mirror.detached);
-      const before = kept(yield* read);
       yield* reconcile.pipe(Effect.ignore);
-      const after = new Set(kept(yield* read).map((mirror) => mirror.teamId));
+      const onDisk = yield* host.copied;
       // The answer says a detached copy was removed, so its files go first.
-      if (before.some((mirror) => !after.has(mirror.teamId))) yield* host.prune;
+      if ((yield* read).some((mirror) => mirror.detached && onDisk.has(mirror.teamId)))
+        yield* host.prune;
       yield* recheckMicrosoft(identityOf(profile)).pipe(Effect.ignore);
       return yield* listFor(identityOf(profile));
     }),

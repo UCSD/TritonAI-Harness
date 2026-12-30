@@ -65,6 +65,8 @@ export class TeamMirrorHost extends Context.Service<
     readonly sync: Effect.Effect<void>;
     /** Removes copies the source no longer lists, without reaching the network. */
     readonly prune: Effect.Effect<void>;
+    /** Teams with a copy on this computer, including one that couldn't be removed yet. */
+    readonly copied: Effect.Effect<ReadonlySet<string>>;
   }
 >()("t3/memory/sync/teamMirror/TeamMirrorHost") {}
 
@@ -76,4 +78,5 @@ export const noTeamMirrorHost = TeamMirrorHost.of({
   attach: Effect.fn("TeamMirrorHost.attach")(() => Effect.void),
   sync: Effect.void,
   prune: Effect.void,
+  copied: Effect.succeed(new Set<string>()),
 });

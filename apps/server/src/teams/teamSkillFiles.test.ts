@@ -81,14 +81,40 @@ describe("skill files", () => {
     ])
       expect(secretFileProblem([found])).toContain(`${found.path} looks like it holds`);
     expect(credentialProblem("Its SKILL.md", 'password: "Tr1ton-Lib-2026!"')).toContain("password");
+    // Settings and notes hold values without quotes.
+    expect(credentialProblem("Its SKILL.md", "Sign in with password: Tr1ton-Lib-2026!")).toContain(
+      "password",
+    );
+    expect(secretFileProblem([file("rates.ini", "api_key = 9f8e7d6c5b4a39281706")])).toContain(
+      "rates.ini",
+    );
     expect(
       secretFileProblem([
         file("lookup.py", 'token = os.environ["RATES_TOKEN"]\npassword = getpass()\n'),
         file("example.sh", 'API_KEY="<your key>"'),
         file("guide.md", "Ask IT for a password. Token: see the wiki."),
+        file(
+          "steps.md",
+          "token = get_token_2()\npassword: ask the help desk\nsecret = config.v2.key",
+        ),
+        file("job.yaml", "password_file: /run/secrets/db1\ntoken_url: https://sso.example.edu/t1"),
       ]),
     ).toBeNull();
   });
+
+  it.effect("lets only scripts stay executable, since documents need nobody's OK", () =>
+    Effect.gen(function* () {
+      const { bytes, reference } = packSkillFiles([
+        file("lookup.txt", "echo hi", true),
+        file("run.sh", "echo hi", true),
+      ]);
+      const opened = yield* unpackSkillFiles(bytes, reference.digest);
+      expect(opened.map(({ path, executable }) => [path, executable])).toEqual([
+        ["lookup.txt", false],
+        ["run.sh", true],
+      ]);
+    }),
+  );
 
   it.effect("opens only the exact files a document names", () =>
     Effect.gen(function* () {

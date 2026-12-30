@@ -76,6 +76,8 @@ export class TeamMessageGate extends Context.Service<
   {
     readonly remember: (reference: Reference) => Effect.Effect<Reference, TeamsError>;
     readonly get: (id: string) => Effect.Effect<Reference | null, TeamsError>;
+    /** The most recent references, which is all the gate keeps. */
+    readonly recent: Effect.Effect<readonly Reference[], TeamsError>;
     readonly matching: (input: {
       readonly text: string;
       readonly sessionId: string;
@@ -163,6 +165,7 @@ const make = (store: Store) =>
           ? null
           : yield* decodeReference(json).pipe(Effect.mapError(unavailable));
       }),
+      recent: Effect.suspend(references).pipe(Effect.withSpan("TeamMessageGate.recent")),
       matching: Effect.fn("TeamMessageGate.matching")(function* (input) {
         if (!/<team-(?:memory|skill)\s/u.test(input.text)) return [];
         const entries = (yield* references()).filter(

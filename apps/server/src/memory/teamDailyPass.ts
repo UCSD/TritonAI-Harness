@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 import type { ServerSettingsService } from "../serverSettings.ts";
+import { teamSharingOf } from "../teams/teamActivity.ts";
 import type { TextGeneration } from "../textGeneration/TextGeneration.ts";
 import {
   type ActivityExtent,
@@ -64,29 +65,30 @@ const encodeMarker = Schema.encodeEffect(Schema.fromJsonString(TeamDailyMarker))
 /** How each of `threadIds` stands now, deleted threads included. */
 const threadsNow = Effect.fn("teamMemory.threadsNow")(function* (threadIds: ReadonlyArray<string>) {
   const sql = yield* SqlClient.SqlClient;
+  const sharing = teamSharingOf(sql);
   const threads = new Map<string, TeamDailyThreadNow>();
   for (let index = 0; index < threadIds.length; index += 500) {
     const rows = yield* sql<{
       readonly threadId: string;
       readonly projectId: string;
-      readonly deletedAt: string | null;
-      readonly offAt: string | null;
+      readonly deleted: number;
+      readonly off: number;
       readonly resumedAt: string | null;
     }>`
       SELECT
-        thread_id AS "threadId",
-        project_id AS "projectId",
-        deleted_at AS "deletedAt",
-        team_sharing_off_at AS "offAt",
-        team_sharing_resumed_at AS "resumedAt"
-      FROM harness_activity_threads
-      WHERE ${sql.in("thread_id", threadIds.slice(index, index + 500))}
+        t.thread_id AS "threadId",
+        t.project_id AS "projectId",
+        ${sharing.deleted} AS "deleted",
+        ${sharing.off} AS "off",
+        ${sharing.resumedAt} AS "resumedAt"
+      FROM harness_activity_threads AS t
+      WHERE ${sql.in("t.thread_id", threadIds.slice(index, index + 500))}
     `;
     for (const row of rows)
       threads.set(row.threadId, {
         projectId: row.projectId,
-        deleted: row.deletedAt !== null,
-        off: row.offAt !== null,
+        deleted: Boolean(row.deleted),
+        off: Boolean(row.off),
         resumedAt: row.resumedAt,
       });
   }
@@ -120,6 +122,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
   const lock = yield* Semaphore.make(1);
   const source = yield* Ref.make<TeamDailySource | null>(null);
   const statuses = new Map<string, TeamDailyStatus>();
+  let recordUnreadable = false;
   const directory = path.join(input.stateDir, "team-daily");
   const stateFile = path.join(directory, "state.json");
 
@@ -129,21 +132,34 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
     Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
   );
 
-  /**
-   * Where an account's record waits while another account is signed in here: outside
-   * `directory`, which the model runs in, so it never sees another account's summaries.
-   */
-  const setAsideFile = (author: string) =>
-    path.join(input.stateDir, "team-daily-accounts", `${sha256(author)}.json`);
+  const setAsideDirectory = path.join(input.stateDir, "team-daily-accounts");
+  /** Where an account's record waits while another account is signed in here. */
+  const setAsideFile = (author: string) => path.join(setAsideDirectory, `${sha256(author)}.json`);
 
-  const readStateAt = (file: string) =>
-    fs.readFileString(file).pipe(
-      Effect.flatMap(decodeState),
-      Effect.map((state) => Option.some(structuredClone(state) as State)),
-      // A missing or unreadable record starts over: a fresh record publishes nothing old.
-      Effect.orElseSucceed(() => Option.none<State>()),
-    );
+  /**
+   * Only a missing record starts over. One that can't be read still says what teams have and what
+   * must be withdrawn, so replacing it would strand that work there.
+   */
+  const readStateAt = Effect.fn("teamMemory.readState")(
+    function* (file: string) {
+      if (!(yield* fs.exists(file))) return Option.none<State>();
+      const state = yield* decodeState(yield* fs.readFileString(file));
+      return Option.some(structuredClone(state) as State);
+    },
+    Effect.tapError(() => Effect.sync(() => void (recordUnreadable = true))),
+  );
   const readState = readStateAt(stateFile);
+  const readSetAside = fs.readDirectory(setAsideDirectory).pipe(
+    Effect.orElseSucceed((): string[] => []),
+    Effect.flatMap((files) =>
+      Effect.forEach(files, (file) =>
+        readStateAt(path.join(setAsideDirectory, file)).pipe(
+          Effect.orElseSucceed(() => Option.none<State>()),
+        ),
+      ),
+    ),
+    Effect.map((records) => records.flatMap((record) => Option.toArray(record))),
+  );
   const writeStateAt = (file: string, state: State) =>
     encodeState(state).pipe(
       Effect.flatMap((contents) =>
@@ -225,7 +241,6 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       if (keyed.length === 0) continue;
       if (!(yield* sharingEnabled)) return null;
       const result = yield* generate({
-        cwd: directory,
         day,
         teamName: workspace.teamName,
         threads: keyed.map(({ key, thread }) => ({
@@ -574,6 +589,8 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       ]),
     );
     const problems: string[] = [];
+    // Shown first: only the user can settle these.
+    const removals: string[] = [];
     for (const day of Object.keys(team.days).toSorted()) {
       const record = team.days[day]!;
       /**
@@ -581,7 +598,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
        * earlier generation was published or may have been sent, or a withdrawn one the team
        * has or may have. It holds until a file without it is confirmed.
        */
-      const withRemoval = (message: string) => {
+      const report = (message: string) => {
         const withdrawn = renderTeamDailyFile(
           record,
           { day, author: state.author },
@@ -593,16 +610,16 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
             (withdrawn.includes(threadId) &&
               (section.publishedText !== null || record.attempt?.included[threadId] !== undefined)),
         );
-        return owed
-          ? `${message} A thread you chose not to share may still be in it; remove it in SharePoint, or ask your administrator.`
-          : message;
+        if (owed)
+          removals.push(
+            `${message} A thread you chose not to share may still be in it; remove it in SharePoint, or ask your administrator.`,
+          );
+        else problems.push(message);
       };
       // A file is only ever updated, checked, or removed in the folder it was first sent to.
       if ((record.storageKey ?? null) !== null && record.storageKey !== workspace.storageKey) {
-        problems.push(
-          withRemoval(
-            `Your shared memory for ${day} is in the team's previous folder, so Harness can't update or remove it there. Ask your administrator.`,
-          ),
+        report(
+          `Your shared memory for ${day} is in the team's previous folder, so Harness can't update or remove it there. Ask your administrator.`,
         );
         continue;
       }
@@ -631,16 +648,12 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       );
       if (settled === "lost") return "lost" as const;
       if (settled === "held") {
-        problems.push(
-          withRemoval(`Harness couldn't confirm whether ${day} was saved; it will check again.`),
-        );
+        report(`Harness couldn't confirm whether ${day} was saved; it will check again.`);
         continue;
       }
       if (settled === "ambiguous") {
-        problems.push(
-          withRemoval(
-            `Your shared memory for ${day} was changed in SharePoint, so Harness can't tell what it holds and won't change it.`,
-          ),
+        report(
+          `Your shared memory for ${day} was changed in SharePoint, so Harness can't tell what it holds and won't change it.`,
         );
         continue;
       }
@@ -686,10 +699,8 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       // Noted once the day's outcome is known, so it says only what the team may still have.
       const noteWaiting = () => {
         if (rendered.deferred.length > 0)
-          problems.push(
-            withRemoval(
-              `Some of ${day}'s newest work is waiting because that day's shared memory reached its size limit.`,
-            ),
+          report(
+            `Some of ${day}'s newest work is waiting because that day's shared memory reached its size limit.`,
           );
       };
       const privacyCleanup = rendered.freshThreads.size === 0 && owesWithdrawal;
@@ -733,9 +744,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       if ((record.storageKey ?? null) === null) {
         if (workspace.storageKey === null) {
           noteWaiting();
-          problems.push(
-            withRemoval(`Harness couldn't confirm the team's folder, so ${day} waits.`),
-          );
+          report(`Harness couldn't confirm the team's folder, so ${day} waits.`);
           continue;
         }
         record.storageKey = workspace.storageKey;
@@ -778,7 +787,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
         // Uncertain content requests stay recorded until their remote outcome is known.
         // Other days and the marker still progress; definite no-send failures can retry.
         noteWaiting();
-        problems.push(withRemoval(`${day}: ${result.message}`));
+        report(`${day}: ${result.message}`);
         continue;
       }
       if (result.kind === "changed") {
@@ -786,7 +795,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
         record.attempt.confirmedUnsent = true;
         yield* writeState(state);
         noteWaiting();
-        problems.push(withRemoval(`${day}: ${result.message}`));
+        report(`${day}: ${result.message}`);
         continue;
       }
       if (result.kind === "rejected") {
@@ -795,7 +804,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
         if (record.publishedSha === null) record.storageKey = null;
         yield* writeState(state);
         noteWaiting();
-        problems.push(withRemoval(`${day}: ${result.message}`));
+        report(`${day}: ${result.message}`);
         continue;
       }
       delete record.attempt;
@@ -816,6 +825,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
       yield* setStatus(workspace.teamId, { lastPublishedAt: yield* nowIso });
       noteWaiting();
     }
+    problems.unshift(...removals);
     const marker = yield* publishMarker(attached, state, team, workspace);
     if (marker === "held" && problems.length > 0)
       // A day's problem, such as text the team may still have, says more than the marker's.
@@ -837,6 +847,11 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
     state: "held",
     message: "Experimental Teams is off, so background sharing is paused.",
   } as const;
+  const unreadable = {
+    state: "held",
+    message:
+      "Harness couldn't read its record of what this computer shared, so sharing is paused. It will try again.",
+  } as const;
   /** Never recorded while Teams is off, where it would outlive the pause. */
   const reportMemoryOff = (teamId: string) =>
     teamsEnabled.pipe(
@@ -846,15 +861,19 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
   const pass = Effect.gen(function* () {
     const attached = yield* Ref.get(source);
     if (!attached) return;
+    recordUnreadable = false;
     const stored = yield* readState;
     if (!(yield* teamsEnabled)) {
-      if (Option.isNone(stored)) return;
-      const records = Object.values(stored.value.teams).flatMap((team) => Object.values(team.days));
+      // An account's withdrawals wait in its own record until it is signed in here again.
+      const teams = [...Option.toArray(stored), ...(yield* readSetAside)].flatMap((state) =>
+        Object.values(state.teams),
+      );
+      const records = teams.flatMap((team) => Object.values(team.days));
       const threads = yield* provide(
         threadsNow([...new Set(records.flatMap((day) => Object.keys(day.sections)))]),
       );
       const owed =
-        Object.values(stored.value.teams).some((team) => team.marker?.privacyCleanup === true) ||
+        teams.some((team) => team.marker?.privacyCleanup === true) ||
         records.some((day) =>
           Object.entries(day.sections).some(([threadId, section]) => {
             const current = threads.get(threadId);
@@ -976,6 +995,8 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
     run: lock.withPermits(1)(pass),
     status: Effect.fn("TeamDailyHost.status")(function* (teamId: string) {
       const current = statuses.get(teamId) ?? null;
+      if (recordUnreadable)
+        return { ...unreadable, lastPublishedAt: current?.lastPublishedAt ?? null };
       if (yield* teamsEnabled) return current;
       return { ...paused, lastPublishedAt: current?.lastPublishedAt ?? null };
     }),

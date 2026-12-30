@@ -295,6 +295,28 @@ describe("Local team copies", () => {
     }),
   );
 
+  it.effect("notices a change from a device whose clock is behind another's", () =>
+    Effect.gen(function* () {
+      const { f, source, synced } = yield* memberOfTeam;
+      const stamp = (device: string, at: string) =>
+        f.contents.set(
+          `rootA:Daily/${bob}/${device}.changes.json`,
+          JSON.stringify({ version: 1, months: { "2025-01": at } }),
+        );
+      const behind = "99999999-9999-4999-8999-999999999999";
+      f.children.get(`rootA:Daily/${bob}`)!.push(`${behind}.changes.json`);
+      stamp(deviceId, "2026-10-10T12:05:00.000Z");
+      stamp(behind, "2026-10-10T11:00:00.000Z");
+      yield* source.teams;
+      yield* source.list(teamA);
+      yield* synced;
+      expect(paths(yield* source.list(teamA))).not.toContain(dailyIn("2025-01", "2025-01-05"));
+      yield* synced;
+      stamp(behind, "2026-10-10T12:00:00.000Z");
+      expect(paths(yield* source.list(teamA))).toContain(dailyIn("2025-01", "2025-01-05"));
+    }),
+  );
+
   it.effect("retries a changed older month after a listed document could not be read", () =>
     Effect.gen(function* () {
       const { source, f, marker, synced } = yield* memberOfTeam;
@@ -384,11 +406,34 @@ describe("Local team copies", () => {
       const prunes = team.f.mirror.prunes;
       expect(yield* team.mirrors).toEqual([expect.objectContaining({ state: "mirrored" })]);
       expect(team.f.mirror.prunes).toBe(prunes);
+      team.f.mirror.copied.add(teamA);
       delete team.f.roles[teamA]!.alice;
       expect(yield* team.mirrors).toEqual([expect.objectContaining({ state: "detached" })]);
       expect(team.f.mirror.prunes).toBe(prunes + 1);
       yield* team.mirrors;
       expect(team.f.mirror.prunes).toBe(prunes + 1);
+    }),
+  );
+
+  it.effect("says a copy is still here until its removal succeeds, and retries it", () =>
+    Effect.gen(function* () {
+      const team = yield* memberOfTeam;
+      team.f.mirror.copied.add(teamA);
+      team.f.mirror.stuck = true;
+      delete team.f.roles[teamA]!.alice;
+      expect(yield* team.mirrors).toEqual([
+        expect.objectContaining({
+          state: "detached",
+          message: expect.stringContaining("couldn't remove the local copy"),
+        }),
+      ]);
+      team.f.mirror.stuck = false;
+      expect(yield* team.mirrors).toEqual([
+        expect.objectContaining({
+          state: "detached",
+          message: expect.stringContaining("the local copy was removed"),
+        }),
+      ]);
     }),
   );
 

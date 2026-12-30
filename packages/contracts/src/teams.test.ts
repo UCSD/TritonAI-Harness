@@ -122,6 +122,7 @@ describe("team document publish/update compatibility", () => {
       decodeProject({
         action: channel === "project-skill" ? "skill-publish" : "memory-publish",
         projectId,
+        teamId,
         ...(channel === "project-skill" ? { description } : {}),
         ...fields,
       });

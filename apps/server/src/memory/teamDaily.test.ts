@@ -62,6 +62,22 @@ describe("renderTeamDailyFile size budget", () => {
     expect(bytes(rendered.text!)).toBeLessThanOrEqual(MAX_TEAM_DAILY_BYTES);
   });
 
+  it("leaves out the note about waiting work when published text fills the file", () => {
+    const render = (size: number, grown: number) =>
+      renderTeamDailyFile(
+        dayWith({
+          full: section(block("full", grown), block("full", size), "2026-10-10T09:00:00.000Z"),
+        }),
+        header,
+        { threads: shared(["full"]), linkedProjects: LINKED },
+      );
+    const room = MAX_TEAM_DAILY_BYTES - bytes(render(0, 0).text!);
+    const rendered = render(room, room + 1_000);
+    expect(rendered.deferred).toEqual(["full"]);
+    expect(rendered.included.get("full")).toBe(block("full", room));
+    expect(bytes(rendered.text!)).toBe(MAX_TEAM_DAILY_BYTES);
+  });
+
   it("still removes a thread chosen as Don't share from a full day", () => {
     const day = dayWith({
       grown: section(block("grown", 40_000), block("grown", 25_000), "2026-10-10T09:00:00.000Z"),

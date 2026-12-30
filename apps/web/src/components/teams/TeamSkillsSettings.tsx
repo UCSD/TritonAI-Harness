@@ -313,6 +313,7 @@ function ProjectTeamSkills({
   };
   /** Replaces the team's edited copy with the user's own skill as it is now. */
   const shareMine = async (row: TeamProjectSkillRow, localPath: string) => {
+    if (link === null || link === "unlinked") return;
     const confirmed = await ensureLocalApi().dialogs.confirm(
       `Replace ${teamName}’s copy of “${row.label}” with yours?\n\nEdits made to the team’s copy are replaced for everyone. They stay in its History in Teams.`,
     );
@@ -322,6 +323,7 @@ function ProjectTeamSkills({
     const result = await run({
       action: "skill-share",
       projectId,
+      teamId: link.teamId,
       localPath,
       version: own.version,
       replace: true,
@@ -515,10 +517,11 @@ function ProjectTeamSkills({
         onTurnOff={(path) => void turnOff(path)}
         onClose={() => setReview(null)}
       />
-      {sharing ? (
+      {sharing && link ? (
         <ShareSkillsDialog
           environmentId={environmentId}
           projectId={projectId}
+          teamId={link.teamId}
           teamName={teamName}
           onClose={() => setSharing(false)}
           onShared={() => void load()}

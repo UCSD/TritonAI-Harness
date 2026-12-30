@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { vi } from "vite-plus/test";
 import * as TestClock from "effect/testing/TestClock";
 import { teamDailyPath } from "../memory/teamDaily.ts";
 import type { TeamDailyWorkspace } from "../memory/teamDailySource.ts";
@@ -238,6 +239,24 @@ describe("Daily team memory writes", () => {
       ]);
       expect(yield* team.write("# gone")).toEqual({ kind: "lost" });
       expect(team.changes()).toEqual([]);
+    }),
+  );
+
+  it.effect("never takes losing the team for a removed file", () =>
+    Effect.gen(function* () {
+      const team = yield* linked;
+      const request = { teamId: teamA, author, path, storageKey: team.workspace.storageKey };
+      const execute = team.storage.execute;
+      using read = vi.spyOn(team.storage, "execute").mockImplementation((...args) => {
+        // Membership ends after the author was checked, so the lookup inside the read fails.
+        delete team.f.roles[teamA]!.alice;
+        return execute(...args);
+      });
+      expect(yield* team.source.inspect(request)).toEqual({ kind: "lost" });
+      read.mockRestore();
+      team.f.roles[teamA]!.alice = "owner";
+      team.f.removed.add(`rootA:${path}`);
+      expect(yield* team.source.inspect(request)).toEqual({ kind: "missing" });
     }),
   );
 

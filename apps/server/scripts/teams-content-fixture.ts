@@ -120,8 +120,10 @@ async function start(flags: Map<string, string | true>) {
       T3CODE_PORT: String(port),
       T3CODE_SINGLE_ORIGIN_DEV: "1",
     };
-    for (const name of ["VITE_HTTP_URL", "VITE_WS_URL", "HOST", "T3CODE_DEV_AUTH_TOKEN"])
+    for (const name of ["VITE_HTTP_URL", "VITE_WS_URL", "T3CODE_DEV_AUTH_TOKEN"])
       delete webEnv[name];
+    // Set, not removed: a HOST in the repository's .env would otherwise expose it to the network.
+    webEnv.HOST = "127.0.0.1";
     web = NodeChildProcess.spawn(vp!, ["dev"], {
       cwd: NodePath.join(sourceRoot, "apps/web"),
       env: webEnv,

@@ -558,6 +558,7 @@ it("shares chosen skills of your own as they were shown", async () => {
         storage: null,
         localText: "# Checklist\n\nThe steps.",
         version: "3".repeat(64),
+        localSkills: [skill("Checklist", { version: "3".repeat(64) })],
       };
     if (command.action === "skill-share") {
       shared.push(command.localPath);
@@ -588,6 +589,7 @@ it("shares chosen skills of your own as they were shown", async () => {
   expect(mocks.calls).toContainEqual({
     action: "skill-share",
     projectId,
+    teamId: link.teamId,
     localPath: mine[0]!.localPath,
     version: "3".repeat(64),
   });
@@ -639,6 +641,7 @@ it("lets you replace a copy a teammate edited, or stop sharing it", async () => 
   expect(mocks.calls).toContainEqual({
     action: "skill-share",
     projectId,
+    teamId: link.teamId,
     localPath,
     version: "4".repeat(64),
     replace: true,

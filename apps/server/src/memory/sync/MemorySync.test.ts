@@ -1556,6 +1556,54 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("MemorySync", (it
       }),
   );
 
+  it.effect("keeps a record of team copies it can't read, so they can still be removed", () =>
+    Effect.gen(function* () {
+      const mac = yield* setup(new FakeOneDrive(), MAC);
+      const sync = yield* MemorySync.MemorySync.pipe(Effect.provide(mac.layer));
+      const team = fakeTeamSource();
+      team.files.set("Memory/a/d/1.md", { eTag: "e1", text: "First" });
+      yield* sync.teams.attach(team.source);
+      yield* sync.teams.sync;
+      const record = (yield* mac.read(".sync/teams.json"))!;
+      yield* mac.write(".sync/teams.json", "{");
+      yield* sync.teams.sync;
+      assert.strictEqual(yield* mac.read(".sync/teams.json"), "{");
+      yield* mac.write(".sync/teams.json", record);
+      team.kept = false;
+      yield* sync.teams.prune;
+      assert.isFalse(yield* mac.fs.exists(mac.path.join(mac.vault, FOLDER)));
+    }),
+  );
+
+  it.effect("clears a download that stopped before it was put in place", () =>
+    Effect.gen(function* () {
+      const mac = yield* setup(new FakeOneDrive(), MAC);
+      const sync = yield* MemorySync.MemorySync.pipe(Effect.provide(mac.layer));
+      const team = fakeTeamSource();
+      const relative = `${FOLDER}/Memory/a/d/1.md`;
+      const temporary = mac.path.join(mac.vault, `${relative}.sync.tmp`);
+      team.files.set("Memory/a/d/1.md", { eTag: "e1", text: "Withdrawn note" });
+      yield* sync.teams.attach(team.source);
+      const reached = yield* Deferred.make<void>();
+      mac.hooks.afterWrite = (target) =>
+        target === temporary
+          ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.void;
+      const running = yield* sync.teams.sync.pipe(Effect.forkChild);
+      yield* Deferred.await(reached);
+      yield* Fiber.interrupt(running);
+      mac.hooks.afterWrite = null;
+      assert.isFalse(yield* mac.fs.exists(temporary));
+
+      // A process that stopped there leaves the file; its author withdraws the note meanwhile.
+      yield* mac.fs.writeFileString(temporary, "Withdrawn note");
+      team.files.clear();
+      yield* sync.teams.sync;
+      assert.isFalse(yield* mac.fs.exists(temporary));
+      assert.isNull(yield* mac.read(relative));
+    }),
+  );
+
   it.effect("copies a team's documents, follows its changes, and bounds each pass", () =>
     Effect.gen(function* () {
       const mac = yield* setup(new FakeOneDrive(), MAC);

@@ -131,6 +131,7 @@ describe("Synthetic Teams creation", () => {
         yield* services.project.execute("s", {
           action: "memory-publish",
           projectId,
+          teamId: team.id,
           recordId: "cccccccc-0000-4000-a000-000000000002",
           deviceId: "dddddddd-0000-4000-a000-000000000002",
           title: "SYNTHETIC first note",
@@ -490,6 +491,7 @@ describe("Team document list summaries", () => {
         yield* project.execute("s", {
           action: "memory-publish",
           projectId,
+          teamId: SYNTHETIC_TEAMS.alpha.id,
           recordId: `cccccccc-0000-4000-a000-${String(index).padStart(12, "0")}`,
           deviceId: "dddddddd-0000-4000-a000-000000000001",
           title: `Bulk note ${index}`,

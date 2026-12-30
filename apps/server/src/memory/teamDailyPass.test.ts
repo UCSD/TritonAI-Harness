@@ -261,6 +261,22 @@ const reshare = (threadId: string, resumedAt: string) =>
       WHERE thread_id = ${threadId}
     `;
   });
+/** Makes a thread a side chat, a delegated task, or a fork of another. */
+const childOf = (threadId: string, parentThreadId: string, kind: "side-chat" | "task" | "fork") =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const lineage = JSON.stringify({
+      parentThreadId,
+      relationshipToParent: kind === "task" ? "subagent" : "fork",
+      rootThreadId: parentThreadId,
+      ...(kind === "side-chat" ? { sideChat: true } : {}),
+    });
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.lineage', json(${lineage}))
+      WHERE thread_id = ${threadId}
+    `;
+  });
 const deleteThread = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -1865,6 +1881,142 @@ it.layer(NodeServices.layer)("team daily memory", (it) => {
         teams.state.account = alice;
         yield* pass.run;
         assert.strictEqual(yield* deviceIdOf(harness.baseDir), device);
+        const text = teams.file(TEAM_A, dayOf(10), device)!;
+        assert.include(text, "kept");
+        assert.notInclude(text, "regretted");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("keeps a thread's side chats and tasks out with it, but not its forks", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      yield* Effect.gen(function* () {
+        yield* TestClock.setTime(new Date(2026, 9, 10, 20).getTime());
+        yield* seedWorld;
+        yield* seedThread("t-side", "p-a1", "Side question");
+        yield* childOf("t-side", "t-a1", "side-chat");
+        yield* seedThread("t-task", "p-a1", "Task");
+        yield* childOf("t-task", "t-side", "task");
+        yield* seedThread("t-fork", "p-a1", "Fork");
+        yield* childOf("t-fork", "t-a1", "fork");
+        for (const [threadId, text] of [
+          ["t-a1", "main work"],
+          ["t-side", "side work"],
+          ["t-task", "task work"],
+          ["t-fork", "fork work"],
+        ] as const)
+          yield* say(threadId, text, at(10, 12));
+        const teams = fakeTeams();
+        teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
+        const pass = yield* makePass(harness.baseDir);
+        yield* pass.attach(teams.source);
+        yield* pass.run;
+        const device = yield* deviceIdOf(harness.baseDir);
+        const text = () => teams.file(TEAM_A, dayOf(10), device)!;
+        for (const work of ["main work", "side work", "task work", "fork work"])
+          assert.include(text(), work);
+
+        yield* setSharing("t-a1", false);
+        yield* pass.run;
+        assert.include(text(), "fork work");
+        for (const work of ["main work", "side work", "task work"]) assert.notInclude(text(), work);
+        // New work in them never reaches the model either.
+        harness.prompts.length = 0;
+        yield* say("t-side", "more side work", at(10, 13));
+        yield* say("t-fork", "more fork work", at(10, 13));
+        yield* TestClock.setTime(new Date(2026, 9, 11, 9).getTime());
+        yield* pass.run;
+        const read = harness.prompts.flatMap((prompt) => prompt.threads.map((t) => t.activity));
+        assert.include(read.join(), "more fork work");
+        assert.notInclude(read.join(), "side work");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("keeps a record it can't read, and what it owes, instead of starting over", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateFile = harness.path.join(harness.baseDir, "team-daily", "state.json");
+        yield* TestClock.setTime(new Date(2026, 9, 10, 20).getTime());
+        yield* seedWorld;
+        yield* say("t-a1", "regretted", at(10, 12));
+        const teams = fakeTeams();
+        teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
+        const pass = yield* makePass(harness.baseDir);
+        yield* pass.attach(teams.source);
+        yield* pass.run;
+        const saved = yield* fs.readFileString(stateFile);
+        yield* setSharing("t-a1", false);
+        const writes = teams.allWrites.length;
+        yield* fs.writeFileString(stateFile, "{");
+        yield* Effect.ignore(pass.run);
+        assert.strictEqual(yield* fs.readFileString(stateFile), "{");
+        assert.strictEqual(teams.allWrites.length, writes);
+        assert.include((yield* pass.status(TEAM_A))!.message!, "couldn't read its record");
+
+        yield* fs.writeFileString(stateFile, saved);
+        yield* pass.run;
+        assert.strictEqual(teams.teamFiles(TEAM_A).length, 0);
+        assert.notInclude((yield* pass.status(TEAM_A))?.message ?? "", "couldn't read its record");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("says text it couldn't withdraw may remain before any other day's problem", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      yield* Effect.gen(function* () {
+        yield* TestClock.setTime(new Date(2026, 9, 11, 20).getTime());
+        yield* seedWorld;
+        yield* say("t-a1-other", "never fits", at(10, 12));
+        yield* say("t-a1", "regretted", at(11, 12));
+        const teams = fakeTeams();
+        teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
+        teams.state.rejectPaths = new RegExp(dayOf(10));
+        const pass = yield* makePass(harness.baseDir);
+        yield* pass.attach(teams.source);
+        yield* pass.run;
+        assert.include((yield* pass.status(TEAM_A))!.message!, "Too large");
+        const device = yield* deviceIdOf(harness.baseDir);
+        yield* setSharing("t-a1", false);
+        teams.editRemote(TEAM_A, dayOf(11), device, "A teammate's own version");
+        yield* pass.run;
+        assert.include((yield* pass.status(TEAM_A))!.message!, "chose not to share");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("withdraws a returning account's work while Teams is off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* TestClock.setTime(new Date(2026, 9, 10, 20).getTime());
+        yield* seedWorld;
+        yield* say("t-a1", "kept", at(10, 12));
+        yield* say("t-a1-other", "regretted", at(10, 12));
+        const teams = fakeTeams();
+        teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
+        const alice = teams.state.account;
+        const pass = yield* makePass(harness.baseDir);
+        yield* pass.attach(teams.source);
+        yield* pass.run;
+        const device = yield* deviceIdOf(harness.baseDir);
+        // Another account's pass sets the first one's record aside; it owes nothing itself.
+        teams.state.account = {
+          kind: "signed-in",
+          author: BOB,
+          authorName: "Bob",
+          workspaces: [],
+        };
+        yield* pass.run;
+        yield* settings.updateSettings({ experimentalTeamsEnabled: false });
+        teams.state.account = alice;
+        yield* setSharing("t-a1-other", false);
+        yield* pass.run;
         const text = teams.file(TEAM_A, dayOf(10), device)!;
         assert.include(text, "kept");
         assert.notInclude(text, "regretted");

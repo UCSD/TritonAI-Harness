@@ -378,14 +378,25 @@ export function teamProjectFixture() {
     }),
   );
   // The memory sync engine's side of team copies: tests run the attached source themselves.
-  const mirror = { source: null as TeamMirrorSource | null, prunes: 0, syncs: 0 };
+  const mirror = {
+    source: null as TeamMirrorSource | null,
+    prunes: 0,
+    syncs: 0,
+    /** Teams with files on disk; `stuck` ones can't be removed. */
+    copied: new Set<string>(),
+    stuck: false,
+  };
   const mirrorHost = TeamMirrorHost.of({
     attach: (source) =>
       Effect.sync(() => {
         mirror.source = source;
       }),
     sync: Effect.sync(() => void mirror.syncs++),
-    prune: Effect.sync(() => void mirror.prunes++),
+    prune: Effect.sync(() => {
+      mirror.prunes++;
+      if (!mirror.stuck) mirror.copied.clear();
+    }),
+    copied: Effect.sync(() => new Set(mirror.copied)),
   });
   // Daily team memory's host: tests drive the attached Teams-side source themselves.
   const daily = { source: null as TeamDailySource | null, runs: 0 };

@@ -774,8 +774,10 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  // Without a readable ownership record, existing local files remain unmanaged.
+  // Only a missing record is an empty one. Replacing one that can't be read now would leave its
+  // copies on this computer after team access ends, with nothing to say they are Harness's.
   const readTeamState = fs.readFileString(teamStateFile).pipe(
+    Effect.catchIf(isNotFound, () => Effect.succeed('{"version":1,"teams":{}}')),
     Effect.flatMap((raw) => decodeTeamMirrorState(raw)),
     Effect.map((state): Record<string, TeamMirrorEntry> =>
       Object.fromEntries(
@@ -792,7 +794,12 @@ export const make = Effect.gen(function* () {
           ]),
       ),
     ),
-    Effect.orElseSucceed((): Record<string, TeamMirrorEntry> => ({})),
+    Effect.mapError(
+      () =>
+        new MemorySyncFailure({
+          message: "Harness couldn't read its record of team copies on this computer.",
+        }),
+    ),
   );
   // Encodes when run, not when built: passes write the record they finished with.
   const writeTeamState = (teams: Record<string, TeamMirrorEntry>) =>
@@ -829,18 +836,23 @@ export const make = Effect.gen(function* () {
     return true;
   });
 
+  const temporaryCopyOf = (filePath: string) => `${filePath}.sync.tmp`;
+  const removeTemporaryCopy = (filePath: string) =>
+    fs.remove(temporaryCopyOf(filePath)).pipe(Effect.catchIf(isNotFound, () => Effect.void));
   /** Recheck after the asynchronous temporary write, immediately before installing the copy. */
   const installTeamBytes = Effect.fn("memorySync.installTeamBytes")(
     function* (filePath: string, bytes: Uint8Array) {
       yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
-      const temporary = `${filePath}.sync.tmp`;
-      yield* fs.writeFile(temporary, bytes);
-      if (!(yield* teamsEnabled)) {
-        yield* fs.remove(temporary).pipe(Effect.catchIf(isNotFound, () => Effect.void));
-        return false;
-      }
-      yield* fs.rename(temporary, filePath);
-      return yield* teamsEnabled;
+      const temporary = temporaryCopyOf(filePath);
+      return yield* Effect.gen(function* () {
+        yield* fs.writeFile(temporary, bytes);
+        if (!(yield* teamsEnabled)) {
+          yield* removeTemporaryCopy(filePath);
+          return false;
+        }
+        yield* fs.rename(temporary, filePath);
+        return yield* teamsEnabled;
+      }).pipe(Effect.onError(() => removeTemporaryCopy(filePath).pipe(Effect.ignore)));
     },
     (effect, filePath) =>
       effect.pipe(
@@ -945,6 +957,13 @@ export const make = Effect.gen(function* () {
         (entry.synced[relativePath] !== undefined || pending.previousSha256 !== pending.sha256)
       )
         entry.synced[relativePath] = { sha256: pending.sha256, eTag: pending.eTag };
+      // Only this record names a download that stopped before its rename.
+      yield* removeTemporaryCopy(toLocalPath(relativePath)).pipe(
+        Effect.mapError(
+          () =>
+            new MemorySyncFailure({ message: `Could not clear a download of ${relativePath}.` }),
+        ),
+      );
       delete entry.pendingDownloads[relativePath];
     }
     for (const relativePath of Object.keys(entry.skippedReads))
@@ -1092,6 +1111,16 @@ export const make = Effect.gen(function* () {
             ),
       ),
     ),
+    // A paused copy keeps its record after its files are gone, so the disk decides.
+    copied: readTeamState.pipe(
+      Effect.flatMap((teams) =>
+        Effect.filter(Object.entries(teams), ([folder]) =>
+          fs.exists(path.join(teamsDirectory, folder)).pipe(Effect.orElseSucceed(() => true)),
+        ),
+      ),
+      Effect.map((copies) => new Set(copies.map(([, entry]) => entry.teamId))),
+      Effect.orElseSucceed(() => new Set<string>()),
+    ),
     sync: withTeamSource((source, teams, active) =>
       Effect.forEach(
         active,
@@ -1131,15 +1160,12 @@ export const layer = Layer.effect(
     // Remove paused copies before any provider can discover them at startup, without waiting
     // for the first scheduled pass or for the Teams source to attach.
     yield* service.teams.prune;
-    yield* Effect.sleep(STARTUP_DELAY).pipe(
-      Effect.andThen(
-        service.syncNow.pipe(
-          Effect.andThen(service.teams.sync),
-          Effect.repeat(Schedule.spaced(SYNC_INTERVAL)),
-        ),
-      ),
-      Effect.forkScoped,
-    );
+    // Separate schedules, so slow team storage never delays personal sync.
+    for (const pass of [service.syncNow, service.teams.sync])
+      yield* Effect.sleep(STARTUP_DELAY).pipe(
+        Effect.andThen(pass.pipe(Effect.repeat(Schedule.spaced(SYNC_INTERVAL)))),
+        Effect.forkScoped,
+      );
     yield* settings.streamChanges.pipe(
       Stream.map((next) => next.memoryEnabled && next.memorySyncEnabled),
       Stream.changes,

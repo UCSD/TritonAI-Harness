@@ -315,7 +315,9 @@ export function renderTeamDailyFile(
   }
   const result = { included, freshProjects, freshThreads, withdrawn, dropped, frozen, deferred };
   if (included.size === 0) return { text: null, ...result };
-  return { text: fileOf(deferred.length), ...result };
+  // What the team already has can fill the file, leaving no room for the note.
+  const noted = fileOf(deferred.length);
+  return { text: bytes(noted) <= MAX_TEAM_DAILY_BYTES ? noted : fileOf(0), ...result };
 }
 
 const KIND_LABELS = {

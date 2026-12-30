@@ -41,7 +41,12 @@ environment (which local projects are linked). The rules below hold across all o
 ## Daily memory
 
 - Only this device writes its own daily file. Only work in linked projects, done after the link
-  began sharing and in threads still shared, reaches the summarizing model.
+  began sharing and in threads still shared, reaches the summarizing model. The model can read no
+  file here: thread text can carry instructions, and its answer goes to a whole team.
+- Side chats, delegated tasks, and workflow steps on this environment follow the Don't share and
+  deletion of the thread they started from. A fork copies the choice when made, then has its own.
+- An agent's answer can quote another team's copy, so the summary leaves out what came from team
+  notes. Only the prompt enforces that; the memory evals cover it.
 - The local record keeps the text last published for each thread. Unlinking a project keeps
   published text and never adds to it; choosing Don't share removes it. Unpublished text from a
   thread that no longer qualifies is dropped for good, even if the thread qualifies again.

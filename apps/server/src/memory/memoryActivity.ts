@@ -7,7 +7,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { auxiliaryMessageCondition } from "../teams/teamActivity.ts";
+import { auxiliaryMessageCondition, teamSharingOf } from "../teams/teamActivity.ts";
 
 import {
   type MemoryActivityMessage,
@@ -62,16 +62,18 @@ export interface TeamActivityScope {
  * the project is linked, with the message after its link began sharing. Reading activity and
  * waiting for streaming turns both use it, so excluded work never holds back included work.
  */
-const teamScopeCondition = (sql: SqlClient.SqlClient, scope: TeamActivityScope) =>
-  sql`AND t.deleted_at IS NULL
-    AND p.deleted_at IS NULL
-    AND t.team_sharing_off_at IS NULL
-    AND (t.team_sharing_resumed_at IS NULL OR m.created_at >= t.team_sharing_resumed_at)
+const teamScopeCondition = (sql: SqlClient.SqlClient, scope: TeamActivityScope) => {
+  const sharing = teamSharingOf(sql);
+  return sql`AND p.deleted_at IS NULL
     AND ${sql.or(
       [...scope.projects].map(
         ([projectId, since]) => sql`(p.project_id = ${projectId} AND m.created_at >= ${since})`,
       ),
-    )}`;
+    )}
+    AND NOT ${sharing.deleted}
+    AND NOT ${sharing.off}
+    AND m.created_at >= COALESCE(${sharing.resumedAt}, '')`;
+};
 
 /** When a thread's activity in the range began and ended, and a key that changes with it. */
 export interface ActivityExtent {
@@ -103,7 +105,7 @@ export const loadDayActivity = Effect.fn("memory.loadDayActivity")(function* (
       m.text,
       m.created_at AS "createdAt",
       m.updated_at AS "updatedAt",
-      t.team_sharing_resumed_at AS "sharingResumedAt",
+      ${teamSharingOf(sql).resumedAt} AS "sharingResumedAt",
       t.title AS "threadTitle",
       t.branch,
       t.linked_pull_request_json AS "linkedPullRequest",

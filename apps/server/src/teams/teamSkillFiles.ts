@@ -26,6 +26,7 @@ export interface SkillFile {
   /** Relative to the skill's folder, with forward slashes. */
   readonly path: string;
   readonly data: Uint8Array;
+  /** Only scripts keep it once shared: a document that could be run would need nobody's OK. */
   readonly executable: boolean;
 }
 
@@ -94,21 +95,32 @@ const isSafePath = (path: string) =>
         !RESERVED_NAMES.test(name),
     );
 
-const holdsCredential = (text: string) =>
+/** Formats where an unquoted value is the value itself; in code it is a variable or a call. */
+const BARE_VALUES =
+  /\.(?:md|markdown|txt|ya?ml|ini|cfg|conf|env|properties|sh|bash|zsh|bat|cmd)$/iu;
+/** Settings that say where a credential is rather than hold one. */
+const CREDENTIAL_POINTERS = /[_-](?:file|path|url|uri|endpoint|name|id|env|type)["']?\s*[:=]/iu;
+const holdsCredential = (name: string, text: string) =>
   LEAK_PATTERNS.some((pattern) => pattern.test(text)) ||
   /\b(?:sk-(?:ant|proj)-|AIza)[A-Za-z0-9_-]{16,}/u.test(text) ||
-  [...text.matchAll(CREDENTIAL_ASSIGNMENT)].some(([match]) => {
-    // Only a quoted value is written into the file; `token = read_token()` isn't one.
+  [...text.matchAll(CREDENTIAL_ASSIGNMENT)].some((found) => {
+    const [match] = found;
     const value = match.slice(match.search(/[:=]/u) + 1).trim();
+    if (/^["']?https?:/iu.test(value) || isPlaceholderCredential(value)) return false;
+    if (/^(["'])[^\s"']+\1$/u.test(value)) return true;
     return (
-      /^(["'])[^\s"']+\1$/u.test(value) &&
-      !/^.https?:/iu.test(value) &&
-      !isPlaceholderCredential(value)
+      BARE_VALUES.test(name) &&
+      !CREDENTIAL_POINTERS.test(match) &&
+      /\d/u.test(value) &&
+      /[a-z]/iu.test(value) &&
+      // `get_token_2()`, `tokens_v2[0]` and `config.token2` are code in an example.
+      !/[([]/u.test(text[found.index + match.length] ?? "") &&
+      !/^[a-z_]\w*(?:\.[a-z_]\w*)+$/iu.test(value)
     );
   });
 /** Why instructions shouldn't be shared, or null. */
 export const credentialProblem = (name: string, text: string) =>
-  holdsCredential(text)
+  holdsCredential(name, text)
     ? `${name} looks like it holds a password or key. Take it out to share this skill.`
     : null;
 
@@ -160,7 +172,7 @@ export const packSkillFiles = (files: readonly SkillFile[]) => {
         .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
         .map((file) => ({
           path: file.path,
-          ...(file.executable ? { executable: true } : {}),
+          ...(file.executable && isScript(file) ? { executable: true } : {}),
           data: Buffer.from(file.data).toString("base64"),
         })),
     }),
@@ -186,11 +198,10 @@ export const unpackSkillFiles = Effect.fn("teamSkillFiles.unpack")(function* (
     try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     catch: mismatch,
   }).pipe(Effect.flatMap(decodeBundle), Effect.mapError(mismatch));
-  const files = bundle.files.map((file): SkillFile => ({
-    path: file.path,
-    executable: file.executable === true,
-    data: Uint8Array.from(Buffer.from(file.data, "base64")),
-  }));
+  const files = bundle.files.map((file): SkillFile => {
+    const contents = { path: file.path, data: Uint8Array.from(Buffer.from(file.data, "base64")) };
+    return { ...contents, executable: file.executable === true && isScript(contents) };
+  });
   if (skillFilesProblem(files) !== null)
     return yield* invalid(
       "This skill has files Harness can’t use safely. Ask its author to share it again.",

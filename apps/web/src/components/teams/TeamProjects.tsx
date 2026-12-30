@@ -464,6 +464,7 @@ function TeamProjectDocuments({
         <ShareSkillsDialog
           environmentId={environmentId}
           projectId={projectId}
+          teamId={teamId}
           teamName={link.teamName}
           onClose={() => setSharing(false)}
           onShared={() => void runStorage({ action: "list-files", teamId })}
@@ -538,6 +539,7 @@ function projectCommand(
     case "publish": {
       const document = {
         projectId,
+        teamId: command.teamId,
         recordId: command.recordId,
         deviceId: command.deviceId,
         title: command.title,

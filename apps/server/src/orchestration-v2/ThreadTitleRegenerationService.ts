@@ -115,10 +115,13 @@ const make = Effect.gen(function* () {
     messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   ) =>
     Effect.filter(messages, (message) =>
-      teams.verifyBeforeSend({ messageId: message.id, threadId, text: message.text }).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      ),
+      // Only messages the user sends carry team context.
+      message.role !== "user"
+        ? Effect.succeed(true)
+        : teams.verifyBeforeSend({ messageId: message.id, threadId, text: message.text }).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          ),
     );
 
   const messagesThroughRun = Effect.fn("ThreadTitleRegenerationService.messagesThroughRun")(
@@ -185,6 +188,25 @@ const make = Effect.gen(function* () {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
       }
 
+      const settings = resolveProjectSettings(
+        yield* serverSettings.getSettings,
+        projection.thread.projectId,
+      ).settings;
+      // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
+      const worktreePath = projection.thread.worktreePath;
+      const worktreeExists =
+        worktreePath !== null &&
+        (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      // A deleted source should not cost the fork its title.
+      const inherited = yield* forkSource(projection.thread).pipe(
+        Effect.catchTags({
+          OrchestratorProjectionError: (error) =>
+            isProjectionStoreThreadNotFoundError(error.cause)
+              ? Effect.undefined
+              : Effect.fail(error),
+        }),
+      );
+      // Last, so team access that ended during the reads above keeps its text from the model.
       const accessibleMessages = yield* accessible(input.threadId, projection.messages);
       let context: {
         readonly message: string;
@@ -207,15 +229,6 @@ const make = Effect.gen(function* () {
           accessibleMessages.filter((message) => !message.streaming),
         );
       }
-      // A deleted source should not cost the fork its title.
-      const inherited = yield* forkSource(projection.thread).pipe(
-        Effect.catchTags({
-          OrchestratorProjectionError: (error) =>
-            isProjectionStoreThreadNotFoundError(error.cause)
-              ? Effect.undefined
-              : Effect.fail(error),
-        }),
-      );
       if (
         context.message.length === 0 &&
         context.attachments.length === 0 &&
@@ -226,15 +239,6 @@ const make = Effect.gen(function* () {
           message: "This thread has no messages to title yet.",
         };
       }
-      const settings = resolveProjectSettings(
-        yield* serverSettings.getSettings,
-        projection.thread.projectId,
-      ).settings;
-      // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
-      const worktreePath = projection.thread.worktreePath;
-      const worktreeExists =
-        worktreePath !== null &&
-        (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,

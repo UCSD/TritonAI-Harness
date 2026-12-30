@@ -519,6 +519,8 @@ export const TeamProjectCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("skill-share"),
     projectId: ProjectId,
+    /** The team the caller was shown; refused once the project is linked to another. */
+    teamId: Id,
     localPath: LocalSkillPath,
     version: TeamSkillVersion,
     replace: Schema.optionalKey(Schema.Boolean),
@@ -620,6 +622,7 @@ export const TeamProjectCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("memory-publish"),
     projectId: ProjectId,
+    teamId: Id,
     recordId: Id,
     deviceId: Id,
     title: Name,
@@ -628,6 +631,7 @@ export const TeamProjectCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("skill-publish"),
     projectId: ProjectId,
+    teamId: Id,
     recordId: Id,
     deviceId: Id,
     title: Name,
@@ -815,7 +819,7 @@ export const TeamProjectResult = Schema.Struct({
     }),
   ),
   localSkills: Schema.optionalKey(Schema.Array(TeamLocalSkill)),
-  /** From `skill-local-read`. */
+  /** From `skill-local-read`, which also lists that skill as it was read. */
   localText: Schema.optionalKey(Schema.String),
   /** From `skill-list` and `skill-share`: the caller's own skills shared with the project's team. */
   sharedSkills: Schema.optionalKey(Schema.Array(TeamSharedSkill)),

@@ -86,6 +86,26 @@ export function useSetThreadTeamSharing() {
   };
 }
 
+/** What the composer says before a new thread's first message, or null when nothing would be shared. */
+export function draftTeamSharingNotice(sharing: TeamProjectSharing, teamsEnabled = true) {
+  if (!teamsEnabled) return null;
+  return {
+    variant: "info" as const,
+    title: `Will be shared with ${sharing.teamName}`,
+    description:
+      "Once you send a message, a summary of this thread's work is added to the team's daily memory, which every member can read. To keep it out, choose Don't share this thread after you send.",
+    action: null,
+  };
+}
+
+/** What the composer says in a side chat or subagent of a thread kept out, which it follows. */
+export const parentNotSharedNotice = (sharing: TeamProjectSharing) => ({
+  variant: "info" as const,
+  title: `Not shared with ${sharing.teamName}`,
+  description: "This is part of a thread you chose not to share, so it stays out too.",
+  action: null,
+});
+
 /** What the composer says about a thread in a team workspace. */
 export function threadTeamSharingNotice(
   sharing: TeamProjectSharing,

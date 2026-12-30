@@ -511,15 +511,20 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       }
       return yield* unavailable("The daily note could not be saved. Harness will try again.");
     }
-    /** Removes the files saved beside a skill's document, except the version to keep. */
+    /**
+     * Removes the files saved beside a skill's document, except the version to keep. Nothing else
+     * shows them to anyone, so a failure is always reported.
+     */
     const tidySkillFiles = Effect.fn("teamDocuments.tidySkillFiles")(function* (
       keep: string | null,
     ) {
       const folder = parts.slice(0, -1);
       const prefix = `${parts.at(-1)!.replace(/\.md$/u, "")}-`;
+      // One author's folder holds two files for each skill they share, up to 500 skills.
       const listed = yield* send(
-        HttpClientRequest.get(`${itemUrl(folder)}:/children?$select=id,name&$top=200`),
+        HttpClientRequest.get(`${itemUrl(folder)}:/children?$select=id,name&$top=999`),
       );
+      if (listed.status === 404) return;
       if (listed.status !== 200)
         return yield* unavailable("A skill's earlier files could not be listed.");
       const { value } = yield* readText(listed, 16 * MAX_BYTES).pipe(
@@ -530,8 +535,10 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
         const found = name.startsWith(prefix)
           ? /^([a-f0-9]{64})\.json$/u.exec(name.slice(prefix.length))?.[1]
           : undefined;
-        if (found && found !== keep)
-          yield* send(HttpClientRequest.delete(itemUrl([...folder, name])));
+        if (!found || found === keep) continue;
+        const removed = yield* send(HttpClientRequest.delete(itemUrl([...folder, name])));
+        if (removed.status !== 204 && removed.status !== 404)
+          return yield* unavailable("This skill's files could not all be removed. Try again.");
       }
     });
     if (command.action === "files-tidy") {
@@ -664,6 +671,8 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       const item = yield* child(parentId, parts, false, false);
       if (item.eTag !== command.etag) return yield* conflict();
       yield* verifyCurrent;
+      // Its files go first: while the document is still listed, a removal that failed can be retried.
+      if (match?.[1] === "Skills") yield* tidySkillFiles(null);
       const response = yield* send(
         HttpClientRequest.delete(anchoredPath).pipe(
           HttpClientRequest.setHeader("if-match", command.etag),
@@ -673,7 +682,6 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       if (response.status !== 204 && response.status !== 404)
         return yield* unavailable("The document could not be removed. Refresh before retrying.");
       yield* verifyCurrent;
-      if (match?.[1] === "Skills") yield* tidySkillFiles(null).pipe(Effect.ignore);
       return null;
     }
     const text = command.action === "publish" ? formatTeamNote(command) : command.text;

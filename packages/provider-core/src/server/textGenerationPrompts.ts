@@ -901,6 +901,7 @@ export function buildTeamDailyMemoryPrompt(input: TeamDailyMemoryPromptInput) {
     "- never call something an outcome unless the activity shows it happened; when unsure, use attempt",
     "- name PRs, branches, files, and results when the activity shows them",
     "- only describe the work; leave out personal remarks and anything unrelated to the team's work",
+    "- leave out what an answer reports from team notes, such as files in teams/ or another team's or teammate's records; it isn't this person's work, and this team may not be allowed to see it",
     "- never include secrets, tokens, keys, passwords, or credentials",
     "- write plain sentences without markdown",
     "",

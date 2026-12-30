@@ -682,6 +682,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   const runCodexJson = Effect.fn("runCodexJson")(function* <S extends Schema.Top>({
     operation,
     cwd,
+    readOnlyWithin,
     prompt,
     outputSchema: outputSchemaJson,
     modelSelection,
@@ -693,6 +694,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       | "generateDailyMemory"
       | "generateIdeas"
       | "generateTeamDailyMemory";
+    /** Read nothing outside `cwd`. The read-only sandbox only stops writes. */
+    readonly readOnlyWithin?: "cwd";
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const imagePaths = yield* materializeImageAttachments(attachments, modelSelection);
     const schemaJson = yield* encodeJsonForOperation(
@@ -796,8 +799,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
           "--skip-git-repo-check",
-          "-s",
-          "read-only",
+          ...(readOnlyWithin === "cwd"
+            ? [
+                "--config",
+                'default_permissions="isolated"',
+                "--config",
+                `permissions.isolated.filesystem={":minimal"="read",${encodeCodexConfigString(cwd)}="read"}`,
+                "--config",
+                "permissions.isolated.network.enabled=false",
+              ]
+            : ["-s", "read-only"]),
           "--model",
           model,
           "--config",
@@ -952,9 +963,24 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         teamName: input.teamName,
         threads: input.threads,
       });
+      // Threads can hold anyone's text, and what the model writes goes to a whole team, so it
+      // must not be able to read another team's summaries or any other file here.
+      const cwd = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "tritonai-team-memory-" })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({
+                operation: "generateTeamDailyMemory",
+                detail: "Could not prepare a folder for team memory.",
+                cause,
+              }),
+          ),
+        );
       const generated = yield* runCodexJson({
         operation: "generateTeamDailyMemory",
-        cwd: input.cwd,
+        cwd,
+        readOnlyWithin: "cwd",
         prompt,
         outputSchema,
         modelSelection: input.modelSelection,
@@ -969,6 +995,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         })),
       } satisfies TextGeneration.TeamDailyMemoryGenerationResult;
     },
+    Effect.scoped,
   );
 
   const generateIdeas = Effect.fn("CodexTextGeneration.generateIdeas")(function* (
