@@ -22,6 +22,9 @@ export function memorySkillName(vaultPath: string): string {
   return `tritonai-memory-${NodeCrypto.createHash("sha256").update(vaultPath).digest("hex").slice(0, 32)}`;
 }
 
+/** Whether a skill is one Harness Memory installed, for any vault. */
+export const isMemorySkillName = (name: string) => /^tritonai-memory-[a-f0-9]{32}$/u.test(name);
+
 function memorySkillOwnerMarker(vaultPath: string): string {
   return `<!-- Memory vault: ${JSON.stringify(vaultPath)} -->`;
 }

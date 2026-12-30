@@ -158,6 +158,7 @@ import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.t
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import { teamLocalSkillsLayer } from "./provider/ownProviderSkills.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -944,6 +945,7 @@ const layerRuntimeDependencies = TritonAiCommonsAction.runtimeLayer
     // Memory sync takes the summarizer's lock while it touches the vault.
     Layer.provideMerge(MemorySync.teamMirrorHostLayer),
     Layer.provideMerge(DailyMemory.teamDailyHostLayer),
+    Layer.provideMerge(teamLocalSkillsLayer),
     Layer.provideMerge(MemorySync.layer.pipe(Layer.provide(MicrosoftSignIn.layer))),
     // Ideas read threads, memory notes, and plugins, and call text generation.
     Layer.provideMerge(ProjectOverview.layer),

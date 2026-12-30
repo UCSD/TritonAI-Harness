@@ -134,6 +134,7 @@ export function useThreadTeams(input: {
       ? projectTeamSkills.problem || projectTeamSkills.skills.length > 0
         ? {
             variant: "info" as const,
+            updated: false,
             title: "Team skills are paused",
             description:
               "Teams is off on this environment, so project team skills are not added to messages. Enable Teams in Experimental settings to use them again.",
@@ -142,6 +143,7 @@ export function useThreadTeams(input: {
       : projectTeamSkills.problem
         ? {
             variant: "warning" as const,
+            updated: false,
             title: "Team skills couldn’t be checked",
             description: projectTeamSkills.problem,
           }
@@ -155,7 +157,9 @@ export function useThreadTeams(input: {
       title: notice.title,
       description: notice.description,
       actions: teamsEnabled ? (
-        <ManageTeamSkillsButton environmentId={thread.environmentId} projectId={thread.projectId} />
+        <ManageTeamSkillsButton environmentId={thread.environmentId} projectId={thread.projectId}>
+          {notice.updated ? "See changes" : "Manage"}
+        </ManageTeamSkillsButton>
       ) : (
         <Button
           size="xs"

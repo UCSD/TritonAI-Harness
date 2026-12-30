@@ -15,7 +15,19 @@ environment (which local projects are linked). The rules below hold across all o
   Text derived from such a message, such as a side chat digest or a generated title, needs the same
   check or must leave the message out.
 - Team content is never written into workspaces, provider homes, or installed skills. A skill
-  reaches an agent only as message text, in a project where that sender approved that exact version.
+  reaches an agent only as message text, in a project where that sender turned it on.
+
+## Skills
+
+- A skill that is on follows the team's copy: an edit reaches everyone's next message without
+  approval. Any member can therefore change what teammates' agents are told. David chose this over
+  approving each version (2026-12-29); the composer names the editor and shows the change instead.
+- A shared skill moves one way, from its owner's file to the team. The other way would let a team
+  edit install instructions on someone's computer.
+- An update is written only over the text Harness last saved. Anything else is a teammate's edit,
+  which stays until the owner chooses to replace it.
+- An edited file is published only once it holds still for a pass, so a half-written edit from an
+  agent or editor doesn't reach the team.
 
 ## Daily memory
 

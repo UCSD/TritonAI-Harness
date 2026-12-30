@@ -21,6 +21,7 @@ import { TeamDailyHost, type TeamDailySource } from "../../memory/teamDailySourc
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import * as TeamMessageGate from "../TeamMessageGate.ts";
+import { type TeamLocalSkillFile, TeamLocalSkills } from "../TeamLocalSkills.ts";
 import * as TeamProject from "../TeamProjectService.ts";
 import * as TeamStorage from "../TeamStorageService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -71,6 +72,11 @@ export function teamProjectFixture() {
   const contents = new Map<string, string>();
   // Documents by "<root>:<path>" that Graph answers as not found.
   const removed = new Set<string>();
+  // While true, Graph keeps what is written: skills exist only in `contents`, and versions count up.
+  let keepsWrites = false;
+  const versions = new Map<string, number>();
+  // The user's own skill files on this computer by path; null for one that was deleted.
+  const localSkills = new Map<string, TeamLocalSkillFile | null>();
   // Folder contents by "<root>:<path>", replacing the default listing; names ending `.md` are files.
   const children = new Map<string, string[]>();
   // Roots Graph refuses with 403, as after the membership service revokes access.
@@ -299,7 +305,7 @@ export function teamProjectFixture() {
       const match = graphPath.exec(url.pathname);
       if (!match) return json(null, 404);
       graph.push(`${request.method} ${request.url}`);
-      const [, , root, encoded = "", suffix] = match;
+      const [, , root = "", encoded = "", suffix] = match;
       const path = decodeURIComponent(encoded);
       const parts = path ? path.split("/") : [];
       const id = (segments: string[]) => (segments.length ? `${root}:${segments.join("/")}` : root);
@@ -310,16 +316,34 @@ export function teamProjectFixture() {
         ...(file
           ? {
               file: {},
-              eTag: "v1",
+              eTag: `v${versions.get(id(segments)) ?? 1}`,
               size: 10,
               "@microsoft.graph.downloadUrl": `https://ucsd.sharepoint.com/${id(segments)}`,
             }
           : { folder: {} }),
       });
+      const saved = keepsWrites && path.startsWith("Skills/") && isFile(path);
+      const missing = saved && !contents.has(`${root}:${path}`);
+      const stale =
+        saved &&
+        !missing &&
+        (request.url.includes("conflictBehavior=fail") ||
+          (request.headers["if-match"] ?? `v${versions.get(`${root}:${path}`) ?? 1}`) !==
+            `v${versions.get(`${root}:${path}`) ?? 1}`);
+      if (saved && request.method !== "GET" && stale) return json(null, 412);
+      if (saved && request.method === "DELETE") {
+        writes.push({ method: "DELETE", url: request.url, body: "" });
+        contents.delete(`${root}:${path}`);
+        return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
+      }
       if (request.method === "PUT" && suffix === ":/content") {
         const body =
           request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
         writes.push({ method: "PUT", url: request.url, body });
+        if (saved) {
+          contents.set(`${root}:${path}`, body);
+          versions.set(`${root}:${path}`, (versions.get(`${root}:${path}`) ?? 0) + 1);
+        }
         return json(item(parts, true), 201);
       }
       if (request.method !== "GET") {
@@ -327,7 +351,7 @@ export function teamProjectFixture() {
         return json(null, 404);
       }
       if (denied.has(root!)) return json({ error: { code: "accessDenied" } }, 403);
-      if (removed.has(`${root}:${path}`)) return json(null, 404);
+      if (missing || removed.has(`${root}:${path}`)) return json(null, 404);
       const listed = children.get(`${root}:${path}`);
       if (suffix?.endsWith("children") && listed)
         return json({ value: listed.map((name) => item([...parts, name], isFile(name))) });
@@ -382,6 +406,13 @@ export function teamProjectFixture() {
         Effect.provideService(TeamStorage.TeamStorageService, storageService),
         Effect.provideService(TeamMirrorHost, mirrorHost),
         Effect.provideService(TeamDailyHost, dailyHost),
+        Effect.provideService(
+          TeamLocalSkills,
+          TeamLocalSkills.of({
+            list: Effect.sync(() => [...localSkills.keys()]),
+            read: (path) => Effect.sync(() => localSkills.get(path) ?? null),
+          }),
+        ),
       );
       // Microsoft connection is per campus identity, as in the Teams page.
       const connect = (teamId: string) =>
@@ -412,6 +443,15 @@ export function teamProjectFixture() {
     removed,
     children,
     denied,
+    localSkills,
+    keepWrites: () => {
+      keepsWrites = true;
+    },
+    /** Replaces a document as another member would, directly in shared storage. */
+    editInTeam: (key: string, text: string) => {
+      contents.set(key, text);
+      versions.set(key, (versions.get(key) ?? 1) + 1);
+    },
     interleave: (effect: Effect.Effect<unknown, TeamsError>) => {
       duringGraph = effect;
     },

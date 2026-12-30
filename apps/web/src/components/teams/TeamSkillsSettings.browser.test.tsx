@@ -3,15 +3,18 @@ import type { ReactNode } from "react";
 import * as Cause from "effect/Cause";
 import {
   ProjectId,
+  type TeamLocalSkill,
   type TeamProjectCommand,
   type TeamProjectResult,
   TeamsError,
+  type TeamSharedSkill,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 type Reply = TeamProjectResult | TeamsError;
 const mocks = vi.hoisted(() => ({
   enabled: true,
+  confirm: vi.fn<(message: string) => Promise<boolean>>(),
   calls: [] as TeamProjectCommand[],
   reply: (_command: TeamProjectCommand): Reply => {
     throw new Error("No reply configured");
@@ -30,6 +33,9 @@ vi.mock("../../state/use-atom-command", async () => {
   };
   return { useAtomCommand: () => request };
 });
+vi.mock("../../localApi", () => ({
+  ensureLocalApi: () => ({ dialogs: { confirm: mocks.confirm } }),
+}));
 vi.mock("./useTeamsEnabled", () => ({
   useTeamsEnabled: () => mocks.enabled,
   useTeamsEnabledEnvironments: (targets: { environmentId: string }[]) =>
@@ -319,15 +325,30 @@ it("drops the earlier team listing when a reload can't check the team", async ()
   await press(switches()[0]);
   expect(text()).toContain("Team skills can’t be checked");
   expect(text()).toContain("Second skill");
-  expect(text()).toContain("Previously reviewed skill");
+  expect(text()).toContain("Turned on earlier");
   expect(text()).not.toContain("Agenda");
   expect(text()).not.toContain("From Alice");
   expect(text()).not.toContain("Skills from Alpha");
   expect(switches()).toHaveLength(1);
 });
 
-it("shows who last changed a skill when its update is reviewed", async () => {
+const connected = {
+  status: "connected" as const,
+  account: null,
+  flowId: null,
+  userCode: null,
+  verificationUri: null,
+  expiresAt: null,
+  retryAfterSeconds: null,
+  files: [],
+  document: null,
+};
+
+it("keeps an edited skill on, and shows who changed it and what changed", async () => {
   setup();
+  const [before, now] = ["1".repeat(64), "2".repeat(64)];
+  let seen = before;
+  const lastChange = { by: "Bob Editor", at: "2026-10-09T12:00:00.000Z" };
   mocks.reply = (command) => {
     if (command.action === "skill-enabled")
       return {
@@ -337,56 +358,169 @@ it("shows who last changed a skill when its update is reviewed", async () => {
           {
             path,
             title: "Grant summary",
-            version: "1".repeat(64),
-            state: "needs-review",
-            currentVersion: "2".repeat(64),
+            version: seen,
+            state: "active",
+            ...(seen === now ? {} : { currentVersion: now, lastChange }),
           },
         ],
       };
     if (command.action === "skill-list")
       return {
         projects: [],
-        storage: {
-          status: "connected",
-          account: null,
-          flowId: null,
-          userCode: null,
-          verificationUri: null,
-          expiresAt: null,
-          retryAfterSeconds: null,
-          document: null,
-          files: [{ id: "1", path, etag: "e", size: 1 }],
-        },
+        storage: { ...connected, files: [{ id: "1", path, etag: "e", size: 1 }] },
       };
+    if (command.action === "skill-enable") {
+      seen = command.version;
+      return { projects: [], storage: null };
+    }
     if (command.action === "skill-read")
       return {
         projects: [],
-        version: "2".repeat(64),
+        version: now,
+        patch: "@@ -1,2 +1,2 @@\n-Old steps.\n+Rewritten steps.\n",
         storage: {
-          status: "connected",
-          account: null,
-          flowId: null,
-          userCode: null,
-          verificationUri: null,
-          expiresAt: null,
-          retryAfterSeconds: null,
-          files: [],
+          ...connected,
           document: {
             path,
             etag: "e2",
             text: "# Grant summary\n\nDescription: Summaries\n\nRewritten steps.",
-            lastChange: { by: "Bob Editor", at: "2026-10-09T12:00:00.000Z" },
+            lastChange,
           },
         },
       };
     throw new Error(`Unexpected ${command.action}`);
   };
   await using _screen = await renderView();
-  await press(button("Review update"));
-  const review = document.body.textContent ?? "";
-  expect(review).toContain("Review the update to “Grant summary”");
-  expect(review).toContain("Last changed by");
-  expect(review).toContain("Bob Editor");
+  expect(switches()[0]?.getAttribute("aria-checked")).toBe("true");
+  expect(text()).toContain("Updated by Bob Editor");
+  await press(button("See changes"));
+  expect(mocks.calls).toContainEqual({
+    action: "skill-read",
+    projectId,
+    path,
+    since: before,
+  });
+  const change = document.querySelector('[aria-label="What changed"]')?.textContent ?? "";
+  expect(change).toContain("-Old steps.");
+  expect(change).toContain("+Rewritten steps.");
+  // Looking at it clears the note; nothing had to be approved.
+  await vi.waitFor(() => expect(text()).not.toContain("Updated by"));
+  expect(switches()[0]?.getAttribute("aria-checked")).toBe("true");
+});
+
+it("shares chosen skills of your own as they were shown", async () => {
+  setup();
+  const skill = (name: string, extra: Partial<TeamLocalSkill> = {}): TeamLocalSkill => ({
+    localPath: `/home/alice/.codex/skills/${name}/SKILL.md`,
+    title: name,
+    description: `Use for ${name}`,
+    version: "1".repeat(64),
+    otherFiles: false,
+    ...extra,
+  });
+  const mine = [
+    skill("Checklist"),
+    skill("Letters", { otherFiles: true }),
+    skill("Broken", { problem: "It has no instructions to share." }),
+    skill("Budget", { sharedPath: path }),
+  ];
+  const shared: string[] = [];
+  mocks.reply = (command) => {
+    if (command.action === "skill-enabled")
+      return { projects: [link], storage: null, enabledSkills: [] };
+    if (command.action === "skill-list") return { projects: [], storage: connected };
+    if (command.action === "skill-local") return { projects: [], storage: null, localSkills: mine };
+    if (command.action === "skill-local-read")
+      return {
+        projects: [],
+        storage: null,
+        localText: "# Checklist\n\nThe steps.",
+        version: "3".repeat(64),
+      };
+    if (command.action === "skill-share") {
+      shared.push(command.localPath);
+      return { projects: [], storage: null, sharedSkills: [] };
+    }
+    throw new Error(`Unexpected ${command.action}`);
+  };
+  await using _screen = await renderView();
+  await press(button("Share your skills"));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const control = (label: string) => dialog.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+  expect(dialog.textContent).toContain("Its scripts and other files aren’t.");
+  for (const name of ["Broken", "Budget"])
+    expect(control(`Share ${name}`).getAttribute("aria-disabled")).toBe("true");
+  await press(control("Read Checklist"));
+  expect(dialog.textContent).toContain("The steps.");
+  await press(control("Share Checklist"));
+  await press(control("Share Letters"));
+  await press(
+    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Share 2 skills"),
+  );
+  expect(shared).toEqual([mine[0]!.localPath, mine[1]!.localPath]);
+  // The text shown is the version shared.
+  expect(mocks.calls).toContainEqual({
+    action: "skill-share",
+    projectId,
+    localPath: mine[0]!.localPath,
+    version: "3".repeat(64),
+  });
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
+it("lets you replace a copy a teammate edited, or stop sharing it", async () => {
+  setup();
+  const localPath = "/home/alice/.codex/skills/grant-summary/SKILL.md";
+  let state: TeamSharedSkill["state"] = "edited";
+  let copy = true;
+  mocks.reply = (command) => {
+    if (command.action === "skill-enabled")
+      return { projects: [link], storage: null, enabledSkills: [] };
+    if (command.action === "skill-list")
+      return {
+        projects: [],
+        storage: { ...connected, files: copy ? [{ id: "1", path, etag: "e", size: 1 }] : [] },
+        sharedSkills: copy
+          ? [
+              {
+                path,
+                localPath,
+                state,
+                message: state === "edited" ? "Bob edited the team’s copy." : null,
+              },
+            ]
+          : [],
+      };
+    if (command.action === "skill-local-read")
+      return { projects: [], storage: null, localText: "Mine", version: "4".repeat(64) };
+    if (command.action === "skill-share") {
+      state = "current";
+      return { projects: [], storage: null };
+    }
+    if (command.action === "skill-unshare") {
+      copy = false;
+      return { projects: [], storage: null };
+    }
+    throw new Error(`Unexpected ${command.action}`);
+  };
+  mocks.confirm.mockResolvedValue(false);
+  await using _screen = await renderView();
+  expect(text()).toContain("Bob edited the team’s copy.");
+  await press(button("Use my version"));
+  expect(mocks.calls.some((call) => call.action === "skill-share")).toBe(false);
+  mocks.confirm.mockResolvedValue(true);
+  await press(button("Use my version"));
+  expect(mocks.calls).toContainEqual({
+    action: "skill-share",
+    projectId,
+    localPath,
+    version: "4".repeat(64),
+    replace: true,
+  });
+  await vi.waitFor(() => expect(text()).toContain("Your edits update it."));
+  expect(button("Use my version")).toBeUndefined();
+  await press(button("Stop sharing"));
+  await vi.waitFor(() => expect(text()).toContain("No team skills yet"));
 });
 
 it("hides Team Skills and makes no Teams requests while the experiment is off", async () => {

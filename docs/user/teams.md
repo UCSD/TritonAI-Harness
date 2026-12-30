@@ -144,6 +144,23 @@ team references; to remove that protection, cancel the queued message and compos
 message without team content. If an edited message is restored to the composer, its checks
 stay with it until it is sent or its entire text is cleared.
 
+To share a skill you already have, open **Settings → Skills**, choose a linked
+project, and select **Share your skills**. You can also do it in Teams → your
+team → Team projects → **Open team skills**. The list shows the skills you
+wrote or added yourself. Skills from UCSD, plugins, and Harness aren't listed.
+Choose **Read** to see exactly what the team gets, then share one or more.
+Only a skill's instructions are shared, not its scripts or other files, and
+it needs a name, a description, and at most 32,000 characters.
+
+Keep editing your own skill as usual: while Harness is running and you're
+signed in, the team gets each change within about a minute. If someone edits
+the team's copy, Harness leaves their edit in place and stops sending yours
+until you choose **Use my version**, which replaces the team's copy for
+everyone. Edits on the team's side never change your own skill. **Stop
+sharing** removes the team's copy. Updates also stop when you leave the team or
+unlink the last project here that's linked to it; the team keeps the copy it
+has.
+
 To use a team skill in every message of a project, open **Settings → Skills**
 and choose the project in **Applying settings for** at the top; without a
 project chosen, **Team Skills** lists your linked projects. The linked team's
@@ -154,21 +171,24 @@ adds it after your text in each message you send in that project, checking your
 UCSD account, team membership, and the project's link every time. The
 composer shows which team skills are on and which are being held back.
 
-A skill's version identifies its exact text. If anyone edits the skill, Harness
-stops adding it until you choose **Review update** and approve the new text. The
-review shows who last changed it; to compare with earlier text, open the skill's
-**History** in Teams → your team → Team projects → **Open team skills**. A
-skill that gains hidden characters or is removed from the team is also held
-back. Up to five skills, together at most 32,000 characters, can be on for one
-project. If you leave or are removed from the team, its skills are turned off
-for you; unlinking the project turns them off for everyone. Skills you turned on
-apply only while you're signed in with the same UCSD account, and only to
-messages you send from Harness, not to slash commands, goals, scheduled tasks,
-or agent tools. A device where Microsoft isn't connected for Teams sends your
-messages without the team's skills. If Harness can't reach the team to check a
-skill that's on, the message isn't sent until you try again or turn the skill
-off. Settings → Skills still lists the skills you turned on for that project
-then, with **Turn all off**.
+When anyone on the team edits a skill, everyone who has it on gets the new
+version with their next message; you don't approve it first. Any member can
+change what a shared skill tells your agent, so turn on only skills from teams
+you trust. The composer and Settings → Skills say who changed it, and **See
+changes** shows what's different since you last looked. For older versions,
+open the skill's **History** in Teams → your team → Team projects → **Open
+team skills**. A skill that gains hidden characters, grows past the limit
+below, or is removed from the team is held back. Up to five skills, together
+at most 32,000 characters, can be on for one project. If you leave or are
+removed from the team, its skills are turned off for you; unlinking the
+project turns them off for everyone. Skills you turned on apply only while
+you're signed in with the same UCSD account, and only to messages you send
+from Harness, not to slash commands, goals, scheduled tasks, or agent tools. A
+device where Microsoft isn't connected for Teams sends your messages without
+the team's skills. If Harness can't reach the team to check a skill that's on,
+the message isn't sent until you try again or turn the skill off. Settings →
+Skills still lists the skills you turned on for that project then, with **Turn
+all off**.
 
 Harness never copies your personal memory to a team or installs an executable
 skill. Signing out clears the Teams view and this connection's saved Teams

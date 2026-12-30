@@ -6,6 +6,7 @@ import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { onUcsdAccountChanged } from "../../hooks/ucsdAccountEvents";
+import { onTeamSkillsChanged } from "./teamProjectSkills";
 import { Button } from "../ui/button";
 
 export interface ProjectTeamSkills {
@@ -17,7 +18,8 @@ export interface ProjectTeamSkills {
 
 /**
  * The skills the signed-in user turned on for a project, as the server checks them now. Read again
- * when the project changes, after each message is sent, and when the campus account changes. The
+ * when the project changes, after each message is sent, when the campus account changes, and when
+ * the skills on are changed in Settings. The
  * server decides at each send; this only shows what that will be.
  */
 export function useProjectTeamSkills(
@@ -28,10 +30,11 @@ export function useProjectTeamSkills(
 ): ProjectTeamSkills | null {
   const request = useAtomCommand(serverEnvironment.teamProjects, { reportFailure: false });
   const [accountChanges, setAccountChanges] = useState(0);
+  const [skillChanges, setSkillChanges] = useState(0);
   const [state, setState] = useState<{ key: string; value: ProjectTeamSkills | null } | null>(null);
   const key = environmentId && projectId ? `${environmentId}:${projectId}:${accountChanges}` : null;
   // Read again whenever the project, the thread's sent messages, or the account changes.
-  const refresh = key === null ? null : `${key}\n${sentMessages}\n${teamsEnabled}`;
+  const refresh = key === null ? null : `${key}\n${sentMessages}\n${skillChanges}\n${teamsEnabled}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to campus account changes, which invalidate the skills answer.
   useEffect(
     () =>
@@ -41,6 +44,8 @@ export function useProjectTeamSkills(
       }),
     [environmentId],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to skills turned on, off, or looked at in Settings.
+  useEffect(() => onTeamSkillsChanged(() => setSkillChanges((count) => count + 1)), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the project's active skills from the server again after each sent message or account change.
   useEffect(() => {
     if (!environmentId || !projectId || key === null || refresh === null) return;
@@ -81,9 +86,11 @@ export function useProjectTeamSkills(
 export function ManageTeamSkillsButton({
   environmentId,
   projectId,
+  children = "Manage",
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  children?: string;
 }) {
   const groups = useSettingsProjectGroups();
   const project = groups.find((group) =>
@@ -97,7 +104,7 @@ export function ManageTeamSkillsButton({
       variant="outline"
       render={<Link to="/settings/skills" search={project ? { project } : {}} />}
     >
-      Manage
+      {children}
     </Button>
   );
 }

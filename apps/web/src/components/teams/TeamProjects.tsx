@@ -16,6 +16,7 @@ import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { ShareSkillsDialog } from "./ShareSkillsDialog";
 import { TeamDocuments } from "./TeamDocuments";
 
 const retryable = (cause: unknown) =>
@@ -364,6 +365,7 @@ function TeamProjectDocuments({
   const { run, busy, error } = useTeamProjectRequest(environmentId);
   const [state, setState] = useState<TeamStorageStatus | null>(null);
   const [editorState, setEditorState] = useState<TeamStorageStatus | null>(null);
+  const [sharing, setSharing] = useState(false);
   const { projectId } = link;
   // The server resolves the team from the project's link; the team id here only keeps the
   // shared document editor's command shape.
@@ -423,7 +425,7 @@ function TeamProjectDocuments({
         </h5>
         <p className="text-xs text-muted-foreground">
           {kind === "skill"
-            ? "Everyone on this team can read and change these skills. To use one, open a thread in this project and choose Team → Use a team skill in message, or turn it on for every message in Settings → Skills. Harness never installs them, and adds one to messages only after you review and turn it on."
+            ? "Everyone on this team can read and change these skills. To use one, open a thread in this project and choose Team → Use a team skill in message, or turn it on for every message in Settings → Skills. Harness never installs them, and adds one to messages only where you turn it on."
             : "Everyone on this team can read these notes. New notes are labeled with this project. Harness keeps a read-only copy of them, and of the team's daily memory, in your memory folder for agents to search; it never adds them to the project folder or straight into conversations."}
         </p>
       </div>
@@ -442,15 +444,31 @@ function TeamProjectDocuments({
           Your administrator needs to finish the Microsoft storage connection for this environment.
         </p>
       ) : null}
-      <Button
-        variant="outline"
-        disabled={busy}
-        onClick={() => void runStorage({ action: "list-files", teamId })}
-      >
-        {busy
-          ? `Loading team ${kind === "skill" ? "skills" : "memory"}…`
-          : `Refresh team ${kind === "skill" ? "skills" : "memory"}`}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        {kind === "skill" && canWrite ? (
+          <Button disabled={busy || !editorState} onClick={() => setSharing(true)}>
+            Share your skills
+          </Button>
+        ) : null}
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => void runStorage({ action: "list-files", teamId })}
+        >
+          {busy
+            ? `Loading team ${kind === "skill" ? "skills" : "memory"}…`
+            : `Refresh team ${kind === "skill" ? "skills" : "memory"}`}
+        </Button>
+      </div>
+      {sharing ? (
+        <ShareSkillsDialog
+          environmentId={environmentId}
+          projectId={projectId}
+          teamName={link.teamName}
+          onClose={() => setSharing(false)}
+          onShared={() => void runStorage({ action: "list-files", teamId })}
+        />
+      ) : null}
       {editorState ? (
         <>
           {editorState.files.length === 0 ? (

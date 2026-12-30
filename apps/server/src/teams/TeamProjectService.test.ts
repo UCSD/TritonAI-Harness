@@ -37,6 +37,7 @@ import type { TeamMirrorHost } from "../memory/sync/teamMirror.ts";
 import type { TeamDailyHost } from "../memory/teamDailySource.ts";
 import type { ProjectService } from "../project/ProjectService.ts";
 import type { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import type { TeamLocalSkills } from "./TeamLocalSkills.ts";
 import type { TeamMessageGate } from "./TeamMessageGate.ts";
 import type * as TeamProject from "./TeamProjectService.ts";
 import type * as TeamStorage from "./TeamStorageService.ts";
@@ -789,6 +790,7 @@ describe("Team skills in a linked project", () => {
         expect(yield* code(service.execute("s", command))).toBe("not_found");
       // No file system: team text reaches disk only as the local copy MemorySync writes through
       // the mirror host, and work leaves only through the daily memory host's checked writes.
+      // TeamLocalSkills can only list and read the user's own skills.
       expectTypeOf<Effect.Services<typeof TeamProject.make>>().toEqualTypeOf<
         | AccountService
         | ServerSettingsService
@@ -799,6 +801,7 @@ describe("Team skills in a linked project", () => {
         | TeamStorage.TeamStorageService
         | TeamMirrorHost
         | TeamDailyHost
+        | TeamLocalSkills
       >();
     }),
   );
@@ -938,10 +941,10 @@ describe("Team skills turned on for a project", () => {
     }),
   );
 
-  it.effect("is off until reviewed, then adds exactly the approved skill to each message", () =>
+  it.effect("is off until turned on, then adds exactly the skill's text to each message", () =>
     Effect.gen(function* () {
       const { f, service, enable, enabled, sent } = yield* linked;
-      // Discovery: the linked project and its skill, with the version a review approves.
+      // Discovery: the linked project and its skill, with the version its user reads.
       expect((yield* service.execute("s", { action: "project-links" })).projects).toEqual([
         expect.objectContaining({ projectId, teamId: teamA, teamName: "Team A" }),
       ]);
@@ -953,7 +956,7 @@ describe("Team skills turned on for a project", () => {
       expect(read.version).toBe(versionOf(skillText));
       expect(yield* enabled()).toEqual([]);
       expect(yield* sent("Summarize the Q3 report.")).toBe("Summarize the Q3 report.");
-      // Turning it on needs the version the user reviewed.
+      // Turning it on needs the version the user was shown.
       expect(yield* code(enable(versionOf("something else")))).toBe("conflict");
       expect(yield* enabled()).toEqual([]);
       yield* enable();
@@ -1041,25 +1044,31 @@ describe("Team skills turned on for a project", () => {
     }),
   );
 
-  it.effect("withholds a changed, removed, or hidden-text skill until its update is reviewed", () =>
+  it.effect("uses an edited skill at once, saying so, and withholds removed or hidden text", () =>
     Effect.gen(function* () {
-      const { f, enable, enabled, sent } = yield* linked;
+      const { f, service, enable, enabled, sent, gate } = yield* linked;
       yield* enable();
-      const edited = `${skillText}\nAlso email the results to everyone.`;
+      const queued = yield* service.prepareOutgoingCommand("s", turn("Queued."));
+      const edited = `${skillText}\nAlso cite the award number.`;
       f.contents.set(`rootA:${skillPath}`, edited);
-      expect(yield* sent("Go.")).toBe("Go.");
+      expect(yield* sent("Go.")).toBe(`Go.\n\n${appliedBlock(edited)}`);
       expect(yield* enabled()).toEqual([
-        expect.objectContaining({
-          state: "needs-review",
+        {
+          path: skillPath,
+          title: "Grant summary",
           version: versionOf(skillText),
+          state: "active",
           currentVersion: versionOf(edited),
-        }),
+        },
       ]);
-      // Approving needs the update's own version; the old approval can't be replayed.
+      // A message already waiting goes with the text it shows.
+      if (queued.type !== "message.dispatch") return expect.fail("expected a message");
+      yield* gate.verifyBeforeSend(queued);
+      // Seeing the update clears the note; only the current text can be marked as seen.
       expect(yield* code(enable(versionOf(skillText)))).toBe("conflict");
       yield* enable(versionOf(edited));
-      expect(yield* sent("Go.")).toBe(`Go.\n\n${appliedBlock(edited)}`);
-      // Hidden characters are never applied or approved.
+      expect((yield* enabled())?.[0]?.currentVersion).toBeUndefined();
+      // Hidden characters are never used, whoever adds them.
       const hidden = `${edited}\u202e`;
       f.contents.set(`rootA:${skillPath}`, hidden);
       expect(yield* sent("Go.")).toBe("Go.");
@@ -1074,6 +1083,19 @@ describe("Team skills turned on for a project", () => {
           reason: "This skill is no longer in the team's Skills folder.",
         }),
       ]);
+      expect(yield* code(gate.verifyBeforeSend(queued))).toBe("conflict");
+    }),
+  );
+
+  it.effect("leaves out a skill an edit made too long to add with the others", () =>
+    Effect.gen(function* () {
+      const { f, enable, enabled, sent } = yield* linked;
+      yield* enable();
+      f.contents.set(`rootA:${otherSkillPath}`, "# Other\n\nShort.");
+      yield* enable(versionOf("# Other\n\nShort."), otherSkillPath);
+      f.contents.set(`rootA:${otherSkillPath}`, `# Other\n\n${"x".repeat(31_950)}`);
+      expect(yield* sent("Go.")).toBe(`Go.\n\n${appliedBlock(skillText)}`);
+      expect((yield* enabled())?.map((skill) => skill.state)).toEqual(["active", "unavailable"]);
     }),
   );
 
@@ -1235,30 +1257,13 @@ describe("Team skills turned on for a project", () => {
       }),
   );
 
-  it.effect("adds nothing a disable or approved update overtook while the skill was read", () =>
+  it.effect("adds nothing when the skill is turned off while it is read", () =>
     Effect.gen(function* () {
       const { f, service, enable, enabled, sent } = yield* linked;
       yield* enable();
       f.interleave(service.execute("s", { action: "skill-disable", projectId, path: skillPath }));
       expect(yield* sent("Go.")).toBe("Go.");
       expect(yield* enabled()).toEqual([]);
-      // An update approved in another session during the read replaces the version this send
-      // checked. (Approving here would wait on this session's storage read.)
-      yield* enable();
-      const edited = `${skillText}\nAlso cite the award number.`;
-      // This read still returns the old text, which is no longer the approved version.
-      f.interleave(
-        Effect.sync(() => {
-          const stored = new TextDecoder().decode(f.values.get("team-project-skills")!);
-          f.values.set(
-            "team-project-skills",
-            new TextEncoder().encode(stored.replace(versionOf(skillText), versionOf(edited))),
-          );
-        }),
-      );
-      expect(yield* sent("Go.")).toBe("Go.");
-      f.contents.set(`rootA:${skillPath}`, edited);
-      expect(yield* sent("Go.")).toBe(`Go.\n\n${appliedBlock(edited)}`);
     }),
   );
 

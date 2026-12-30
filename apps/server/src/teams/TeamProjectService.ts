@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AccountService } from "../auth/AccountService.ts";
@@ -41,7 +42,9 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as TeamMessageGate from "./TeamMessageGate.ts";
 import { makeTeamDailySource } from "./teamDailyAdapter.ts";
+import { TeamLocalSkills } from "./TeamLocalSkills.ts";
 import { identityOf as mirrorIdentityOf, makeTeamMemoryMirror } from "./teamMemoryMirror.ts";
+import { makeTeamSharedSkills, patchOf, versionOf } from "./teamSharedSkills.ts";
 import { TeamStorageService } from "./TeamStorageService.ts";
 
 const MAX_LINKS = 500;
@@ -83,16 +86,20 @@ const encodeMemoryAccount = Schema.encodeEffect(MemoryAccount);
 const encodeLinks = Schema.encodeEffect(Links);
 const ENABLED_SECRET_NAME = "team-project-skills";
 const MAX_ENABLED = 2_000;
+/** How often shared skills are compared with their files; unchanged ones cost no requests. */
+const SKILL_SYNC_INTERVAL = "20 seconds";
+/** Earlier versions read to show what changed since the user last looked at a skill. */
+const MAX_CHANGE_LOOKBACK = 10;
 /**
  * A skill one campus identity turned on for one project. It applies only while the project keeps
- * the exact link it was approved under and the document's text still has the approved version.
+ * the exact link it was turned on under, with whatever text the team's copy has at each message.
  */
 const Enabled = Schema.Struct({
   /** The caller's author-folder id: sha256 of `[issuer, subject]`, as the membership service names it. */
   identity: Schema.String,
   link: Link,
   path: Schema.String,
-  /** SHA-256 hex of the exact document text that was reviewed. */
+  /** SHA-256 hex of the document text the user last looked at. */
   version: Schema.String,
   title: Schema.String,
   chars: Schema.Int,
@@ -108,7 +115,6 @@ const identityOf = (profile: { issuer: string; subject: string }) =>
   NodeCrypto.createHash("sha256")
     .update(JSON.stringify([profile.issuer, profile.subject]))
     .digest("base64url");
-const versionOf = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 /** Losing the team itself, as opposed to failing to check it. */
 const lostTeam = (error: TeamsError) =>
   !ExperimentalTeams.isExperimentPaused(error) &&
@@ -161,7 +167,7 @@ const hiddenSkillText = () =>
       "This skill contains hidden or control characters, so Harness won't use it. Ask its author to remove them in Teams → Shared storage.",
   });
 type Issued = TeamMessageGate.Reference;
-/** An enabled skill as checked for one request, with the approved text when it can be used. */
+/** An enabled skill as checked for one request, with the team's text when it can be used. */
 interface CheckedSkill {
   readonly skill: TeamProjectSkill;
   readonly text?: string;
@@ -213,6 +219,8 @@ export class TeamProjectService extends Context.Service<
     readonly signOutAccount: (
       sessionId: string,
     ) => Effect.Effect<AccountStatus, ServerAccountError>;
+    /** Publishes edits to skills users here share with a team. Runs on a schedule. */
+    readonly syncSharedSkills: Effect.Effect<void>;
   }
 >()("t3/teams/TeamProjectService") {}
 
@@ -227,6 +235,7 @@ export const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const host = yield* TeamMirrorHost;
   const daily = yield* TeamDailyHost;
+  const localSkills = yield* TeamLocalSkills;
 
   const readLinks = secrets.get(SECRET_NAME).pipe(
     Effect.flatMap((value) =>
@@ -289,6 +298,21 @@ export const make = Effect.gen(function* () {
     host,
     memoryAccount: readMemoryAccount,
   });
+  const sharedSkills = yield* makeTeamSharedSkills({
+    account,
+    storage,
+    secrets,
+    local: localSkills,
+    memoryAccount: readMemoryAccount,
+    storageUnavailable,
+  });
+  /** Stops updating skills shared with teams no project here is linked to anymore. */
+  const stopUnlinkedSharing = (teamIds: readonly string[], links: readonly Link[]) => {
+    const unlinked = teamIds.filter((teamId) => !links.some((link) => link.teamId === teamId));
+    return unlinked.length === 0
+      ? Effect.void
+      : Effect.asVoid(sharedSkills.forget((skill) => unlinked.includes(skill.teamId)));
+  };
   /**
    * Links with when each began sharing, for projects that still exist. A link made before
    * automatic sharing starts sharing now: earlier work in it is never shared.
@@ -388,6 +412,7 @@ export const make = Effect.gen(function* () {
             const next = links.filter((link) => !teamIds.includes(link.teamId));
             if (next.length !== links.length) yield* writeLinks(next);
             yield* removeEnabled((entry) => teamIds.includes(entry.link.teamId));
+            yield* stopUnlinkedSharing(teamIds, next);
           }),
         );
   const teams = Effect.fn("TeamProjectService.teams")(function* (
@@ -569,9 +594,10 @@ export const make = Effect.gen(function* () {
     return { link, team, identity, mine };
   });
   /**
-   * Rereads each of the caller's skills for the project now. A removed, changed, or hidden-text
-   * document is withheld with its reason, as are all of them when this session has no working
-   * Microsoft connection; a read that can't complete fails.
+   * Reads each of the caller's skills for the project now, so an edit reaches the next message. A
+   * removed or hidden-text document is withheld with its reason, as is one the team's edits made
+   * too long, and all of them when this session has no working Microsoft connection; a read that
+   * can't complete fails.
    */
   const checkSkills = (
     sessionId: string,
@@ -612,27 +638,51 @@ export const make = Effect.gen(function* () {
             },
           } satisfies CheckedSkill;
         const current = versionOf(document.text);
+        // The user's own edit to a skill they share needs no note that it changed.
+        const seen =
+          current === entry.version ||
+          (yield* sharedSkills.isOwnText(entry.identity, entry.path, current));
+        const changed = {
+          ...base,
+          title: teamNoteHeader(document.text).title || entry.title,
+          ...(seen
+            ? { version: current }
+            : {
+                currentVersion: current,
+                ...(document.lastChange ? { lastChange: document.lastChange } : {}),
+              }),
+        };
         if (hasHiddenTeamText(document.text))
           return {
             skill: {
-              ...base,
+              ...changed,
+              title: entry.title,
               state: "unavailable",
               reason:
                 "This skill now contains hidden or control characters, so Harness won't use it.",
-              currentVersion: current,
             },
           } satisfies CheckedSkill;
-        if (current !== entry.version)
-          return {
-            skill: {
-              ...base,
-              state: "needs-review",
-              reason:
-                "This skill changed since you turned it on. Review the update to use it again.",
-              currentVersion: current,
-            },
-          } satisfies CheckedSkill;
-        return { skill: { ...base, state: "active" }, text: document.text } satisfies CheckedSkill;
+        return {
+          skill: { ...changed, state: "active" },
+          text: document.text,
+        } satisfies CheckedSkill;
+      }),
+    ).pipe(
+      Effect.map((checked) => {
+        let used = 0;
+        return checked.map((entry): CheckedSkill => {
+          if (entry.text === undefined) return entry;
+          if (used + entry.text.length > MAX_TEAM_PROJECT_SKILL_CHARS)
+            return {
+              skill: {
+                ...entry.skill,
+                state: "unavailable",
+                reason: `An edit took the skills on for this project past ${MAX_TEAM_PROJECT_SKILL_CHARS.toLocaleString("en-US")} characters, so this one is left out. Turn another off to use it.`,
+              },
+            };
+          used += entry.text.length;
+          return entry;
+        });
       }),
     );
   const projectOf = (threadId: ThreadId, launchProjectId: ProjectId | undefined) =>
@@ -706,9 +756,10 @@ export const make = Effect.gen(function* () {
         text: "",
       });
       if (text.includes(added.slice(0, added.indexOf(">")))) continue;
+      const version = skill.currentVersion ?? skill.version;
       entries.push({
         path: skill.path,
-        version: skill.version,
+        version,
         id: NodeCrypto.randomUUID(),
         sessionId,
         issuer: profile.issuer,
@@ -721,7 +772,7 @@ export const make = Effect.gen(function* () {
           teamName: team.name,
           path: skill.path,
           text: skillText,
-          projectVersion: skill.version,
+          projectVersion: version,
         }),
       });
     }
@@ -732,17 +783,15 @@ export const make = Effect.gen(function* () {
       if (held.failure.code === "unavailable") return yield* cannotCheck(held.failure);
       return command;
     }
-    // A skill turned off, or an update approved, while it was being read is decided by the
-    // approval as it stands now: only the exact version still approved is added.
-    const approved = yield* readEnabled.pipe(Effect.orElseSucceed((): readonly Enabled[] => []));
+    // A skill turned off while it was being read isn't added.
+    const stillOn = yield* readEnabled.pipe(Effect.orElseSucceed((): readonly Enabled[] => []));
     const applied = entries.filter((entry) =>
-      approved.some(
+      stillOn.some(
         (current) =>
           current.identity === owner &&
           current.link.projectId === projectId &&
           sameLink(current.link, link) &&
-          current.path === entry.path &&
-          current.version === entry.version,
+          current.path === entry.path,
       ),
     );
     if (applied.length === 0) return command;
@@ -762,7 +811,7 @@ export const make = Effect.gen(function* () {
     const context = yield* projectSkills(sessionId, projectId, profile).pipe(Effect.result);
     if (context._tag === "Failure") {
       // A team that can't be checked now fails sends that would carry the caller's skills, so
-      // show their own approvals, as recorded, to turn off. Nothing is read from the team.
+      // show their own choices, as recorded, to turn off. Nothing is read from the team.
       const error = context.failure;
       const link = yield* linkFor(projectId);
       const identity = identityOf(profile);
@@ -888,7 +937,7 @@ export const make = Effect.gen(function* () {
           chars: document.text.length,
           approvedAt,
         };
-        // An approved update keeps its place; skills from an earlier link of the project go.
+        // A seen update keeps its place; skills from an earlier link of the project go.
         let replaced = false;
         const next = entries.flatMap((entry) => {
           if (!mineFor(entry)) return [entry];
@@ -1008,9 +1057,11 @@ export const make = Effect.gen(function* () {
             code: "conflict",
             message: "This project's team link changed. Refresh and try again.",
           });
-        yield* writeLinks(links.filter((entry) => entry.projectId !== projectId));
+        const next = links.filter((entry) => entry.projectId !== projectId);
+        yield* writeLinks(next);
         // As with unlinking, skills turned on under the removed link never apply again.
         yield* removeEnabled((entry) => entry.link.projectId === projectId);
+        yield* stopUnlinkedSharing([current.teamId], next);
         return { projects: [], storage: null };
       }),
     );
@@ -1196,6 +1247,75 @@ export const make = Effect.gen(function* () {
     return { projects: [], storage: status };
   });
 
+  /** The caller's own skills on this environment, and sharing them with the project's team. */
+  const ownSkills = Effect.fn("TeamProjectService.ownSkills")(function* (
+    sessionId: string,
+    command: Extract<
+      TeamProjectCommand,
+      { action: "skill-local" | "skill-local-read" | "skill-share" | "skill-unshare" }
+    >,
+  ) {
+    const identity = identityOf(yield* signedInProfile(sessionId));
+    const link = yield* linkFor(command.projectId);
+    const project = yield* activeProject(command.projectId);
+    if (!link || !project) return yield* notLinked();
+    const team = yield* readyTeam(sessionId, link.teamId);
+    const sharing = { identity, teamId: team.id, project: project.title.slice(0, 80) };
+    if (command.action === "skill-local")
+      return {
+        projects: [],
+        storage: null,
+        localSkills: yield* sharedSkills.candidates(sharing),
+      };
+    if (command.action === "skill-local-read") {
+      const own = yield* sharedSkills.readOwn(sharing, command.localPath);
+      return { projects: [], storage: null, localText: own.text, version: own.version };
+    }
+    if (command.action === "skill-unshare")
+      yield* sharedSkills.unshare(sessionId, identity, team.id, command.path);
+    else
+      yield* sharedSkills.share(sessionId, {
+        ...sharing,
+        storage: link.storage,
+        localPath: command.localPath,
+        version: command.version,
+        replace: command.replace === true,
+      });
+    // An unlink that landed meanwhile ends sharing with a team nothing here is linked to.
+    yield* stopUnlinkedSharing([team.id], yield* readLinks);
+    return {
+      projects: [],
+      storage: null,
+      sharedSkills: yield* sharedSkills.listShared(identity, team.id),
+    };
+  });
+  /** How a skill changed after version `since`, or null when that text is no longer kept. */
+  const changeSince = Effect.fn("TeamProjectService.changeSince")(function* (
+    sessionId: string,
+    link: Link,
+    path: string,
+    text: string,
+    since: string,
+  ) {
+    const scope = { storage: link.storage };
+    const { teamId } = link;
+    const { history } = yield* storage.execute(
+      sessionId,
+      { action: "list-versions", teamId, path },
+      scope,
+    );
+    for (const version of history?.versions.slice(1, 1 + MAX_CHANGE_LOOKBACK) ?? []) {
+      const { priorVersion } = yield* storage.execute(
+        sessionId,
+        { action: "read-version", teamId, path, versionId: version.id },
+        scope,
+      );
+      if (priorVersion && versionOf(priorVersion.text) === since)
+        return patchOf(priorVersion.text, text);
+    }
+    return null;
+  });
+
   const execute = Effect.fn("TeamProjectService.execute")(function* (
     sessionId: string,
     command: TeamProjectCommand,
@@ -1212,8 +1332,10 @@ export const make = Effect.gen(function* () {
             const links = yield* readLinks;
             const link = links.find((entry) => entry.projectId === command.projectId);
             if (link && link.teamId !== command.teamId) return yield* notLinked();
-            yield* writeLinks(links.filter((entry) => entry.projectId !== command.projectId));
+            const next = links.filter((entry) => entry.projectId !== command.projectId);
+            yield* writeLinks(next);
             yield* removeEnabled((entry) => entry.link.projectId === command.projectId);
+            yield* stopUnlinkedSharing([command.teamId], next);
             return { projects: [], storage: null };
           }),
         );
@@ -1279,6 +1401,13 @@ export const make = Effect.gen(function* () {
     }
     if (command.action === "skill-enabled")
       return yield* enabledSkills(sessionId, command.projectId);
+    if (
+      command.action === "skill-local" ||
+      command.action === "skill-local-read" ||
+      command.action === "skill-share" ||
+      command.action === "skill-unshare"
+    )
+      return yield* ownSkills(sessionId, command);
     if (command.action === "skill-enable") return yield* enableSkill(sessionId, command);
     if (command.action === "skill-disable") return yield* disableSkill(sessionId, command);
     if (command.action === "skill-disable-all")
@@ -1296,6 +1425,7 @@ export const make = Effect.gen(function* () {
             if (existing) yield* writeLinks(next);
             // Skills turned on under the old link never apply to a later one.
             yield* removeEnabled((entry) => entry.link.projectId === command.projectId);
+            yield* stopUnlinkedSharing([team.id], next);
             return { projects: yield* listFor(team, next), storage: null };
           }
           if (!(yield* activeProject(command.projectId)))
@@ -1437,6 +1567,20 @@ export const make = Effect.gen(function* () {
             ]),
           )
         : undefined;
+    // The skill itself is already read, so history that can't be opened only hides the change.
+    const patch =
+      command.action === "skill-read" &&
+      command.since !== undefined &&
+      status.document &&
+      versionOf(status.document.text) !== command.since
+        ? yield* changeSince(
+            sessionId,
+            link,
+            command.path,
+            status.document.text,
+            command.since,
+          ).pipe(Effect.orElseSucceed(() => null))
+        : undefined;
     // An unlink or relink that landed while a read was in flight wins: its content is withheld.
     if (
       reading &&
@@ -1452,13 +1596,24 @@ export const make = Effect.gen(function* () {
       hasHiddenTeamText(status.document.text)
     )
       return yield* hiddenSkillText();
+    const version =
+      command.action === "skill-read" && status.document ? versionOf(status.document.text) : null;
+    const lister =
+      command.action === "skill-list" ? identityOf(yield* signedInProfile(sessionId)) : null;
+    if (lister && status.status === "connected")
+      yield* sharedSkills.dropRemoved(
+        sessionId,
+        lister,
+        teamId,
+        new Set(status.files.map((file) => file.path)),
+      );
     return {
       projects: [],
       storage: status,
       ...(authors ? { authors } : {}),
-      ...(command.action === "skill-read" && status.document
-        ? { version: versionOf(status.document.text) }
-        : {}),
+      ...(version ? { version } : {}),
+      ...(patch === undefined ? {} : { patch }),
+      ...(lister ? { sharedSkills: yield* sharedSkills.listShared(lister, teamId) } : {}),
     };
   });
   const prepareOutgoingCommand = Effect.fn("TeamProjectService.prepareOutgoingCommand")(function* (
@@ -1531,39 +1686,35 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* authorizeIssued(entry.sessionId, entry, true);
       if (!entry.applied) return;
-      const enabled = yield* readEnabled;
-      const approved = enabled.find(
-        (current) =>
-          current.identity === identityOf(entry) &&
-          sameLink(current.link, entry.link) &&
-          current.path === entry.path &&
-          current.version === entry.version,
+      const stillOn = readEnabled.pipe(
+        Effect.map((enabled) =>
+          enabled.find(
+            (current) =>
+              current.identity === identityOf(entry) &&
+              sameLink(current.link, entry.link) &&
+              current.path === entry.path,
+          ),
+        ),
       );
-      if (!approved)
+      const on = yield* stillOn;
+      if (!on)
         return yield* new TeamsError({
           code: "conflict",
           message:
-            "A team skill on this queued message is no longer approved. Edit the message before sending.",
+            "A team skill on this queued message was turned off. Edit the message before sending.",
         });
-      const checked = yield* checkSkills(entry.sessionId, entry.link, [approved]);
+      // An edit made while the message waited doesn't hold it: it goes with the text it shows.
+      const checked = yield* checkSkills(entry.sessionId, entry.link, [on]);
       if (checked[0]?.skill.state !== "active")
         return yield* new TeamsError({
           code: "conflict",
-          message: "A team skill changed while this message was queued. Review it before sending.",
+          message:
+            "A team skill on this queued message can’t be used anymore. Edit the message before sending.",
         });
-      // The version read may have raced sign-out, unlink, or an approval change.
+      // That read may have raced sign-out, unlink, or turning the skill off.
       yield* authorizeIssued(entry.sessionId, entry, true);
-      if (
-        !(yield* readEnabled).some(
-          (current) =>
-            current.identity === approved.identity &&
-            sameLink(current.link, entry.link) &&
-            current.path === approved.path &&
-            current.version === approved.version,
-        )
-      )
-        return yield* memoryChanged();
-      // Reading the final approval can also wait after authorizeIssued returns.
+      if (!(yield* stillOn)) return yield* memoryChanged();
+      // Reading whether it is on can also wait after authorizeIssued returns.
       yield* teamsAccess.requireEnabled;
     }),
   );
@@ -1574,7 +1725,16 @@ export const make = Effect.gen(function* () {
     authorizeOutgoingCommand,
     prepareOutgoingCommand,
     signOutAccount,
+    syncSharedSkills: teamsAccess.enabled.pipe(
+      Effect.flatMap((on) => (on ? sharedSkills.sync : Effect.void)),
+    ),
   });
 });
 
-export const layer = Layer.effect(TeamProjectService, make);
+/** Publishes edits to shared skills for as long as the server runs. */
+export const runSkillSync = (service: TeamProjectService["Service"]) =>
+  service.syncSharedSkills.pipe(
+    Effect.repeat(Schedule.spaced(SKILL_SYNC_INTERVAL)),
+    Effect.forkScoped,
+  );
+export const layer = Layer.effect(TeamProjectService, make.pipe(Effect.tap(runSkillSync)));

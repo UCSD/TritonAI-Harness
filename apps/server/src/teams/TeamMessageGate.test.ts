@@ -138,15 +138,18 @@ it.effect("keeps edited message provenance through queue edits and service recon
   }),
 );
 
-it.effect.each(["changed", "disabled"] as const)(
-  "holds a queued automatic skill when its approval is %s",
-  (change) =>
+it.effect.each([
+  { change: "edited", result: "Success", outcome: "sends the text it shows" },
+  { change: "turned off", result: "Failure", outcome: "is held" },
+] as const)(
+  "a queued message $outcome when its automatic skill is $change",
+  ({ change, result: expected }) =>
     Effect.gen(function* () {
       const f = teamProjectFixture();
       const made = yield* f.make;
       yield* made.connect(teamA);
       yield* made.service.execute("s", { action: "bind", teamId: teamA, projectId });
-      const text = "Use the reviewed reporting template.";
+      const text = "Use the 2025 reporting template.";
       f.contents.set(`rootA:${path}`, text);
       yield* made.service.execute("s", {
         action: "skill-enable",
@@ -164,7 +167,7 @@ it.effect.each(["changed", "disabled"] as const)(
         threadId,
         text: prepared.text,
       });
-      if (change === "changed") f.contents.set(`rootA:${path}`, "New, unreviewed instructions.");
+      if (change === "edited") f.contents.set(`rootA:${path}`, "Use the 2026 reporting template.");
       else yield* made.service.execute("s", { action: "skill-disable", projectId, path });
       const result = yield* Effect.result(
         made.gate.verifyBeforeSend({
@@ -173,7 +176,7 @@ it.effect.each(["changed", "disabled"] as const)(
           text: prepared.text,
         }),
       );
-      expect(result._tag).toBe("Failure");
+      expect(result._tag).toBe(expected);
     }),
 );
 

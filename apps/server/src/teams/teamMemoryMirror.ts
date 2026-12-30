@@ -36,7 +36,7 @@ const SECRET_NAME = "team-memory-mirrors";
 const MAX_MIRRORS = 100;
 /** Other accounts' stopped copies remembered per team; the oldest are forgotten first. */
 const MAX_STOPPED_BY = 10;
-/** The folders copied. Skills stay out: an agent gets one only after per-project approval. */
+/** The folders copied. Skills stay out: an agent gets one only where its user turned it on. */
 const ROOTS = ["Memory", "SOPs"] as const;
 /** How often every month of daily memory is listed, to catch changes made directly in SharePoint. */
 const FULL_DAILY_LISTING_MS = 24 * 60 * 60_000;

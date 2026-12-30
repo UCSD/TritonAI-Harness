@@ -25,18 +25,19 @@ describe("teamProjectSkillRows", () => {
     ];
     const rows = teamProjectSkillRows(files, { [author]: "Alice" }, [
       skill({ path: path("b"), title: "Budget" }),
-      skill({ path: path("d"), title: "Draft letters", state: "needs-review", reason: "Changed." }),
+      skill({ path: path("d"), title: "Draft letters", currentVersion: version("2") }),
       skill({ path: path("gone"), title: "Old", state: "unavailable", reason: "Removed." }),
     ]);
     expect(rows.map((row) => [row.label, row.state, row.reason])).toEqual([
       ["Budget", "on", null],
-      // An unsummarized listing keeps the title the skill was approved under.
-      ["Draft letters", "needs-review", "Changed."],
+      // An unsummarized listing keeps the title the skill was turned on under.
+      ["Draft letters", "on", null],
       ["Old", "not-applied", "Removed."],
       ["Agenda", "off", null],
       ["Hidden", "off", null],
     ]);
     expect(rows[0]).toMatchObject({ source: "From Alice", version: "111111111111" });
+    expect(rows[1]).toMatchObject({ version: "222222222222", seenVersion: version("1") });
     expect(rows[2]!.source).toBe("No longer in the team’s Skills folder");
     // A hidden-text skill can't be turned on, and says so.
     expect(rows.find((row) => row.label === "Hidden")!.warning).toContain("hidden or control");
@@ -47,7 +48,7 @@ describe("teamProjectSkillRows", () => {
       skill({ path: path("a"), title: "Agenda", state: "unavailable" }),
     ]);
     expect(rows.map((row) => [row.label, row.source, row.state])).toEqual([
-      ["Agenda", "Previously reviewed skill", "not-applied"],
+      ["Agenda", "Turned on earlier", "not-applied"],
     ]);
   });
 });
@@ -61,20 +62,32 @@ describe("teamProjectSkillsNotice", () => {
         skill({ path: path("b"), title: "Budget" }),
       ]),
     ).toMatchObject({ variant: "info", title: "Team skills on: “Agenda”, “Budget”" });
+    expect(
+      teamProjectSkillsNotice("Team A", [
+        skill({ path: path("a"), title: "Agenda" }),
+        skill({
+          path: path("b"),
+          title: "Budget",
+          currentVersion: version("2"),
+          lastChange: { by: "Bob Editor", at: "2026-10-09T12:00:00.000Z" },
+        }),
+      ]),
+    ).toMatchObject({ variant: "info", updated: true, title: "Bob Editor updated “Budget”" });
     const withheld = teamProjectSkillsNotice("Team A", [
       skill({ path: path("a"), title: "Agenda" }),
       skill({
         path: path("b"),
         title: "Budget",
-        state: "needs-review",
-        reason: "This skill changed since you turned it on.",
+        state: "unavailable",
+        reason: "This skill is no longer in the team's Skills folder.",
       }),
     ]);
     expect(withheld).toEqual({
       variant: "warning",
+      updated: false,
       title: "“Budget” isn’t being added to your messages",
       description:
-        "This skill changed since you turned it on. Review it or turn it off in Settings → Skills. Still added: “Agenda”.",
+        "This skill is no longer in the team's Skills folder. Turn it off in Settings → Skills to hide this. Still added: “Agenda”.",
     });
   });
 });
