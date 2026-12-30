@@ -1310,6 +1310,14 @@ describe("Team skills turned on for a project", () => {
           f.removed.add(first.bundle);
           expect(yield* code(gate.verifyBeforeSend(message))).toBe("conflict");
           f.removed.delete(first.bundle);
+          // Access that ends while the files are put back still holds the message.
+          const folders = f.skillStore.unpacked;
+          vi.spyOn(folders, "set").mockImplementationOnce((digest, files) => {
+            delete f.roles[teamA]!.alice;
+            return Map.prototype.set.call(folders, digest, files);
+          });
+          expect(yield* code(gate.verifyBeforeSend(message))).toBe("not_found");
+          f.roles[teamA]!.alice = "member";
         }
       }),
     );
