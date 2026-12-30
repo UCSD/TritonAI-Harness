@@ -26,7 +26,13 @@ import {
 import { AccountService } from "../auth/AccountService.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as Microsoft from "../memory/sync/microsoftSignIn.ts";
-import { executeDocument, summarizeDocument, type TeamDailyWriteCommand } from "./teamDocuments.ts";
+import {
+  executeDocument,
+  isTeamSkillFilesPath,
+  summarizeDocument,
+  type TeamDailyWriteCommand,
+  type TeamSkillFilesCommand,
+} from "./teamDocuments.ts";
 import { lookupInvitee } from "./teamInvitee.ts";
 
 const Guid = Schema.String.check(Schema.isPattern(/^[a-f0-9-]{36}$/iu));
@@ -124,6 +130,15 @@ export class TeamStorageService extends Context.Service<
       command: TeamDailyWriteCommand,
       scope: TeamStorageScope,
     ) => Effect.Effect<string | null, TeamsError>;
+    /**
+     * Reads, saves, or clears out the files beside a skill document, with the same checks as every
+     * other file operation. Returns what `files-read` read, and null for the others.
+     */
+    readonly skillFiles: (
+      sessionId: string,
+      command: TeamSkillFilesCommand,
+      scope: TeamStorageScope,
+    ) => Effect.Effect<Uint8Array | null, TeamsError>;
   }
 >()("t3/teams/TeamStorageService") {}
 
@@ -194,9 +209,9 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
   });
   const execute = Effect.fn("TeamStorageService.execute")(function* (
     sessionId: string,
-    command: TeamStorageCommand | TeamDailyWriteCommand,
+    command: TeamStorageCommand | TeamDailyWriteCommand | TeamSkillFilesCommand,
     scope?: TeamStorageScope,
-  ) {
+  ): Effect.fn.Return<TeamStorageStatus & { readonly skillFiles?: Uint8Array }, TeamsError> {
     return yield* getLane(sessionId).withPermit(
       Effect.gen(function* () {
         if (!(yield* teamsAccess.enabled)) {
@@ -512,6 +527,9 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
             );
           if (
             command.action === "daily-write" ||
+            command.action === "files-read" ||
+            command.action === "files-write" ||
+            command.action === "files-tidy" ||
             command.action === "publish" ||
             command.action === "read-file" ||
             command.action === "update-file" ||
@@ -655,7 +673,7 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
                   if (item.folder !== undefined) {
                     if (scope?.descend && !scope.descend(path)) scope.skipped?.push(path);
                     else queue.push({ id: item.id, path, depth: parent.depth + 1 });
-                  } else if (item.file !== undefined && item.eTag) {
+                  } else if (item.file !== undefined && item.eTag && !isTeamSkillFilesPath(path)) {
                     files.push({ id: item.id, path, etag: item.eTag, size: item.size ?? 0 });
                     parents.set(path, parent.id);
                   }
@@ -739,7 +757,23 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
             : Effect.succeed(status.document?.etag ?? null),
       ),
     );
-  return TeamStorageService.of({ execute, writeDaily, signOutAccount });
+  const skillFiles = (sessionId: string, command: TeamSkillFilesCommand, scope: TeamStorageScope) =>
+    execute(sessionId, command, scope).pipe(
+      Effect.flatMap((status) =>
+        status.status === "connected"
+          ? Effect.succeed(status.skillFiles ?? null)
+          : Effect.fail(
+              new TeamsError({
+                code: "sign_in_required",
+                message:
+                  status.status === "not-configured"
+                    ? "Microsoft storage is not set up for this environment yet."
+                    : "Connect Microsoft in Teams → your team → Shared storage, then try again.",
+              }),
+            ),
+      ),
+    );
+  return TeamStorageService.of({ execute, writeDaily, skillFiles, signOutAccount });
 });
 
 export const layer = Layer.effect(

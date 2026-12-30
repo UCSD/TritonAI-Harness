@@ -408,6 +408,123 @@ it("keeps an edited skill on, and shows who changed it and what changed", async 
   expect(switches()[0]?.getAttribute("aria-checked")).toBe("true");
 });
 
+it("shows a skill's scripts before it is on, and asks before using changed ones", async () => {
+  setup();
+  const [allowed, newer] = ["1".repeat(64), "2".repeat(64)];
+  const digest = "f".repeat(64);
+  const files = { total: 2, scripts: 1 };
+  let inUse: string | null = null;
+  let current = allowed;
+  const lastChange = { by: "Bob Editor", at: "2026-10-09T12:00:00.000Z" };
+  mocks.reply = (command) => {
+    if (command.action === "skill-enabled")
+      return {
+        projects: [link],
+        storage: null,
+        enabledSkills: inUse
+          ? [
+              {
+                path,
+                title: "Rates",
+                version: inUse,
+                state: "active",
+                ...(inUse === current
+                  ? {}
+                  : { pending: { version: current, lastChange, scripts: ["lookup.py"] } }),
+              },
+            ]
+          : [],
+      };
+    if (command.action === "skill-list")
+      return {
+        projects: [],
+        storage: {
+          ...connected,
+          files: [
+            {
+              id: "1",
+              path,
+              etag: "e",
+              size: 1,
+              summary: { title: "Rates", description: "Look up a rate", hidden: false, files },
+            },
+          ],
+        },
+      };
+    if (command.action === "skill-enable") {
+      inUse = command.version;
+      return { projects: [], storage: null };
+    }
+    if (command.action === "skill-read")
+      return {
+        projects: [],
+        version: current,
+        ...(command.since ? { patch: "" } : {}),
+        storage: {
+          ...connected,
+          document: {
+            path,
+            etag: "e",
+            text: `# Rates\n\nDescription: Look up a rate\n\nFiles: 2, scripts: 1, sha256: ${digest}\n\nRun lookup.py.`,
+          },
+        },
+        skillFiles: {
+          folder: "/state/team-skills/f",
+          allowed: inUse === current,
+          files: [
+            {
+              path: "lookup.py",
+              size: 40,
+              script: true,
+              text: "print('rate')",
+              ...(command.since
+                ? { change: "changed", patch: "@@ -1 +1 @@\n-print(1)\n+print('rate')\n" }
+                : {}),
+            },
+            { path: "rates.csv", size: 2048, script: false },
+          ],
+        },
+      };
+    throw new Error(`Unexpected ${command.action}`);
+  };
+  await using _screen = await renderView();
+  expect(text()).toContain("Includes a script that can run on your computer");
+  await press(switches()[0]);
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const inDialog = (label: string) =>
+    [...dialog()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+  expect(dialog()!.textContent).toContain("Other files: rates.csv");
+  // What the agent gets names the folder, as the message will.
+  expect(dialog()!.textContent).toContain("Files: /state/team-skills/f");
+  expect(dialog()!.textContent).not.toContain("print('rate')");
+  await press(dialog()!.querySelector<HTMLElement>('[aria-label="View lookup.py"]')!);
+  expect(dialog()!.textContent).toContain("print('rate')");
+  await press(inDialog("Turn on for Grant reports"));
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(inUse).toBe(allowed);
+
+  current = newer;
+  await mount(<TeamSkillsSettingsSection key="later" />);
+  await vi.waitFor(() =>
+    expect(text()).toContain("Bob Editor updated a script in “Rates”. Your messages keep"),
+  );
+  expect(switches()[0]?.getAttribute("aria-checked")).toBe("true");
+  await press(button("See changes"));
+  expect(dialog()!.textContent).toContain("Use the new version of “Rates”?");
+  expect(
+    dialog()!.querySelector('[aria-label="What changed in lookup.py"]')?.textContent,
+  ).toContain("+print('rate')");
+  // Looking isn't allowing.
+  expect(inUse).toBe(allowed);
+  await press(inDialog("Not now"));
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(inUse).toBe(allowed);
+  await press(button("See changes"));
+  await press(inDialog("Use new version"));
+  await vi.waitFor(() => expect(text()).not.toContain("updated a script"));
+  expect(inUse).toBe(newer);
+});
+
 it("shares chosen skills of your own as they were shown", async () => {
   setup();
   const skill = (name: string, extra: Partial<TeamLocalSkill> = {}): TeamLocalSkill => ({
@@ -415,12 +532,17 @@ it("shares chosen skills of your own as they were shown", async () => {
     title: name,
     description: `Use for ${name}`,
     version: "1".repeat(64),
-    otherFiles: false,
+    files: [],
     ...extra,
   });
   const mine = [
     skill("Checklist"),
-    skill("Letters", { otherFiles: true }),
+    skill("Letters", {
+      files: [
+        { path: "merge.py", script: true },
+        { path: "template.docx", script: false },
+      ],
+    }),
     skill("Broken", { problem: "It has no instructions to share." }),
     skill("Budget", { sharedPath: path }),
   ];
@@ -447,13 +569,17 @@ it("shares chosen skills of your own as they were shown", async () => {
   await press(button("Share your skills"));
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   const control = (label: string) => dialog.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
-  expect(dialog.textContent).toContain("Its scripts and other files aren’t.");
+  expect(dialog.textContent).toContain("1 script and 1 other file");
+  expect(dialog.textContent).not.toContain("merge.py");
   for (const name of ["Broken", "Budget"])
     expect(control(`Share ${name}`).getAttribute("aria-disabled")).toBe("true");
   await press(control("Read Checklist"));
   expect(dialog.textContent).toContain("The steps.");
   await press(control("Share Checklist"));
   await press(control("Share Letters"));
+  // Every file that goes along is named before anything is shared.
+  expect(dialog.textContent).toContain("merge.py");
+  expect(dialog.textContent).toContain("template.docx");
   await press(
     [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Share 2 skills"),
   );

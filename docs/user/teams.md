@@ -148,9 +148,12 @@ To share a skill you already have, open **Settings → Skills**, choose a linked
 project, and select **Share your skills**. You can also do it in Teams → your
 team → Team projects → **Open team skills**. The list shows the skills you
 wrote or added yourself. Skills from UCSD, plugins, and Harness aren't listed.
-Choose **Read** to see exactly what the team gets, then share one or more.
-Only a skill's instructions are shared, not its scripts or other files, and
-it needs a name, a description, and at most 32,000 characters.
+Choose **Read** to see the instructions the team gets, then share one or more.
+Everything else in the skill's folder, such as scripts and templates, is shared
+with it, and selecting a skill lists those files first. Hidden files are left
+out, and Harness won't share a skill whose files look like they hold a password
+or key. A skill needs a name, a description, and at most 32,000 characters of
+instructions; its other files can total 2 MB.
 
 Keep editing your own skill as usual: while Harness is running and you're
 signed in, the team gets each change within about a minute. If someone edits
@@ -165,14 +168,19 @@ To use a team skill in every message of a project, open **Settings → Skills**
 and choose the project in **Applying settings for** at the top; without a
 project chosen, **Team Skills** lists your linked projects. The linked team's
 skills are listed with their author and description, and all start off. Turning
-one on shows exactly what will be added to each message and its version; it is
-on only for you, only in that project, and nothing is installed. Harness then
+one on shows exactly what will be added to each message and any scripts it
+includes, which your agent can then run on your computer. It is on only for you
+and only in that project. Its files are kept in Harness's own folder, not added
+to your project or your other skills, and removed when you turn it off. Harness then
 adds it after your text in each message you send in that project, checking your
 UCSD account, team membership, and the project's link every time. The
 composer shows which team skills are on and which are being held back.
 
 When anyone on the team edits a skill, everyone who has it on gets the new
-version with their next message; you don't approve it first. Any member can
+version with their next message; you don't approve it first. The exception is
+scripts: if one is added or changed, you keep the version you already use, both
+instructions and scripts, until you choose **Use new version** above the
+message box. **See changes** shows what's different first. Any member can
 change what a shared skill tells your agent, so turn on only skills from teams
 you trust. The composer and Settings → Skills say who changed it, and **See
 changes** shows what's different since you last looked. For older versions,
@@ -190,9 +198,10 @@ the message isn't sent until you try again or turn the skill off. Settings →
 Skills still lists the skills you turned on for that project then, with **Turn
 all off**.
 
-Harness never copies your personal memory to a team or installs an executable
-skill. Signing out clears the Teams view and this connection's saved Teams
-Microsoft sign-in. Shared files remain with the team when a member leaves.
+Harness never copies your personal memory to a team, and never runs or replaces
+a team skill's script without your OK. Signing out clears the Teams view, this
+connection's saved Teams Microsoft sign-in, and the team skill files kept for
+you. Shared files remain with the team when a member leaves.
 
 ## Daily team memory
 

@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - Synchronous SHA-256 document fingerprints and record ids use Node crypto.
 /**
- * The user's own skills kept in a team's Skills folder. Harness publishes the file's instructions
- * once the user chooses it, then again whenever the file changes. It never writes the other way,
- * and never over a change someone made to the team's copy. See docs/internals/team-memory.md.
+ * The user's own skills kept in a team's Skills folder. Harness publishes a skill's instructions
+ * and files once the user chooses it, then again whenever one changes. It never writes the other
+ * way, and never over a change someone made to the team's copy. See docs/internals/team-memory.md.
  */
 import {
   cutTeamText,
@@ -13,6 +13,7 @@ import {
   TeamDocumentChange,
   type TeamLocalSkill,
   type TeamSharedSkill,
+  teamSkillFilesLine,
   TeamStorage,
   type TeamStorageStatus,
   TeamsError,
@@ -28,8 +29,16 @@ import type { AccountService } from "../auth/AccountService.ts";
 import type { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { extractFrontmatter } from "../provider/installProviderSkill.ts";
 import { isExperimentPaused } from "./experimentalTeams.ts";
-import type { TeamLocalSkills } from "./TeamLocalSkills.ts";
+import type { TeamLocalSkillFile, TeamLocalSkills } from "./TeamLocalSkills.ts";
 import { identityOf, type TeamMemoryAccount } from "./teamMemoryMirror.ts";
+import {
+  credentialProblem,
+  fingerprint,
+  isScript,
+  packSkillFiles,
+  secretFileProblem,
+  skillFilesProblem,
+} from "./teamSkillFiles.ts";
 import type { TeamStorageService } from "./TeamStorageService.ts";
 
 const SECRET_NAME = "team-shared-skills";
@@ -48,6 +57,8 @@ const SharedSkill = Schema.Struct({
   /** SHA-256 hex of the text Harness last saved to the team's copy. */
   published: Schema.String,
   etag: Schema.String,
+  /** Fingerprint of the files `published` names, when it has some. */
+  files: Schema.optionalKey(Schema.String),
   sharedAt: Schema.String,
   /** Someone changed the team's copy, so edits to the file wait for the user's decision. */
   edited: Schema.optionalKey(Schema.NullOr(TeamDocumentChange)),
@@ -64,8 +75,7 @@ type Store = { readonly installId: string; readonly skills: readonly SharedSkill
 const decodeStore = Schema.decodeUnknownEffect(Store);
 const encodeStore = Schema.encodeEffect(Store);
 
-export const versionOf = (text: string) =>
-  NodeCrypto.createHash("sha256").update(text).digest("hex");
+export const versionOf = (text: string) => fingerprint(text);
 /** What changed between two texts. The added line ends keep an unchanged last line out of it. */
 export const patchOf = (before: string, after: string) =>
   formatPatch(
@@ -85,13 +95,13 @@ const titleOf = (name: string) =>
     .map((word) => `${word[0]!.toUpperCase()}${word.slice(1)}`)
     .join(" ");
 
-/** What sharing a `SKILL.md` publishes: its instructions under a team document's header. */
+/** What sharing a skill publishes: its instructions under a team document's header, and its files. */
 const documentOf = Effect.fn("teamSharedSkills.documentOf")(function* (
   localPath: string,
-  content: string,
+  file: TeamLocalSkillFile,
   project: string,
 ) {
-  const text = content.replace(/^\uFEFF/u, "");
+  const text = file.content.replace(/^\uFEFF/u, "");
   const frontmatter = Option.getOrNull(yield* extractFrontmatter(text).pipe(Effect.option));
   const folder = localPath.split(/[\\/]/u).at(-2) ?? "";
   const title = cutTeamText(titleOf(frontmatter?.name || folder) || "Untitled skill", 80);
@@ -99,19 +109,33 @@ const documentOf = Effect.fn("teamSharedSkills.documentOf")(function* (
     (frontmatter?.description ?? "").replace(/\s+/gu, " ").trim(),
     200,
   );
-  const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---[^\S\r\n]*(?:\r?\n|$)/u, "").trim();
+  const instructions = text.replace(/^---\r?\n[\s\S]*?\r?\n---[^\S\r\n]*(?:\r?\n|$)/u, "").trim();
+  const bundle = file.files.length > 0 ? packSkillFiles(file.files) : null;
+  const body = bundle ? `${teamSkillFilesLine(bundle.reference)}\n\n${instructions}` : instructions;
   const published = formatTeamNote({ title, description, project, text: body });
   const problem =
-    frontmatter === null || !description
+    file.problem ??
+    (frontmatter === null || !description
       ? "Add a name and description to the top of its SKILL.md to share it."
-      : !body
+      : !instructions
         ? "It has no instructions to share."
         : hasHiddenTeamText(published)
           ? "It contains hidden or control characters. Remove them to share it."
           : published.length > MAX_TEAM_PROJECT_SKILL_CHARS
             ? `It’s longer than ${MAX_TEAM_PROJECT_SKILL_CHARS.toLocaleString("en-US")} characters, the most Harness can add to a message.`
-            : null;
-  return { title, description, body, text: published, version: versionOf(published), problem };
+            : (credentialProblem("Its SKILL.md", text) ??
+              skillFilesProblem(file.files) ??
+              secretFileProblem(file.files)));
+  return {
+    title,
+    description,
+    body,
+    text: published,
+    version: versionOf(published),
+    problem,
+    bundle: bundle && { bytes: bundle.bytes, digest: bundle.reference.digest },
+    files: file.files.map((entry) => ({ path: entry.path, script: isScript(entry) })),
+  };
 });
 
 type Pushed =
@@ -136,6 +160,8 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
   const waiting = new Map<string, string>();
   /** A changed file's version when last seen; it is published once it stops changing. */
   const settling = new Map<string, string>();
+  /** A skill's stamp when its files last matched the team's copy, so they aren't read again. */
+  const unchanged = new Map<string, string>();
 
   const readStore = secrets.get(SECRET_NAME).pipe(
     Effect.flatMap((value) =>
@@ -175,6 +201,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         if (matches(skill)) {
           waiting.delete(skill.path);
           settling.delete(skill.path);
+          unchanged.delete(skill.path);
         }
       return { ...store, skills: kept };
     });
@@ -191,6 +218,38 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         { storage: skill.storage },
       )
       .pipe(Effect.flatMap(documentIn));
+
+  /**
+   * Saves a skill's files beside its document, before the document that names them: whoever reads
+   * the document can then always open them.
+   */
+  const pushFiles = (
+    sessionId: string,
+    skill: Pick<SharedSkill, "teamId" | "path" | "storage">,
+    bundle: { readonly bytes: Uint8Array; readonly digest: string } | null,
+  ) =>
+    bundle === null
+      ? Effect.void
+      : Effect.asVoid(
+          storage.skillFiles(
+            sessionId,
+            { action: "files-write", teamId: skill.teamId, path: skill.path, ...bundle },
+            { storage: skill.storage },
+          ),
+        );
+  /** Removes files of earlier versions; ones left behind go with the next change. */
+  const removeOldFiles = (
+    sessionId: string,
+    skill: Pick<SharedSkill, "teamId" | "path" | "storage">,
+    keep: string | null,
+  ) =>
+    storage
+      .skillFiles(
+        sessionId,
+        { action: "files-tidy", teamId: skill.teamId, path: skill.path, digest: keep },
+        { storage: skill.storage },
+      )
+      .pipe(Effect.ignore);
 
   /** Saves `text` over the copy Harness last saved, or over anyone's copy with `replace`. */
   const push = Effect.fn("teamSharedSkills.push")(function* (
@@ -302,17 +361,13 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
           const file = yield* local.read(localPath).pipe(Effect.orElseSucceed(() => null));
           if (!file) return null;
           const known = shared.get(localPath);
-          const document = yield* documentOf(
-            localPath,
-            file.content,
-            known?.project ?? sharing.project,
-          );
+          const document = yield* documentOf(localPath, file, known?.project ?? sharing.project);
           return {
             localPath,
             title: document.title,
             description: document.description,
             version: document.version,
-            otherFiles: file.otherFiles,
+            files: document.files,
             ...(document.problem ? { problem: document.problem } : {}),
             ...(known ? { sharedPath: known.path } : {}),
           } satisfies TeamLocalSkill;
@@ -336,7 +391,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         message: "This skill isn’t one of yours on this computer anymore. Refresh the list.",
       });
     const known = (yield* sharedBy(sharing)).get(localPath);
-    return yield* documentOf(localPath, file.content, known?.project ?? sharing.project);
+    return yield* documentOf(localPath, file, known?.project ?? sharing.project);
   });
 
   const share = Effect.fn("teamSharedSkills.share")(function* (
@@ -393,6 +448,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
             Effect.flatMap(documentIn),
             Effect.map((saved): Pushed => ({ kind: "saved", etag: saved.etag })),
           );
+        yield* pushFiles(sessionId, target, document.bundle);
         const again = known ? yield* push(sessionId, target, document.text, request.replace) : null;
         const result =
           again && again.kind !== "gone"
@@ -408,7 +464,12 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
           return yield* failure(
             "The team’s copy was removed while it was being shared. Try again.",
           );
+        const digest = document.bundle?.digest;
+        // A skill shared again after its record was dropped may have older files there.
+        if (result.kind === "saved" && (known ? known.files !== digest : again === null))
+          yield* removeOldFiles(sessionId, target, digest ?? null);
         const sharedAt = known?.sharedAt ?? DateTime.formatIso(yield* DateTime.now);
+        const files = result.kind === "saved" ? digest : known?.files;
         const next: SharedSkill = {
           identity,
           teamId,
@@ -419,11 +480,13 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
           // An edited copy keeps the last saved version here, so it is never taken for Harness's own.
           published: result.kind === "saved" ? document.version : target.published,
           etag: result.kind === "saved" ? result.etag : target.etag,
+          ...(files ? { files } : {}),
           sharedAt,
           ...(result.kind === "edited" ? { edited: result.change } : {}),
         };
         waiting.delete(next.path);
         settling.delete(next.path);
+        unchanged.delete(next.path);
         const kept = (store: Store) => store.skills.filter((skill) => skill.path !== next.path);
         if (kept(yield* readStore).length >= MAX_SHARED)
           return yield* failure("Too many skills are shared from this environment.");
@@ -511,13 +574,16 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
       const skill = (yield* readStore).skills.find((entry) => entry.path === path);
       if (!skill || skill.edited !== undefined) return;
       const wait = (message: string) => Effect.sync(() => void waiting.set(path, message));
+      const stamp = yield* local.stamp(skill.localPath);
+      if (stamp !== null && unchanged.get(path) === stamp) return;
       const file = yield* local.read(skill.localPath);
       if (!file)
         return yield* wait("Your skill was moved or deleted, so the team’s copy isn’t updated.");
-      const document = yield* documentOf(skill.localPath, file.content, skill.project);
+      const document = yield* documentOf(skill.localPath, file, skill.project);
       if (document.version === skill.published) {
         waiting.delete(path);
         settling.delete(path);
+        if (stamp !== null) unchanged.set(path, stamp);
         return;
       }
       if (document.problem)
@@ -530,16 +596,25 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
       const sessionId = yield* authorSession(skill.identity);
       if (!sessionId)
         return yield* wait("Sign in with UC San Diego in Teams to share your latest edits.");
+      yield* pushFiles(sessionId, skill, document.bundle);
       const pushed = yield* push(sessionId, skill, document.text, false);
       settling.delete(path);
       waiting.delete(path);
       // Someone removed it from the team; sharing it again is the user's choice.
       if (pushed.kind === "gone") return yield* Effect.asVoid(forget((e) => e.path === path));
-      yield* updateSkill(path, (current) =>
-        pushed.kind === "edited"
-          ? { ...current, edited: pushed.change }
-          : { ...current, published: document.version, etag: pushed.etag },
-      );
+      const digest = document.bundle?.digest;
+      yield* updateSkill(path, (current) => {
+        if (pushed.kind === "edited") return { ...current, edited: pushed.change };
+        const { files: _files, ...rest } = current;
+        return {
+          ...rest,
+          published: document.version,
+          etag: pushed.etag,
+          ...(digest ? { files: digest } : {}),
+        };
+      });
+      if (pushed.kind === "saved" && skill.files !== digest)
+        yield* removeOldFiles(sessionId, skill, digest ?? null);
     },
     (effect, path) =>
       effect.pipe(
@@ -552,7 +627,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         lock.withPermits(1),
       ),
   );
-  /** Publishes edits made since the last pass. Reads only local files while nothing changed. */
+  /** Publishes edits made since the last pass. Only checks local files while nothing changed. */
   const sync = readStore.pipe(
     Effect.flatMap((store) =>
       Effect.forEach(store.skills, (skill) => syncOne(skill.path), { discard: true }),

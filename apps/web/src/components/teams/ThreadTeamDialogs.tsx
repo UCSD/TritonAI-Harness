@@ -13,6 +13,7 @@ import {
   type TeamProjectCommand,
   type TeamProjectLink,
   type TeamProjectResult,
+  type TeamSkillFiles,
   type TeamsResult,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -40,6 +41,7 @@ import { toastManager } from "../ui/toast";
 import { teamDocumentDeviceId } from "./TeamDocuments";
 import { shareLimitProblem } from "./teamShareLimits";
 import { useTeamProjectRequest } from "./TeamProjects";
+import { SkillFiles } from "./TeamSkillReview";
 import {
   teamContextRows,
   teamDocumentAuthor,
@@ -381,7 +383,7 @@ const copy = {
   changed: "This skill changed since you opened it. Review the current instructions below.",
   exact: "Exactly this will be added to your message, and the agent may act on it:",
   after:
-    "Read the instructions before sending. Once sent, they stay in this conversation and the agent’s context; removing the skill or your team access later does not take them back.",
+    "Read the instructions and any scripts before sending. Once sent, the instructions stay in this conversation and the agent’s context; removing the skill or your team access later does not take them back.",
   add: (title: string | null) =>
     title === null ? "Use the current skill in this message" : `Use “${title}” in this message`,
 } as const;
@@ -444,6 +446,7 @@ function ContextPicker({
   const [files, setFiles] = useState<readonly TeamListedDocument[] | null>(null);
   const [authors, setAuthors] = useState<Readonly<Record<string, string>>>();
   const [note, setNote] = useState<TeamDocument | null>(null);
+  const [skillFiles, setSkillFiles] = useState<TeamSkillFiles>();
   const [changed, setChanged] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   // A changed document's issued block, shown for review and inserted as-is if the user confirms.
@@ -490,7 +493,10 @@ function ContextPicker({
     if (!result || "error" in result) return null;
     const document = result.storage?.document ?? null;
     if (!document) setNotice(storageProblem(result) ?? "This document could not be opened.");
-    else remember(document);
+    else {
+      remember(document);
+      setSkillFiles(result.skillFiles);
+    }
     if (result.authors) setAuthors(result.authors);
     return document;
   };
@@ -502,6 +508,7 @@ function ContextPicker({
           teamName: link.teamName,
           path: note.path,
           text: note.text,
+          filesFolder: skillFiles?.folder,
         })
       : null);
   const add = async () => {
@@ -519,7 +526,12 @@ function ContextPicker({
       const current = result.storage?.document?.path === note.path ? result.storage.document : null;
       if (current) remember(current);
       if (reference.block !== shown) {
-        // Title, details, and the button follow the text the user is now asked to review.
+        // Title, details, files, and the button follow the text the user is now asked to review.
+        const again =
+          skillFiles || (current && teamNoteHeader(current.text).files)
+            ? await run({ action: "skill-read", projectId, path: note.path })
+            : null;
+        setSkillFiles(again && !("error" in again) ? again.skillFiles : undefined);
         if (current) setNote(current);
         setIssued(reference);
         setChanged(true);
@@ -561,6 +573,7 @@ function ContextPicker({
         teamName: issued.teamName,
         path: note.path,
         text: note.text,
+        filesFolder: skillFiles?.folder,
       })
       ? null
       : details?.title || "Untitled skill";
@@ -618,6 +631,7 @@ function ContextPicker({
                   use it.
                 </dd>
               </dl>
+              {skillFiles ? <SkillFiles files={skillFiles} /> : null}
               <p className="text-xs text-muted-foreground">{copy.exact}</p>
               <pre
                 aria-label="Team skill to use"

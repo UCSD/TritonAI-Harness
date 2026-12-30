@@ -12,6 +12,7 @@ import {
   TEAM_PROJECT_SKILL_PREAMBLE,
   TEAM_SKILL_PREAMBLE,
   TeamProjectCommand,
+  teamSkillFilesLine,
   TeamsError,
   ThreadId,
 } from "@t3tools/contracts";
@@ -38,6 +39,8 @@ import type { TeamDailyHost } from "../memory/teamDailySource.ts";
 import type { ProjectService } from "../project/ProjectService.ts";
 import type { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import type { TeamLocalSkills } from "./TeamLocalSkills.ts";
+import { packSkillFiles } from "./teamSkillFiles.ts";
+import type { TeamSkillStore } from "./TeamSkillStore.ts";
 import type { TeamMessageGate } from "./TeamMessageGate.ts";
 import type * as TeamProject from "./TeamProjectService.ts";
 import type * as TeamStorage from "./TeamStorageService.ts";
@@ -778,7 +781,7 @@ describe("Team skills in a linked project", () => {
       const secrets = [...f.values.keys()].toSorted();
       const reference = yield* attach();
       yield* verify(reference.id);
-      // Using a skill writes nothing: no Graph write, no new server secret, no file.
+      // Using a skill without files writes nothing: no Graph write, no new server secret, no file.
       expect(f.writes).toHaveLength(0);
       expect([...f.values.keys()].toSorted()).toEqual(secrets);
       // The skill belongs to project A's link only; another project in this environment can't
@@ -788,9 +791,11 @@ describe("Team skills in a linked project", () => {
         { action: "skill-attach", projectId: otherProject, path: skillPath },
       ] as const)
         expect(yield* code(service.execute("s", command))).toBe("not_found");
+      expect(f.skillStore.unpacked.size).toBe(0);
       // No file system: team text reaches disk only as the local copy MemorySync writes through
-      // the mirror host, and work leaves only through the daily memory host's checked writes.
-      // TeamLocalSkills can only list and read the user's own skills.
+      // the mirror host and what TeamSkillStore keeps in Harness's own folder, and work leaves only
+      // through the daily memory host's checked writes. TeamLocalSkills can only list and read the
+      // user's own skills.
       expectTypeOf<Effect.Services<typeof TeamProject.make>>().toEqualTypeOf<
         | AccountService
         | ServerSettingsService
@@ -802,6 +807,7 @@ describe("Team skills in a linked project", () => {
         | TeamMirrorHost
         | TeamDailyHost
         | TeamLocalSkills
+        | TeamSkillStore
       >();
     }),
   );
@@ -1086,6 +1092,201 @@ describe("Team skills turned on for a project", () => {
       expect(yield* code(gate.verifyBeforeSend(queued))).toBe("conflict");
     }),
   );
+
+  describe("with scripts and other files", () => {
+    type Files = Record<string, string>;
+    /** Bob's skill, saved in the team's folder as his Harness would. */
+    const withFiles = Effect.gen(function* () {
+      const made = yield* linked;
+      const { f } = made;
+      const put = (instructions: string, files: Files, path = otherSkillPath) => {
+        const { bytes, reference } = packSkillFiles(
+          Object.entries(files).map(([name, text]) => ({
+            path: name,
+            data: new TextEncoder().encode(text),
+            executable: false,
+          })),
+        );
+        const text = `# Rates\n\nDescription: Look up a rate.\n\n${teamSkillFilesLine(reference)}\n\n${instructions}`;
+        const bundle = `rootA:${path.replace(/\.md$/u, "")}-${reference.digest}.json`;
+        f.contents.set(bundle, new TextDecoder().decode(bytes));
+        f.contents.set(`rootA:${path}`, text);
+        const block = formatTeamContext({
+          kind: "skill",
+          teamName: "Team A",
+          path,
+          text,
+          projectVersion: versionOf(text),
+          filesFolder: `/team-skills/${reference.digest}`,
+        });
+        return { text, version: versionOf(text), digest: reference.digest, bundle, block };
+      };
+      const read = (since?: string) =>
+        made.service.execute("s", {
+          action: "skill-read",
+          projectId,
+          path: otherSkillPath,
+          ...(since ? { since } : {}),
+        });
+      const unpacked = (digest: string) =>
+        f.skillStore.unpacked
+          .get(digest)
+          ?.map((file) => [file.path, new TextDecoder().decode(file.data)]);
+      return { ...made, put, read, unpacked };
+    });
+
+    it.effect("updates documents at once, and waits for the user's OK to change a script", () =>
+      Effect.gen(function* () {
+        const { f, enable, enabled, sent, put, read, unpacked } = yield* withFiles;
+        const first = put("Run lookup.py.", { "lookup.py": "print(1)", "rates.csv": "a,1" });
+        const shown = yield* read();
+        expect(shown.skillFiles).toMatchObject({
+          folder: `/team-skills/${first.digest}`,
+          allowed: false,
+          files: [
+            { path: "lookup.py", script: true, text: "print(1)" },
+            { path: "rates.csv", script: false },
+          ],
+        });
+        // Looking at a skill puts nothing where an agent would find it.
+        expect(f.skillStore.unpacked.size).toBe(0);
+        yield* enable(first.version, otherSkillPath);
+        expect(unpacked(first.digest)).toEqual([
+          ["lookup.py", "print(1)"],
+          ["rates.csv", "a,1"],
+        ]);
+        expect(first.block).toContain(`Files: /team-skills/${first.digest}\n\nRun lookup.py.`);
+        expect(yield* sent("Go.")).toBe(`Go.\n\n${first.block}`);
+
+        const second = put("Run lookup.py first.", {
+          "lookup.py": "print(1)",
+          "rates.csv": "a,2",
+        });
+        expect(yield* sent("Go.")).toBe(`Go.\n\n${second.block}`);
+        expect((yield* enabled())?.[0]).toMatchObject({ currentVersion: second.version });
+        expect((yield* enabled())?.[0]?.pending).toBeUndefined();
+
+        const third = put("Run lookup.py --all.", { "lookup.py": "print(2)", "new.sh": "ls" });
+        // Its author's Harness has already removed the earlier files.
+        f.removed.add(second.bundle);
+        expect(yield* sent("Go.")).toBe(`Go.\n\n${second.block}`);
+        expect(unpacked(third.digest)).toBeUndefined();
+        expect(yield* enabled()).toEqual([
+          {
+            path: otherSkillPath,
+            title: "Rates",
+            version: second.version,
+            state: "active",
+            pending: { version: third.version, scripts: ["lookup.py", "new.sh"] },
+          },
+        ]);
+        const changes = yield* read(second.version);
+        expect(changes.patch).toContain("+Run lookup.py --all.");
+        expect(changes.patch).not.toContain("sha256");
+        expect(changes.skillFiles).toMatchObject({
+          allowed: false,
+          files: [
+            { path: "lookup.py", change: "changed", patch: expect.stringContaining("+print(2)") },
+            { path: "new.sh", change: "added", text: "ls" },
+            { path: "rates.csv", change: "removed" },
+          ],
+        });
+
+        expect(yield* code(enable(second.version, otherSkillPath))).toBe("conflict");
+        yield* enable(third.version, otherSkillPath);
+        expect(yield* sent("Go.")).toBe(`Go.\n\n${third.block}`);
+        expect((yield* enabled())?.[0]?.pending).toBeUndefined();
+        expect((yield* read()).skillFiles?.allowed).toBe(true);
+      }),
+    );
+
+    it.effect("keeps nothing of a skill that is off, or of an account that signed out", () =>
+      Effect.gen(function* () {
+        const { f, service, connect, enable, enabled, sent, put, unpacked } = yield* withFiles;
+        const kept = () => [f.skillStore.saved.size, f.skillStore.unpacked.size];
+        const first = put("Run lookup.py.", { "lookup.py": "print(1)" });
+        yield* enable(first.version, otherSkillPath);
+        expect(kept()).toEqual([2, 1]);
+        yield* service.signOutAccount("s");
+        expect(kept()).toEqual([0, 0]);
+        // Signed in again, the scripts the user allowed come back without asking.
+        yield* connect(teamA);
+        expect(yield* sent("Go.")).toBe(`Go.\n\n${first.block}`);
+        expect(unpacked(first.digest)).toEqual([["lookup.py", "print(1)"]]);
+
+        // If they changed meanwhile, there is no earlier version left to use.
+        yield* service.signOutAccount("s");
+        yield* connect(teamA);
+        const second = put("Run lookup.py.", { "lookup.py": "print(2)" });
+        expect(yield* sent("Go.")).toBe("Go.");
+        expect((yield* enabled())?.[0]).toMatchObject({
+          state: "unavailable",
+          pending: { version: second.version, scripts: ["lookup.py"] },
+        });
+        yield* enable(second.version, otherSkillPath);
+        expect(yield* sent("Go.")).toBe(`Go.\n\n${second.block}`);
+        yield* service.execute("s", {
+          action: "skill-disable",
+          projectId,
+          path: otherSkillPath,
+        });
+        expect(kept()).toEqual([0, 0]);
+      }),
+    );
+
+    it.effect("puts a queued message's files back, or holds it when they are gone", () =>
+      Effect.gen(function* () {
+        const { f, service, enable, gate, put, unpacked } = yield* withFiles;
+        const first = put("Run lookup.py.", { "lookup.py": "print(1)" });
+        const { reference } = yield* service.execute("s", {
+          action: "skill-attach",
+          projectId,
+          path: otherSkillPath,
+        });
+        expect(reference!.block).toContain(`Files: /team-skills/${first.digest}`);
+        const byHand = yield* service.prepareOutgoingCommand("s", {
+          ...turn(`Go.\n\n${reference!.block}`),
+          teamReferences: [reference!.id],
+        });
+        yield* enable(first.version, otherSkillPath);
+        const queued = yield* service.prepareOutgoingCommand("s", turn("Queued."));
+        for (const message of [byHand, queued]) {
+          if (message.type !== "message.dispatch") return expect.fail("expected a message");
+          yield* f.skillStore.service.keepOnly(new Set());
+          yield* gate.verifyBeforeSend(message);
+          expect(unpacked(first.digest)).toEqual([["lookup.py", "print(1)"]]);
+          yield* f.skillStore.service.keepOnly(new Set());
+          f.removed.add(first.bundle);
+          expect(yield* code(gate.verifyBeforeSend(message))).toBe("conflict");
+          f.removed.delete(first.bundle);
+        }
+      }),
+    );
+
+    it.effect("never uses files other than the ones the skill was shared with", () =>
+      Effect.gen(function* () {
+        const { f, enable, enabled, sent, put, read } = yield* withFiles;
+        const first = put("Run lookup.py.", { "lookup.py": "print(1)" });
+        const good = f.contents.get(first.bundle)!;
+        f.contents.set(first.bundle, good.replace(/"data":"[^"]+"/u, '"data":"YmFk"'));
+        // Its text can still be read, but it can't be turned on.
+        const shown = yield* read();
+        expect(shown.storage?.document?.text).toBe(first.text);
+        expect(shown.skillFiles).toBeUndefined();
+        expect(yield* code(enable(first.version, otherSkillPath))).toBe("invalid_request");
+        f.contents.set(first.bundle, good);
+        yield* enable(first.version, otherSkillPath);
+        yield* f.skillStore.service.keepOnly(new Set());
+        f.contents.set(first.bundle, good.replace(/"data":"[^"]+"/u, '"data":"YmFk"'));
+        expect(yield* sent("Go.")).toBe("Go.");
+        expect((yield* enabled())?.[0]).toMatchObject({
+          state: "unavailable",
+          reason: expect.stringContaining("aren’t the ones it was shared with"),
+        });
+        expect(f.skillStore.unpacked.size).toBe(0);
+      }),
+    );
+  });
 
   it.effect("leaves out a skill an edit made too long to add with the others", () =>
     Effect.gen(function* () {

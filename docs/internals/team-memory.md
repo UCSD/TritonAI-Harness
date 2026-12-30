@@ -15,13 +15,22 @@ environment (which local projects are linked). The rules below hold across all o
   Text derived from such a message, such as a side chat digest or a generated title, needs the same
   check or must leave the message out.
 - Team content is never written into workspaces, provider homes, or installed skills. A skill
-  reaches an agent only as message text, in a project where that sender turned it on.
+  reaches an agent only as message text, in a project where that sender turned it on. Its files are
+  unpacked only into Harness's own folder, under the attachments folder agents can already read,
+  and only for a sender who allowed its scripts.
 
 ## Skills
 
 - A skill that is on follows the team's copy: an edit reaches everyone's next message without
   approval. Any member can therefore change what teammates' agents are told. David chose this over
   approving each version (2026-12-29); the composer names the editor and shows the change instead.
+- Scripts are the exception, because they run as the user. Each user allows exact script contents,
+  and a version with other scripts waits while the last allowed text and files stay in use together.
+  Anything not known to be inert counts as a script, so an unfamiliar file type asks rather than
+  slips through.
+- A skill's document names its files by hash, so its version covers them and files swapped in
+  SharePoint are refused. Files are saved before the document that names them and older ones removed
+  after, so a reader never finds a document without its files for long.
 - A shared skill moves one way, from its owner's file to the team. The other way would let a team
   edit install instructions on someone's computer.
 - An update is written only over the text Harness last saved. Anything else is a teammate's edit,

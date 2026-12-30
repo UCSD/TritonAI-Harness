@@ -1,6 +1,12 @@
 import type { TeamProjectSkill } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { teamProjectSkillRows, teamProjectSkillsNotice } from "./teamProjectSkills";
+import {
+  pendingTeamSkill,
+  teamProjectSkillRows,
+  teamProjectSkillsNotice,
+  teamSkillFilesHint,
+  teamSkillPendingNotice,
+} from "./teamProjectSkills";
 
 const author = "a".repeat(43);
 const path = (id: string) => `Skills/${author}/device/${id}.md`;
@@ -50,6 +56,62 @@ describe("teamProjectSkillRows", () => {
     expect(rows.map((row) => [row.label, row.source, row.state])).toEqual([
       ["Agenda", "Turned on earlier", "not-applied"],
     ]);
+  });
+});
+
+describe("a skill whose new scripts wait for the user", () => {
+  const pending = {
+    version: version("2"),
+    scripts: ["lookup.py"],
+    lastChange: { by: "Bob Editor", at: "2026-10-09T12:00:00.000Z" },
+  };
+
+  it("says who updated what, and that the allowed version stays in use", () => {
+    const waiting = skill({ path: path("a"), title: "Rates", pending });
+    const first = pendingTeamSkill([skill({ path: path("b") }), waiting])!;
+    expect(first).toMatchObject({
+      path: path("a"),
+      version: version("2"),
+      inUse: version("1"),
+      active: true,
+    });
+    expect(teamSkillPendingNotice(first)).toEqual({
+      variant: "info",
+      title: "Bob Editor updated a script in “Rates”",
+      description: "Your messages keep the version you allowed until you use the new one.",
+    });
+    expect(teamProjectSkillRows(null, undefined, [waiting])[0]).toMatchObject({
+      state: "on",
+      updated: null,
+      pending: first,
+    });
+    expect(pendingTeamSkill([skill({ path: path("b") })])).toBeNull();
+  });
+
+  it("warns once when no allowed version is left to use", () => {
+    const waiting = skill({
+      path: path("a"),
+      title: "Rates",
+      state: "unavailable",
+      reason: "Its scripts are new or changed.",
+      pending: { version: version("2"), scripts: ["a.py", "b.py"] },
+    });
+    expect(teamSkillPendingNotice(pendingTeamSkill([waiting])!)).toEqual({
+      variant: "warning",
+      title: "Your team updated 2 scripts in “Rates”",
+      description: "It isn’t added to your messages until you use the new version.",
+    });
+    expect(teamProjectSkillsNotice("Team A", [waiting])).toBeNull();
+  });
+
+  it("says before a skill is turned on that it has scripts", () => {
+    expect(teamSkillFilesHint({ total: 3, scripts: 2 })).toBe(
+      "Includes 2 scripts that can run on your computer",
+    );
+    expect(teamSkillFilesHint({ total: 1, scripts: 1 })).toBe(
+      "Includes a script that can run on your computer",
+    );
+    expect(teamSkillFilesHint({ total: 2, scripts: 0 })).toBe("Includes 2 files");
   });
 });
 

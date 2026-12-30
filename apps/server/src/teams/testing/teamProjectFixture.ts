@@ -23,6 +23,8 @@ import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import * as TeamMessageGate from "../TeamMessageGate.ts";
 import { type TeamLocalSkillFile, TeamLocalSkills } from "../TeamLocalSkills.ts";
 import * as TeamProject from "../TeamProjectService.ts";
+import { fingerprint, packSkillFiles } from "../teamSkillFiles.ts";
+import * as TeamSkillStore from "../TeamSkillStore.ts";
 import * as TeamStorage from "../TeamStorageService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 
@@ -77,6 +79,8 @@ export function teamProjectFixture() {
   const versions = new Map<string, number>();
   // The user's own skill files on this computer by path; null for one that was deleted.
   const localSkills = new Map<string, TeamLocalSkillFile | null>();
+  // What this computer keeps of the skills that are on.
+  const skillStore = TeamSkillStore.makeMemory();
   // Folder contents by "<root>:<path>", replacing the default listing; names ending `.md` are files.
   const children = new Map<string, string[]>();
   // Roots Graph refuses with 403, as after the membership service revokes access.
@@ -352,7 +356,13 @@ export function teamProjectFixture() {
       }
       if (denied.has(root!)) return json({ error: { code: "accessDenied" } }, 403);
       if (missing || removed.has(`${root}:${path}`)) return json(null, 404);
-      const listed = children.get(`${root}:${path}`);
+      const listed =
+        children.get(`${root}:${path}`) ??
+        (keepsWrites && path.startsWith("Skills/")
+          ? [...contents.keys()].flatMap((key) =>
+              key.startsWith(`${root}:${path}/`) ? [key.slice(root.length + path.length + 2)] : [],
+            )
+          : undefined);
       if (suffix?.endsWith("children") && listed)
         return json({ value: listed.map((name) => item([...parts, name], isFile(name))) });
       if (suffix?.endsWith("children"))
@@ -411,8 +421,16 @@ export function teamProjectFixture() {
           TeamLocalSkills.of({
             list: Effect.sync(() => [...localSkills.keys()]),
             read: (path) => Effect.sync(() => localSkills.get(path) ?? null),
+            stamp: (path) =>
+              Effect.sync(() => {
+                const skill = localSkills.get(path);
+                return skill
+                  ? fingerprint(skill.content) + packSkillFiles(skill.files).reference.digest
+                  : null;
+              }),
           }),
         ),
+        Effect.provideService(TeamSkillStore.TeamSkillStore, skillStore.service),
       );
       // Microsoft connection is per campus identity, as in the Teams page.
       const connect = (teamId: string) =>
@@ -444,6 +462,7 @@ export function teamProjectFixture() {
     children,
     denied,
     localSkills,
+    skillStore,
     keepWrites: () => {
       keepsWrites = true;
     },

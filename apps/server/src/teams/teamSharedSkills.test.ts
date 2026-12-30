@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { TeamsError } from "@t3tools/contracts";
+import { teamNoteHeader, TeamsError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import {
   identityOf,
@@ -9,6 +9,7 @@ import {
   teamProjectFixture as fixture,
 } from "./testing/teamProjectFixture.ts";
 import { patchOf, versionOf } from "./teamSharedSkills.ts";
+import { type SkillFile, unpackSkillFiles } from "./teamSkillFiles.ts";
 
 const code = <A>(effect: Effect.Effect<A, TeamsError>) =>
   Effect.flip(effect).pipe(Effect.map((error) => error.code));
@@ -27,8 +28,15 @@ const sharing = Effect.gen(function* () {
   yield* service.teams("s", { action: "list" });
   yield* connect(teamA);
   yield* service.execute("s", { action: "bind", teamId: teamA, projectId });
-  const save = (body: string) =>
-    f.localSkills.set(localPath, { content: skillMd(body), otherFiles: false });
+  const save = (body: string, files: Record<string, string> = {}) =>
+    f.localSkills.set(localPath, {
+      content: skillMd(body),
+      files: Object.entries(files).map(([path, text]): SkillFile => ({
+        path,
+        data: new TextEncoder().encode(text),
+        executable: false,
+      })),
+    });
   save("Use the 2025 template.");
   const local = service
     .execute("s", { action: "skill-local", projectId })
@@ -69,7 +77,7 @@ describe("Sharing your own skills with a team", () => {
           title: "Grant Summary",
           description: "Summarize a grant report.",
           version: versionOf(published("Use the 2025 template.")),
-          otherFiles: false,
+          files: [],
         },
       ]);
       const read = yield* service.execute("s", {
@@ -106,6 +114,98 @@ describe("Sharing your own skills with a team", () => {
       yield* restarted.service.syncSharedSkills;
       yield* restarted.service.syncSharedSkills;
       expect(copy(path)).toBe(published("After a restart."));
+    }),
+  );
+
+  it.effect("shares the whole folder, and replaces its files with each edit", () =>
+    Effect.gen(function* () {
+      const { f, service, save, local, share, pass, copy } = yield* sharing;
+      save("Run lookup.py.", { "lookup.py": "print(1)", "rates.csv": "a,1" });
+      expect((yield* local)[0]?.files).toEqual([
+        { path: "lookup.py", script: true },
+        { path: "rates.csv", script: false },
+      ]);
+      const { path } = yield* share();
+      /** The files the team's copy names, which must be the only ones there. */
+      const files = Effect.gen(function* () {
+        const { digest } = teamNoteHeader(copy(path)!).files!;
+        const bundles = [...f.contents.keys()].filter((key) => key.endsWith(".json"));
+        expect(bundles).toEqual([`rootA:${path.replace(/\.md$/u, "")}-${digest}.json`]);
+        const opened = yield* unpackSkillFiles(
+          new TextEncoder().encode(f.contents.get(bundles[0]!)),
+          digest,
+        );
+        return opened.map((file) => [file.path, new TextDecoder().decode(file.data)]);
+      });
+      expect(teamNoteHeader(copy(path)!).files).toMatchObject({ total: 2, scripts: 1 });
+      expect(yield* files).toEqual([
+        ["lookup.py", "print(1)"],
+        ["rates.csv", "a,1"],
+      ]);
+      // The team's list shows the skill once.
+      f.children.set("rootA:Skills", [path.split("/")[1]!]);
+      f.children.set(`rootA:${path.split("/").slice(0, 2).join("/")}`, [path.split("/")[2]!]);
+      const listed = yield* service.execute("s", { action: "skill-list", projectId });
+      expect(listed.storage!.files.map((file) => file.path)).toEqual([path]);
+
+      save("Run lookup.py.", { "lookup.py": "print(1)", "rates.csv": "a,2" });
+      yield* pass;
+      expect(yield* files).toEqual([
+        ["lookup.py", "print(1)"],
+        ["rates.csv", "a,2"],
+      ]);
+      save("No script anymore.");
+      yield* pass;
+      expect(copy(path)).toBe(published("No script anymore."));
+      expect([...f.contents.keys()]).toEqual([`rootA:${path}`]);
+
+      save("Run lookup.py.", { "lookup.py": "print(1)" });
+      yield* pass;
+      yield* service.execute("s", { action: "skill-unshare", projectId, path });
+      expect([...f.contents.keys()]).toEqual([]);
+    }),
+  );
+
+  it.effect("never shares a folder holding a password, even one added later", () =>
+    Effect.gen(function* () {
+      const { f, save, local, share, shared, pass, copy } = yield* sharing;
+      const secret = 'PASSWORD = "Tr1ton-Lib-2026!"';
+      save("Run lookup.py.", { "lookup.py": secret });
+      expect((yield* local)[0]?.problem).toContain("lookup.py looks like it holds a password");
+      expect(yield* code(share())).toBe("invalid_request");
+      expect(f.writes).toHaveLength(0);
+
+      save("Run lookup.py.", { "lookup.py": "print(1)" });
+      const { path } = yield* share();
+      const before = copy(path);
+      save("Run lookup.py.", { "lookup.py": secret });
+      yield* pass;
+      expect(copy(path)).toBe(before);
+      expect([...f.contents.values()].join()).not.toContain(
+        Buffer.from(secret).toString("base64").slice(0, 20),
+      );
+      expect((yield* shared)[0]).toMatchObject({
+        state: "waiting",
+        message: expect.stringContaining("Your latest edits aren’t shared. lookup.py looks like"),
+      });
+    }),
+  );
+
+  it.effect("uses the user's own new scripts without asking them", () =>
+    Effect.gen(function* () {
+      const { service, save, share, pass, copy } = yield* sharing;
+      save("Run lookup.py.", { "lookup.py": "print(1)" });
+      const { path } = yield* share();
+      const version = versionOf(copy(path)!);
+      yield* service.execute("s", { action: "skill-enable", projectId, path, version });
+      save("Run lookup.py.", { "lookup.py": "print(2)" });
+      yield* pass;
+      const { enabledSkills } = yield* service.execute("s", { action: "skill-enabled", projectId });
+      expect(enabledSkills![0]).toMatchObject({
+        state: "active",
+        version: versionOf(copy(path)!),
+      });
+      expect(enabledSkills![0]!.pending).toBeUndefined();
     }),
   );
 
@@ -279,9 +379,8 @@ describe("Sharing your own skills with a team", () => {
       expect(
         yield* code(service.execute("s", { action: "skill-local", projectId: otherProject })),
       ).toBe("not_found");
-      f.localSkills.set(localPath, { content: "No header.", otherFiles: true });
+      f.localSkills.set(localPath, { content: "No header.", files: [] });
       expect((yield* local)[0]).toMatchObject({
-        otherFiles: true,
         problem: expect.stringContaining("name and description"),
       });
       expect(yield* code(share())).toBe("invalid_request");

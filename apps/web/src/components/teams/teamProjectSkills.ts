@@ -29,7 +29,53 @@ export interface TeamProjectSkillRow {
   readonly seenVersion: string | null;
   /** Who edited it since the user last looked, and when. */
   readonly updated: string | null;
+  /** How many files it has, scripts among them, when it has some. */
+  readonly files: { readonly total: number; readonly scripts: number } | null;
+  /** A newer version whose scripts wait for the user's OK. */
+  readonly pending: TeamSkillPending | null;
 }
+
+/** A skill whose newer version has scripts the user hasn't allowed. */
+export interface TeamSkillPending {
+  readonly path: string;
+  readonly title: string;
+  readonly version: string;
+  /** The version messages get until then. */
+  readonly inUse: string;
+  /** Messages still get that version; without it they get nothing from this skill. */
+  readonly active: boolean;
+  readonly scripts: number;
+  readonly by: string | null;
+}
+const pendingOf = (skill: TeamProjectSkill): TeamSkillPending | null =>
+  skill.pending
+    ? {
+        path: skill.path,
+        title: skill.title,
+        version: skill.pending.version,
+        inUse: skill.version,
+        active: skill.state === "active",
+        scripts: skill.pending.scripts.length,
+        by: skill.pending.lastChange?.by ?? null,
+      }
+    : null;
+/** The skill to ask about first; the next one follows once it is settled. */
+export const pendingTeamSkill = (skills: readonly TeamProjectSkill[]) =>
+  skills.map(pendingOf).find((pending) => pending !== null) ?? null;
+
+export const teamSkillFilesHint = (files: { total: number; scripts: number }) =>
+  files.scripts > 0
+    ? `Includes ${files.scripts === 1 ? "a script" : `${files.scripts} scripts`} that can run on your computer`
+    : `Includes ${files.total === 1 ? "1 file" : `${files.total} files`}`;
+
+/** What to say about a skill whose new version waits for the user. */
+export const teamSkillPendingNotice = (pending: TeamSkillPending) => ({
+  variant: pending.active ? ("info" as const) : ("warning" as const),
+  title: `${pending.by ?? "Your team"} updated ${pending.scripts > 1 ? `${pending.scripts} scripts` : "a script"} in “${pending.title}”`,
+  description: pending.active
+    ? "Your messages keep the version you allowed until you use the new one."
+    : "It isn’t added to your messages until you use the new version.",
+});
 
 const states = {
   active: "on",
@@ -52,6 +98,7 @@ export function teamProjectSkillRows(
   const titled = new Set(
     (files ?? []).filter((file) => file.summary?.title).map((file) => file.path),
   );
+  const filesOf = new Map((files ?? []).map((file) => [file.path, file.summary?.files]));
   const on = enabled.map((skill): TeamProjectSkillRow => {
     const row = listed.get(skill.path);
     return {
@@ -68,6 +115,8 @@ export function teamProjectSkillRows(
       version: shortTeamSkillVersion(skill.currentVersion ?? skill.version),
       seenVersion: skill.currentVersion ? skill.version : null,
       updated: skill.currentVersion ? teamDocumentChange(skill.lastChange) : null,
+      files: filesOf.get(skill.path) ?? null,
+      pending: pendingOf(skill),
     };
   });
   const enabledPaths = new Set(enabled.map((skill) => skill.path));
@@ -80,11 +129,16 @@ export function teamProjectSkillRows(
       version: null,
       seenVersion: null,
       updated: null,
+      files: filesOf.get(row.path) ?? null,
+      pending: null,
     }));
   return [...on, ...off];
 }
 
-/** What the composer says about a project's skills that are on, or null when none are. */
+/**
+ * What the composer says about a project's skills that are on, or null when none are. One that is
+ * withheld only until its new scripts are allowed has its own notice.
+ */
 export function teamProjectSkillsNotice(
   teamName: string,
   skills: readonly TeamProjectSkill[],
@@ -97,7 +151,8 @@ export function teamProjectSkillsNotice(
 } | null {
   if (skills.length === 0) return null;
   const active = skills.filter((skill) => skill.state === "active");
-  const withheld = skills.filter((skill) => skill.state !== "active");
+  const withheld = skills.filter((skill) => skill.state !== "active" && !skill.pending);
+  if (active.length === 0 && withheld.length === 0) return null;
   const names = (list: readonly TeamProjectSkill[]) =>
     list.map((skill) => `“${skill.title}”`).join(", ");
   const updated = active.filter((skill) => skill.currentVersion);

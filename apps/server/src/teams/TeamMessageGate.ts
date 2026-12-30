@@ -25,6 +25,8 @@ const Reference = Schema.Struct({
   applied: Schema.optionalKey(Schema.Literal(true)),
   path: Schema.optionalKey(Schema.String),
   version: Schema.optionalKey(Schema.String),
+  /** Fingerprint of the skill files the block points the agent to. */
+  files: Schema.optionalKey(Schema.String),
 });
 export type Reference = typeof Reference.Type;
 const Binding = Schema.Struct({

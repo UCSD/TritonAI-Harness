@@ -4,7 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { teamDailyPath } from "../memory/teamDaily.ts";
-import { executeDocument, type TeamDailyWriteCommand } from "./teamDocuments.ts";
+import {
+  executeDocument,
+  type TeamDailyWriteCommand,
+  type TeamSkillFilesCommand,
+} from "./teamDocuments.ts";
 
 const actor = "a".repeat(43);
 const teamId = "11111111-1111-4111-a111-111111111111";
@@ -111,10 +115,17 @@ function fixture() {
       const path = raw.split("/").filter(Boolean);
       if (request.method === "PUT") beforeWrite();
       const target = find(parent!, path);
+      const stale =
+        request.headers["if-match"] !== undefined &&
+        request.headers["if-match"] !== (target && etag(target));
+      if (request.method === "GET" && route.endsWith(":/children"))
+        return response(200, {
+          value: [...items.values()].filter((item) => item.parent === target?.id).map(metadata),
+        });
       if (request.method === "GET") return target ? response(200, metadata(target)) : response(404);
       if (request.method === "DELETE") {
         if (!target) return response(404);
-        if (request.headers["if-match"] !== etag(target)) return response(412);
+        if (stale) return response(412);
         items.delete(target.id);
         return response(204);
       }
@@ -123,7 +134,7 @@ function fixture() {
         if (path.length > 1 && (!folder || !folder.folder)) return response(404);
         if (target && url.searchParams.get("@microsoft.graph.conflictBehavior") === "fail")
           return response(409);
-        if (target && request.headers["if-match"] !== etag(target)) return response(412);
+        if (target && stale) return response(412);
         if (!target && request.headers["if-match"] !== undefined) return response(404);
         const item = target ?? {
           id: `item-${nextItemId++}`,
@@ -152,13 +163,14 @@ function fixture() {
       return HttpClientResponse.fromWeb(request, new Response(text, { status: item ? 200 : 404 }));
     }),
   );
-  const execute = (
+  const run = (
     command:
       | Extract<
           TeamStorageCommand,
           { action: "publish" | "read-file" | "update-file" | "delete-file" }
         >
-      | TeamDailyWriteCommand,
+      | TeamDailyWriteCommand
+      | TeamSkillFilesCommand,
     canWrite = true,
     actorId = actor,
   ) =>
@@ -180,12 +192,12 @@ function fixture() {
           ? Effect.void
           : Effect.fail(new TeamsError({ code: "forbidden", message: "Membership revoked" })),
       ),
-    }).pipe(
-      Effect.map((result) => result.document),
-      Effect.provideService(HttpClient.HttpClient, http),
-    );
+    }).pipe(Effect.provideService(HttpClient.HttpClient, http));
+  const execute = (...input: Parameters<typeof run>) =>
+    run(...input).pipe(Effect.map((result) => result.document));
   return {
     execute,
+    run,
     items,
     requests,
     downloads,
@@ -440,6 +452,60 @@ describe("private team document transport", () => {
         (yield* Effect.flip(f.execute({ action: "read-file", teamId, path: note.path }))).code,
       ).toBe("unavailable");
       expect(f.downloads).toHaveLength(0);
+    }),
+  );
+
+  it.effect("keeps a skill's files beside its document, saved only by its author", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const skill = { ...publish, kind: "skill" as const, description: "Look up a rate." };
+      const path = `Skills/${actor}/${device}/${skill.recordId}.md`;
+      const files = { teamId, path };
+      const [first, second] = ["1".repeat(64), "2".repeat(64)];
+      const save = (digest: string, text: string) =>
+        f.run({ action: "files-write", ...files, digest, bytes: new TextEncoder().encode(text) });
+      const open = (digest: string) =>
+        f
+          .run({ action: "files-read", ...files, digest })
+          .pipe(Effect.map(({ skillFiles }) => new TextDecoder().decode(skillFiles)));
+      const names = () =>
+        [...f.items.values()].filter((item) => !item.folder).map((item) => item.name);
+
+      // Its files are there before the document that names them.
+      yield* save(first, "one");
+      const document = yield* f.execute(skill);
+      yield* save(second, "two");
+      // A retry after a lost answer finds its own upload.
+      yield* save(second, "two");
+      expect(yield* open(first)).toBe("one");
+      yield* f.run({ action: "files-tidy", ...files, digest: second });
+      expect(names().toSorted()).toEqual([
+        `${skill.recordId}-${second}.json`,
+        `${skill.recordId}.md`,
+      ]);
+      expect((yield* Effect.flip(open(first))).code).toBe("not_found");
+      expect(yield* open(second)).toBe("two");
+
+      const code = (command: Parameters<typeof f.run>[0], canWrite?: boolean, as?: string) =>
+        Effect.flip(f.run(command, canWrite, as)).pipe(Effect.map((error) => error.code));
+      const write = {
+        action: "files-write",
+        ...files,
+        digest: first,
+        bytes: new Uint8Array(),
+      } as const;
+      expect(yield* code(write, false)).toBe("forbidden");
+      expect(yield* code(write, true, "b".repeat(43))).toBe("invalid_request");
+      expect(yield* code({ ...write, digest: "../other" })).toBe("invalid_request");
+      expect(yield* code({ ...write, path: path.replace("Skills/", "Memory/") })).toBe(
+        "invalid_request",
+      );
+      expect(yield* code({ ...write, bytes: new Uint8Array(3 * 1024 * 1024 + 1) })).toBe(
+        "invalid_request",
+      );
+
+      yield* f.execute({ action: "delete-file", teamId, path, etag: document!.etag });
+      expect(names()).toEqual([]);
     }),
   );
 });

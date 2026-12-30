@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { isTeamDailyPath, teamDailyAuthor, teamDailyMarkerAuthor } from "../memory/teamDaily.ts";
+import { MAX_SKILL_BUNDLE_BYTES } from "./teamSkillFiles.ts";
 import {
   FetchHttpClient,
   HttpClient,
@@ -32,6 +33,15 @@ const documentPath = new RegExp(
   `^(Memory|SOPs|Skills)/([A-Za-z0-9_-]{43})/(${uuid})/(${uuid})\\.md$`,
   "u",
 );
+/** A skill's files, saved beside its document under a name that says which skill and version. */
+const skillFilesPath = (path: string, digest: string) =>
+  `${path.replace(/\.md$/u, "")}-${digest}.json`;
+const skillFilesName = /-[a-f0-9]{64}\.json$/u;
+/** Whether a path holds a skill's files, which lists leave out: they are part of its document. */
+export const isTeamSkillFilesPath = (path: string) =>
+  path.startsWith("Skills/") &&
+  skillFilesName.test(path) &&
+  documentPath.test(path.replace(skillFilesName, ".md"));
 /** Whether a path is one of the Harness documents under `Memory`, `SOPs`, or `Skills`. */
 export const isTeamDocumentPath = (path: string) => documentPath.test(path);
 const Modifier = Schema.Struct({
@@ -82,6 +92,11 @@ const invalid = () =>
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(Item));
 const decodeVersions = Schema.decodeUnknownEffect(Schema.fromJsonString(Versions));
 const decodeVersion = Schema.decodeUnknownEffect(Schema.fromJsonString(Version));
+const decodeNames = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ value: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+  ),
+);
 const versionId = /^[A-Za-z0-9._-]{1,32}$/u;
 
 /**
@@ -105,9 +120,9 @@ const withChange = <A extends object>(value: A, modified: typeof Modified.Type) 
 };
 
 /** Bounds the stream itself, including a chunked response with no Content-Length. */
-const readText = Effect.fn("teamDocuments.readText")(function* (
+const readBytes = Effect.fn("teamDocuments.readBytes")(function* (
   response: HttpClientResponse.HttpClientResponse,
-  max = MAX_BYTES,
+  max: number,
 ) {
   let size = 0;
   const chunks: Uint8Array[] = [];
@@ -127,10 +142,18 @@ const readText = Effect.fn("teamDocuments.readText")(function* (
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return yield* Effect.try({
+  return bytes;
+});
+const decodeText = (bytes: Uint8Array) =>
+  Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     catch: () => unavailable("The document is not valid UTF-8 text."),
   });
+const readText = Effect.fn("teamDocuments.readText")(function* (
+  response: HttpClientResponse.HttpClientResponse,
+  max = MAX_BYTES,
+) {
+  return yield* decodeText(yield* readBytes(response, max));
 });
 
 /**
@@ -183,6 +206,16 @@ export interface TeamDailyWriteCommand {
   readonly replaceChanged?: boolean;
 }
 
+/**
+ * The files of the skill document at `path`, by the fingerprint its header names. Internal: no
+ * client sends these. `files-tidy` removes every version's files but `digest`'s.
+ */
+export type TeamSkillFilesCommand = { readonly teamId: string; readonly path: string } & (
+  | { readonly action: "files-read"; readonly digest: string }
+  | { readonly action: "files-write"; readonly digest: string; readonly bytes: Uint8Array }
+  | { readonly action: "files-tidy"; readonly digest: string | null }
+);
+
 type DocumentCommand = Extract<
   TeamStorageCommand,
   {
@@ -196,7 +229,10 @@ type DocumentCommand = Extract<
   }
 >;
 /** What a document command adds to the storage status: the document, or a history read. */
-type DocumentResult = Pick<TeamStorageStatus, "document" | "history" | "priorVersion">;
+type DocumentResult = Pick<TeamStorageStatus, "document" | "history" | "priorVersion"> & {
+  /** From `files-read`; never sent to a client. */
+  readonly skillFiles?: Uint8Array;
+};
 type Send = (
   request: HttpClientRequest.HttpClientRequest,
 ) => Effect.Effect<HttpClientResponse.HttpClientResponse, TeamsError>;
@@ -212,7 +248,7 @@ type SendReads = (
  */
 export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
   function* (input: {
-    command: DocumentCommand | TeamDailyWriteCommand;
+    command: DocumentCommand | TeamDailyWriteCommand | TeamSkillFilesCommand;
     storage: TeamStorage;
     actorId: string;
     canWrite: boolean;
@@ -225,6 +261,7 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
     const http = yield* HttpClient.HttpClient;
     const reading =
       command.action === "read-file" ||
+      command.action === "files-read" ||
       command.action === "list-versions" ||
       command.action === "read-version";
     if (!reading && !input.canWrite)
@@ -303,11 +340,14 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       }
       return yield* accept(response, parentId, name, folder);
     });
-    const path =
+    const documentAt =
       command.action === "publish"
         ? `${roots[command.kind]}/${input.actorId}/${command.deviceId}/${command.recordId}.md`
         : command.path;
-    const match = documentPath.exec(path);
+    const match = documentPath.exec(documentAt);
+    const digest =
+      command.action === "files-read" || command.action === "files-write" ? command.digest : null;
+    const path = digest === null ? documentAt : skillFilesPath(documentAt, digest);
     // Daily team memory can be read by every member, and written only by its author's devices.
     const dailyAuthor = isTeamDailyPath(path) ? teamDailyAuthor(path) : teamDailyMarkerAuthor(path);
     if (command.action === "daily-write") {
@@ -315,6 +355,16 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
     } else if (!match && !(dailyAuthor !== null && command.action === "read-file")) {
       return yield* invalid();
     }
+    if (
+      (command.action === "files-read" ||
+        command.action === "files-write" ||
+        command.action === "files-tidy") &&
+      (match?.[1] !== "Skills" ||
+        (digest !== null && !/^[a-f0-9]{64}$/u.test(digest)) ||
+        // Only a skill's author saves files for it; anyone who writes to the team can remove them.
+        (command.action === "files-write" && match[2] !== input.actorId))
+    )
+      return yield* invalid();
     if (
       command.action === "delete-file" &&
       match?.[1] === "Memory" &&
@@ -461,6 +511,53 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       }
       return yield* unavailable("The daily note could not be saved. Harness will try again.");
     }
+    /** Removes the files saved beside a skill's document, except the version to keep. */
+    const tidySkillFiles = Effect.fn("teamDocuments.tidySkillFiles")(function* (
+      keep: string | null,
+    ) {
+      const folder = parts.slice(0, -1);
+      const prefix = `${parts.at(-1)!.replace(/\.md$/u, "")}-`;
+      const listed = yield* send(
+        HttpClientRequest.get(`${itemUrl(folder)}:/children?$select=id,name&$top=200`),
+      );
+      if (listed.status !== 200)
+        return yield* unavailable("A skill's earlier files could not be listed.");
+      const { value } = yield* readText(listed, 16 * MAX_BYTES).pipe(
+        Effect.flatMap(decodeNames),
+        Effect.mapError(() => unavailable("Shared storage returned an invalid file list.")),
+      );
+      for (const { name } of value) {
+        const found = name.startsWith(prefix)
+          ? /^([a-f0-9]{64})\.json$/u.exec(name.slice(prefix.length))?.[1]
+          : undefined;
+        if (found && found !== keep)
+          yield* send(HttpClientRequest.delete(itemUrl([...folder, name])));
+      }
+    });
+    if (command.action === "files-tidy") {
+      yield* tidySkillFiles(command.digest);
+      return null;
+    }
+    if (command.action === "files-write") {
+      if (command.bytes.byteLength > MAX_SKILL_BUNDLE_BYTES)
+        return yield* new TeamsError({
+          code: "invalid_request",
+          message: "This skill's files are too large to share.",
+        });
+      const parent = yield* locateParent(true);
+      yield* verifyCurrent;
+      // The name says what the bytes are, so saving them again changes nothing.
+      const response = yield* send(
+        HttpClientRequest.put(`${anchoredPath}:/content`).pipe(
+          HttpClientRequest.bodyUint8Array(command.bytes, "application/json"),
+        ),
+      );
+      if (response.status !== 200 && response.status !== 201)
+        return yield* unavailable("This skill's files could not be saved. Try again.");
+      yield* checked(yield* parse(response), parent, filename, false);
+      yield* verifyCurrent;
+      return null;
+    }
     const parentId = yield* locateParent(command.action === "publish");
     /** The document, still in the folder this request first resolved. */
     const resolveIn = Effect.fnUntraced(function* (expectedParent: string) {
@@ -468,21 +565,38 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       if (current !== expectedParent || !item) return yield* conflict();
       return item;
     });
-    const read = Effect.fn("teamDocuments.read")(function* () {
+    const readContent = Effect.fn("teamDocuments.read")(function* (max: number, tooLarge: string) {
       const item = yield* resolveIn(parentId);
-      if (!item.eTag || item.size === undefined || item.size < 0 || item.size > MAX_BYTES)
-        return yield* unavailable("The document is missing a version or exceeds 64 KB.");
+      if (!item.eTag || item.size === undefined || item.size < 0 || item.size > max)
+        return yield* unavailable(tooLarge);
       const response = yield* download(yield* downloadUrl(item, storage));
       if (response.status !== 200)
         return yield* unavailable(
           "The document download expired or was redirected. Refresh and try again.",
         );
-      const text = yield* readText(response);
+      const bytes = yield* readBytes(response, max);
       const latest = yield* resolveIn(parentId);
       if (latest.id !== item.id || latest.eTag !== item.eTag) return yield* conflict();
       yield* verifyCurrent;
-      return withChange({ path, etag: item.eTag, text }, item) satisfies TeamDocument;
+      return { item: { ...item, eTag: item.eTag }, bytes };
     });
+    const read = Effect.fnUntraced(function* () {
+      const { item, bytes } = yield* readContent(
+        MAX_BYTES,
+        "The document is missing a version or exceeds 64 KB.",
+      );
+      return withChange(
+        { path, etag: item.eTag, text: yield* decodeText(bytes) },
+        item,
+      ) satisfies TeamDocument;
+    });
+    if (command.action === "files-read")
+      return {
+        skillFiles: (yield* readContent(
+          MAX_SKILL_BUNDLE_BYTES,
+          "This skill's files are too large to open.",
+        )).bytes,
+      };
     if (command.action === "read-file") return yield* read();
     if (command.action === "list-versions" || command.action === "read-version") {
       // Versions are read by the item id just resolved from the team root, then the path is
@@ -559,6 +673,7 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       if (response.status !== 204 && response.status !== 404)
         return yield* unavailable("The document could not be removed. Refresh before retrying.");
       yield* verifyCurrent;
+      if (match?.[1] === "Skills") yield* tidySkillFiles(null).pipe(Effect.ignore);
       return null;
     }
     const text = command.action === "publish" ? formatTeamNote(command) : command.text;
@@ -606,7 +721,7 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
     return withChange({ path, etag: saved.eTag, text }, saved) satisfies TeamDocument;
   },
   Effect.map((result): DocumentResult =>
-    result !== null && ("history" in result || "priorVersion" in result)
+    result !== null && ("history" in result || "priorVersion" in result || "skillFiles" in result)
       ? { document: null, ...result }
       : { document: result },
   ),

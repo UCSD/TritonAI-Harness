@@ -19,6 +19,7 @@ import {
   type TeamProjectSkill,
   type TeamCommand,
   teamNoteHeader,
+  teamSkillFilesLine,
   TeamStorage,
   type TeamStorageCommand,
   type TeamStorageStatus,
@@ -45,6 +46,14 @@ import { makeTeamDailySource } from "./teamDailyAdapter.ts";
 import { TeamLocalSkills } from "./TeamLocalSkills.ts";
 import { identityOf as mirrorIdentityOf, makeTeamMemoryMirror } from "./teamMemoryMirror.ts";
 import { makeTeamSharedSkills, patchOf, versionOf } from "./teamSharedSkills.ts";
+import {
+  changedScripts,
+  describeSkillFiles,
+  scriptsFingerprint,
+  type SkillFile,
+  unpackSkillFiles,
+} from "./teamSkillFiles.ts";
+import { TeamSkillStore } from "./TeamSkillStore.ts";
 import { TeamStorageService } from "./TeamStorageService.ts";
 
 const MAX_LINKS = 500;
@@ -92,7 +101,8 @@ const SKILL_SYNC_INTERVAL = "20 seconds";
 const MAX_CHANGE_LOOKBACK = 10;
 /**
  * A skill one campus identity turned on for one project. It applies only while the project keeps
- * the exact link it was turned on under, with whatever text the team's copy has at each message.
+ * the exact link it was turned on under, with whatever text the team's copy has at each message,
+ * unless that comes with scripts they haven't allowed.
  */
 const Enabled = Schema.Struct({
   /** The caller's author-folder id: sha256 of `[issuer, subject]`, as the membership service names it. */
@@ -104,6 +114,17 @@ const Enabled = Schema.Struct({
   title: Schema.String,
   chars: Schema.Int,
   approvedAt: Schema.String,
+  /**
+   * What messages last got: the document's version, the fingerprint of its files, and that of only
+   * the scripts, which the user allowed. It stays in use while newer scripts wait for their OK.
+   */
+  inUse: Schema.optionalKey(
+    Schema.Struct({
+      version: Schema.String,
+      files: Schema.optionalKey(Schema.String),
+      scripts: Schema.optionalKey(Schema.String),
+    }),
+  ),
 });
 type Enabled = typeof Enabled.Type;
 const EnabledList = Schema.fromJsonString(
@@ -171,13 +192,25 @@ type Issued = TeamMessageGate.Reference;
 interface CheckedSkill {
   readonly skill: TeamProjectSkill;
   readonly text?: string;
+  /** Its files, unpacked for the agent, when it has some. */
+  readonly files?: { readonly digest: string; readonly folder: string };
 }
+const encodeText = (text: string) => new TextEncoder().encode(text);
+const decodeText = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+/** A skill's text without the line naming its files, which would only show as a changed number. */
+const withoutFiles = (text: string) => {
+  const { files } = teamNoteHeader(text);
+  return files ? text.replace(`\n\n${teamSkillFilesLine(files)}`, "") : text;
+};
+const useOf = (version: string, digest: string | undefined, files: readonly SkillFile[]) => {
+  const scripts = scriptsFingerprint(files);
+  return { version, ...(digest ? { files: digest } : {}), ...(scripts ? { scripts } : {}) };
+};
 
 /**
  * Links a local Harness project to one team. The link is local metadata, not a filesystem boundary:
  * every call reresolves the team from this record and rechecks the caller's campus identity,
- * membership, role, and exact storage root. Team content is never written into the workspace,
- * provider homes, or installed skills. See docs/internals/team-memory.md.
+ * membership, role, and exact storage root. See docs/internals/team-memory.md.
  */
 export class TeamProjectService extends Context.Service<
   TeamProjectService,
@@ -236,6 +269,7 @@ export const make = Effect.gen(function* () {
   const host = yield* TeamMirrorHost;
   const daily = yield* TeamDailyHost;
   const localSkills = yield* TeamLocalSkills;
+  const skillStore = yield* TeamSkillStore;
 
   const readLinks = secrets.get(SECRET_NAME).pipe(
     Effect.flatMap((value) =>
@@ -386,13 +420,32 @@ export const make = Effect.gen(function* () {
       ),
       Effect.mapError(() => failure("Team skill settings could not be saved securely.")),
     );
+  /** Removes saved text and files that no skill someone has on uses; `signedOut`'s don't count. */
+  const tidySkills = (signedOut?: string) =>
+    readEnabled.pipe(
+      Effect.flatMap((entries) =>
+        skillStore.keepOnly(
+          new Set(
+            entries
+              .filter((entry) => entry.identity !== signedOut)
+              .flatMap(({ inUse }) =>
+                inUse ? [inUse.version, ...(inUse.files ? [inUse.files] : [])] : [],
+              ),
+          ),
+        ),
+      ),
+      Effect.ignore,
+    );
+  yield* tidySkills();
   /** Turns off the matching skills; callers hold `lock`. */
   const removeEnabled = Effect.fn("TeamProjectService.removeEnabled")(function* (
     matches: (entry: Enabled) => boolean,
   ) {
     const entries = yield* readEnabled;
     const next = entries.filter((entry) => !matches(entry));
-    if (next.length !== entries.length) yield* writeEnabled(next);
+    if (next.length === entries.length) return;
+    yield* writeEnabled(next);
+    yield* tidySkills();
   });
   const activeProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -593,6 +646,177 @@ export const make = Effect.gen(function* () {
     );
     return { link, team, identity, mine };
   });
+  /** One version of a skill's files, from this environment or else the team's folder. */
+  const openFiles = Effect.fn("TeamProjectService.openFiles")(function* (
+    sessionId: string,
+    link: Link,
+    path: string,
+    digest: string,
+  ) {
+    const saved = yield* skillStore.load(digest);
+    if (saved) return yield* unpackSkillFiles(saved, digest);
+    const missing = () =>
+      new TeamsError({
+        code: "conflict",
+        message:
+          "This skill’s files aren’t in the team’s folder. Try again in a minute, or ask its author to share it again.",
+      });
+    const bytes = yield* storage
+      .skillFiles(
+        sessionId,
+        { action: "files-read", teamId: link.teamId, path, digest },
+        { storage: link.storage },
+      )
+      .pipe(Effect.catchIf((error) => error.code === "not_found", missing));
+    if (!bytes) return yield* missing();
+    const files = yield* unpackSkillFiles(bytes, digest);
+    yield* skillStore.save(bytes);
+    return files;
+  });
+  /** The text and files a skill last used here, or null when they aren't kept anymore. */
+  const lastUsed = Effect.fn("TeamProjectService.lastUsed")(function* (entry: Enabled | undefined) {
+    const { inUse } = entry ?? {};
+    const text = inUse ? yield* skillStore.load(inUse.version) : null;
+    if (!inUse || !text) return null;
+    const bytes = inUse.files ? yield* skillStore.load(inUse.files) : null;
+    if (inUse.files && !bytes) return null;
+    return {
+      ...inUse,
+      text: decodeText(text),
+      contents: bytes && inUse.files ? yield* unpackSkillFiles(bytes, inUse.files) : [],
+    };
+  });
+  /** Whether the user already allowed every script here, for this skill or a skill with the same ones. */
+  const scriptsAllowed = Effect.fn("TeamProjectService.scriptsAllowed")(function* (
+    identity: string,
+    files: readonly SkillFile[],
+    before: readonly SkillFile[],
+  ) {
+    if (changedScripts(files, before).length === 0) return true;
+    const scripts = scriptsFingerprint(files);
+    return (yield* readEnabled).some(
+      (entry) => entry.identity === identity && entry.inUse?.scripts === scripts,
+    );
+  });
+  /** Keeps what a skill's messages get from now on, so it can stay in use if its scripts change. */
+  const noteInUse = Effect.fn("TeamProjectService.noteInUse")(
+    function* (entry: Enabled, text: string, digest?: string, files: readonly SkillFile[] = []) {
+      const inUse = useOf(versionOf(text), digest, files);
+      yield* skillStore.save(encodeText(text));
+      if (entry.inUse?.version === inUse.version) return;
+      yield* lock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* writeEnabled(
+            (yield* readEnabled).map((current) =>
+              current.identity === entry.identity &&
+              current.path === entry.path &&
+              sameLink(current.link, entry.link)
+                ? { ...current, inUse }
+                : current,
+            ),
+          );
+        }),
+      );
+    },
+    Effect.ignore({ log: true }),
+  );
+  /**
+   * Reads one skill as a message sent now would get it. New or changed scripts keep the version
+   * the user allowed in use, instructions included, until they allow the newer one.
+   */
+  const checkSkill = Effect.fn("TeamProjectService.checkSkill")(function* (
+    sessionId: string,
+    link: Link,
+    entry: Enabled,
+    again = false,
+  ): Effect.fn.Return<CheckedSkill, TeamsError> {
+    const base = { path: entry.path, title: entry.title, version: entry.version } as const;
+    const withheld = (reason: string, skill: Partial<TeamProjectSkill> = {}): CheckedSkill => ({
+      skill: { ...base, ...skill, state: "unavailable", reason },
+    });
+    const read = yield* storage
+      .execute(
+        sessionId,
+        { action: "read-file", teamId: link.teamId, path: entry.path },
+        { storage: link.storage },
+      )
+      .pipe(Effect.result);
+    if (read._tag === "Failure") {
+      if (read.failure.code === "sign_in_required") return withheld(read.failure.message);
+      if (read.failure.code !== "not_found") return yield* read.failure;
+      return withheld("This skill is no longer in the team's Skills folder.");
+    }
+    const document = read.success.document;
+    if (!document) return withheld(storageUnavailable(read.success.status).message);
+    const current = versionOf(document.text);
+    // The user's own edit to a skill they share needs no note that it changed.
+    const own = yield* sharedSkills.isOwnText(entry.identity, entry.path, current);
+    const lastChange = document.lastChange ? { lastChange: document.lastChange } : {};
+    const header = teamNoteHeader(document.text);
+    const changed = {
+      ...base,
+      title: header.title || entry.title,
+      ...(current === entry.version || own
+        ? { version: current }
+        : { currentVersion: current, ...lastChange }),
+    };
+    if (hasHiddenTeamText(document.text))
+      return withheld(
+        "This skill now contains hidden or control characters, so Harness won't use it.",
+        { ...changed, title: entry.title },
+      );
+    const digest = header.files?.digest;
+    if (!digest) {
+      yield* noteInUse(entry, document.text);
+      return { skill: { ...changed, state: "active" }, text: document.text };
+    }
+    const opened = yield* openFiles(sessionId, link, entry.path, digest).pipe(Effect.result);
+    if (opened._tag === "Failure") {
+      if (opened.failure.code === "unavailable") return yield* opened.failure;
+      // Its author may have replaced both since the document was read.
+      if (opened.failure.code === "conflict" && !again)
+        return yield* checkSkill(sessionId, link, entry, true);
+      return withheld(opened.failure.message, changed);
+    }
+    const files = opened.success;
+    const before = yield* lastUsed(entry);
+    if (own || (yield* scriptsAllowed(entry.identity, files, before?.contents ?? []))) {
+      const folder = yield* skillStore.unpack(digest, files);
+      yield* noteInUse(entry, document.text, digest, files);
+      return {
+        skill: { ...changed, state: "active" },
+        text: document.text,
+        files: { digest, folder },
+      };
+    }
+    const pending = {
+      version: current,
+      ...lastChange,
+      scripts: changedScripts(files, before?.contents ?? []),
+    };
+    if (!before)
+      return withheld("Its scripts are new or changed. Look at them to keep using this skill.", {
+        pending,
+      });
+    return {
+      skill: {
+        ...base,
+        title: teamNoteHeader(before.text).title || entry.title,
+        version: before.version,
+        state: "active",
+        pending,
+      },
+      text: before.text,
+      ...(before.files
+        ? {
+            files: {
+              digest: before.files,
+              folder: yield* skillStore.unpack(before.files, before.contents),
+            },
+          }
+        : {}),
+    };
+  });
   /**
    * Reads each of the caller's skills for the project now, so an edit reaches the next message. A
    * removed or hidden-text document is withheld with its reason, as is one the team's edits made
@@ -604,70 +828,7 @@ export const make = Effect.gen(function* () {
     link: Link,
     mine: readonly Enabled[],
   ): Effect.Effect<CheckedSkill[], TeamsError> =>
-    Effect.forEach(mine, (entry) =>
-      Effect.gen(function* () {
-        const base = { path: entry.path, title: entry.title, version: entry.version } as const;
-        const read = yield* storage
-          .execute(
-            sessionId,
-            { action: "read-file", teamId: link.teamId, path: entry.path },
-            { storage: link.storage },
-          )
-          .pipe(Effect.result);
-        if (read._tag === "Failure") {
-          if (read.failure.code === "sign_in_required")
-            return {
-              skill: { ...base, state: "unavailable", reason: read.failure.message },
-            } satisfies CheckedSkill;
-          if (read.failure.code !== "not_found") return yield* read.failure;
-          return {
-            skill: {
-              ...base,
-              state: "unavailable",
-              reason: "This skill is no longer in the team's Skills folder.",
-            },
-          } satisfies CheckedSkill;
-        }
-        const document = read.success.document;
-        if (!document)
-          return {
-            skill: {
-              ...base,
-              state: "unavailable",
-              reason: storageUnavailable(read.success.status).message,
-            },
-          } satisfies CheckedSkill;
-        const current = versionOf(document.text);
-        // The user's own edit to a skill they share needs no note that it changed.
-        const seen =
-          current === entry.version ||
-          (yield* sharedSkills.isOwnText(entry.identity, entry.path, current));
-        const changed = {
-          ...base,
-          title: teamNoteHeader(document.text).title || entry.title,
-          ...(seen
-            ? { version: current }
-            : {
-                currentVersion: current,
-                ...(document.lastChange ? { lastChange: document.lastChange } : {}),
-              }),
-        };
-        if (hasHiddenTeamText(document.text))
-          return {
-            skill: {
-              ...changed,
-              title: entry.title,
-              state: "unavailable",
-              reason:
-                "This skill now contains hidden or control characters, so Harness won't use it.",
-            },
-          } satisfies CheckedSkill;
-        return {
-          skill: { ...changed, state: "active" },
-          text: document.text,
-        } satisfies CheckedSkill;
-      }),
-    ).pipe(
+    Effect.forEach(mine, (entry) => checkSkill(sessionId, link, entry)).pipe(
       Effect.map((checked) => {
         let used = 0;
         return checked.map((entry): CheckedSkill => {
@@ -685,6 +846,23 @@ export const make = Effect.gen(function* () {
         });
       }),
     );
+  /** Puts back the files a queued message points the agent to, in case they were cleared out. */
+  const restoreFiles = (entry: Issued) =>
+    entry.files && entry.path
+      ? openFiles(entry.sessionId, entry.link, entry.path, entry.files).pipe(
+          Effect.flatMap((files) => skillStore.unpack(entry.files!, files)),
+          Effect.asVoid,
+          Effect.mapError((error) =>
+            error.code === "unavailable"
+              ? error
+              : new TeamsError({
+                  code: "conflict",
+                  message:
+                    "A team skill on this queued message has newer files now. Edit the message before sending.",
+                }),
+          ),
+        )
+      : Effect.void;
   const projectOf = (threadId: ThreadId, launchProjectId: ProjectId | undefined) =>
     launchProjectId !== undefined
       ? Effect.succeed(launchProjectId)
@@ -746,7 +924,7 @@ export const make = Effect.gen(function* () {
     if (mine.length === 0) return command;
     const checked = yield* checkSkills(sessionId, link, mine).pipe(Effect.mapError(cannotCheck));
     const entries: (Issued & { readonly path: string; readonly version: string })[] = [];
-    for (const { skill, text: skillText } of checked) {
+    for (const { skill, text: skillText, files } of checked) {
       if (skill.state !== "active" || skillText === undefined) continue;
       // A skill the user also added to this message by hand is already there.
       const added = formatTeamContext({
@@ -767,12 +945,14 @@ export const make = Effect.gen(function* () {
         projectId,
         link,
         applied: true,
+        ...(files ? { files: files.digest } : {}),
         block: formatTeamContext({
           kind: "skill",
           teamName: team.name,
           path: skill.path,
           text: skillText,
           projectVersion: version,
+          filesFolder: files?.folder,
         }),
       });
     }
@@ -897,6 +1077,8 @@ export const make = Effect.gen(function* () {
         code: "conflict",
         message: "This skill changed since you reviewed it. Review it again to turn it on.",
       });
+    const digest = teamNoteHeader(document.text).files?.digest;
+    const files = digest ? yield* openFiles(sessionId, link, command.path, digest) : [];
     // An account switch or unlink that landed during the read wins.
     const after = yield* signedInProfile(sessionId);
     if (
@@ -906,6 +1088,9 @@ export const make = Effect.gen(function* () {
     )
       return yield* memoryChanged();
     yield* teamsAccess.requireEnabled;
+    // The user was shown this exact version with its scripts, so they can be put in place.
+    yield* skillStore.save(encodeText(document.text));
+    if (digest) yield* skillStore.unpack(digest, files);
     const approvedAt = DateTime.formatIso(yield* DateTime.now);
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
@@ -936,6 +1121,7 @@ export const make = Effect.gen(function* () {
           title: teamNoteHeader(document.text).title || command.path.split("/").at(-1)!,
           chars: document.text.length,
           approvedAt,
+          inUse: useOf(command.version, digest, files),
         };
         // A seen update keeps its place; skills from an earlier link of the project go.
         let replaced = false;
@@ -1084,6 +1270,11 @@ export const make = Effect.gen(function* () {
     const document = status.document;
     if (!document) return yield* storageUnavailable(status.status);
     if (hasHiddenTeamText(document.text)) return yield* hiddenSkillText();
+    // Adding it to a message the user can read, scripts included, allows them for that message.
+    const digest = teamNoteHeader(document.text).files?.digest;
+    const folder = digest
+      ? yield* skillStore.unpack(digest, yield* openFiles(sessionId, link, command.path, digest))
+      : undefined;
     const entry: Issued = {
       id: NodeCrypto.randomUUID(),
       sessionId,
@@ -1091,11 +1282,13 @@ export const make = Effect.gen(function* () {
       subject: profile.subject,
       projectId: command.projectId,
       link,
+      ...(digest ? { path: document.path, files: digest } : {}),
       block: formatTeamContext({
         kind: "skill",
         teamName: team.name,
         path: document.path,
         text: document.text,
+        filesFolder: folder,
       }),
     };
     // The read must still hold for the same account and link when it is handed out.
@@ -1297,6 +1490,8 @@ export const make = Effect.gen(function* () {
     text: string,
     since: string,
   ) {
+    const saved = yield* skillStore.load(since);
+    if (saved) return patchOf(withoutFiles(decodeText(saved)), withoutFiles(text));
     const scope = { storage: link.storage };
     const { teamId } = link;
     const { history } = yield* storage.execute(
@@ -1311,9 +1506,34 @@ export const make = Effect.gen(function* () {
         scope,
       );
       if (priorVersion && versionOf(priorVersion.text) === since)
-        return patchOf(priorVersion.text, text);
+        return patchOf(withoutFiles(priorVersion.text), withoutFiles(text));
     }
     return null;
+  });
+
+  /** A skill's files for the caller to look at, compared with the ones they use now. */
+  const readSkillFiles = Effect.fn("TeamProjectService.readSkillFiles")(function* (
+    sessionId: string,
+    link: Link,
+    path: string,
+    text: string,
+  ) {
+    const digest = teamNoteHeader(text).files?.digest;
+    const identity = identityOf(yield* signedInProfile(sessionId));
+    const before = yield* lastUsed(
+      (yield* readEnabled).find(
+        (entry) => entry.identity === identity && entry.path === path && sameLink(entry.link, link),
+      ),
+    );
+    if (!digest && !before?.files) return undefined;
+    const files = digest ? yield* openFiles(sessionId, link, path, digest) : [];
+    return {
+      folder: skillStore.folder(digest ?? before!.files!),
+      allowed:
+        (yield* sharedSkills.isOwnText(identity, path, versionOf(text))) ||
+        (yield* scriptsAllowed(identity, files, before?.contents ?? [])),
+      files: describeSkillFiles(files, before?.contents ?? null, patchOf),
+    };
   });
 
   const execute = Effect.fn("TeamProjectService.execute")(function* (
@@ -1581,6 +1801,16 @@ export const make = Effect.gen(function* () {
             command.since,
           ).pipe(Effect.orElseSucceed(() => null))
         : undefined;
+    const skillFiles =
+      command.action === "skill-read" && status.document
+        ? yield* readSkillFiles(sessionId, link, command.path, status.document.text).pipe(
+            // Its text can still be read and repaired; turning it on says what is wrong.
+            Effect.catchIf(
+              (error) => error.code === "conflict" || error.code === "invalid_request",
+              () => Effect.undefined,
+            ),
+          )
+        : undefined;
     // An unlink or relink that landed while a read was in flight wins: its content is withheld.
     if (
       reading &&
@@ -1613,6 +1843,7 @@ export const make = Effect.gen(function* () {
       ...(authors ? { authors } : {}),
       ...(version ? { version } : {}),
       ...(patch === undefined ? {} : { patch }),
+      ...(skillFiles ? { skillFiles } : {}),
       ...(lister ? { sharedSkills: yield* sharedSkills.listShared(lister, teamId) } : {}),
     };
   });
@@ -1664,7 +1895,11 @@ export const make = Effect.gen(function* () {
   const signOutAccount = Effect.fn("TeamProjectService.signOutAccount")(function* (
     sessionId: string,
   ) {
+    const before = yield* account.getStatus(sessionId).pipe(Effect.option);
     const status = yield* storage.signOutAccount(sessionId);
+    // Files of team skills go with the account; they come back with its next message.
+    if (Option.isSome(before) && before.value.profile)
+      yield* tidySkills(identityOf(before.value.profile));
     // Team memory stops with the session that shared it; the next pass forgets its record.
     const owner = yield* readMemoryAccount.pipe(Effect.orElseSucceed(() => null));
     if (owner?.sessionId === sessionId)
@@ -1685,7 +1920,7 @@ export const make = Effect.gen(function* () {
   yield* gate.registerValidator((entry) =>
     Effect.gen(function* () {
       yield* authorizeIssued(entry.sessionId, entry, true);
-      if (!entry.applied) return;
+      if (!entry.applied) return yield* restoreFiles(entry);
       const stillOn = readEnabled.pipe(
         Effect.map((enabled) =>
           enabled.find(
@@ -1711,6 +1946,7 @@ export const make = Effect.gen(function* () {
           message:
             "A team skill on this queued message can’t be used anymore. Edit the message before sending.",
         });
+      yield* restoreFiles(entry);
       // That read may have raced sign-out, unlink, or turning the skill off.
       yield* authorizeIssued(entry.sessionId, entry, true);
       if (!(yield* stillOn)) return yield* memoryChanged();

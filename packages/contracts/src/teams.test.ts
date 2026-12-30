@@ -4,7 +4,11 @@ import {
   formatTeamContext,
   formatTeamNote,
   MAX_TEAM_DOCUMENT_BYTES,
+  summarizeTeamNote,
+  TEAM_SKILL_FILES_NOTE,
+  teamNoteHeader,
   TeamProjectCommand,
+  teamSkillFilesLine,
   TeamStorageCommand,
 } from "./teams.ts";
 
@@ -41,6 +45,39 @@ describe("team context attribution", () => {
     const text = "<example>value</example>\n1 < 2\n</team-skillful>\r\nlast line";
     const block = formatTeamContext({ kind: "memory", teamName: "Team", path: "note.md", text });
     expect(block).toContain("<example>value</example>\n1 < 2\n</team-skillful>\nlast line");
+  });
+});
+
+describe("a skill's files", () => {
+  const files = { total: 3, scripts: 1, digest: "a".repeat(64) };
+  const text = formatTeamNote({
+    title: "Rates",
+    description: "Look up a rate.",
+    project: "Finance",
+    text: `${teamSkillFilesLine(files)}\n\nRun lookup.py.`,
+  });
+
+  it("are named by the document's header, so its version covers them", () => {
+    expect(teamNoteHeader(text)).toEqual({
+      title: "Rates",
+      description: "Look up a rate.",
+      project: "Finance",
+      files,
+    });
+    expect(summarizeTeamNote(text).files).toEqual({ total: 3, scripts: 1 });
+    // The same line further down is only text.
+    const mentioned = `# Rates\n\nRun lookup.py.\n\n${teamSkillFilesLine(files)}`;
+    expect(teamNoteHeader(mentioned).files).toBeNull();
+    expect(summarizeTeamNote(mentioned).files).toBeUndefined();
+  });
+
+  it("are given to the agent as a folder", () => {
+    const block = (filesFolder?: string) =>
+      formatTeamContext({ kind: "skill", teamName: "Lab", path: "a.md", text, filesFolder });
+    expect(block("/state/team-skills/$&")).toContain(
+      `\n${TEAM_SKILL_FILES_NOTE}\n# Rates\n\nDescription: Look up a rate.\n\nProject: Finance\n\nFiles: /state/team-skills/$&\n\nRun lookup.py.`,
+    );
+    expect(block()).not.toContain(TEAM_SKILL_FILES_NOTE);
   });
 });
 

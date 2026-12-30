@@ -52,7 +52,7 @@ const SENSITIVE_FILE_NAMES = new Set([
   "secrets.json",
 ]);
 const SENSITIVE_FILE_SUFFIXES = new Set([".jks", ".key", ".keystore", ".p12", ".pfx", ".pem"]);
-const LEAK_PATTERNS = [
+export const LEAK_PATTERNS = [
   /AKIA[0-9A-Z]{16}/u,
   /https:\/\/[A-Za-z0-9._~!$&+,;=:%_-]+@github\.com/u,
   /github_pat_[A-Za-z0-9_]{20,}/u,
@@ -60,7 +60,7 @@ const LEAK_PATTERNS = [
   /xox[baprs]-[A-Za-z0-9-]{10,}/u,
   /-----BEGIN[A-Z ]*PRIVATE KEY-----/u,
 ] as const;
-const CREDENTIAL_ASSIGNMENT =
+export const CREDENTIAL_ASSIGNMENT =
   /["']?\b(?:[a-z0-9]+[_-])*(?:api[_-]?key|secret|token|password|passwd|pwd)(?:[_-][a-z0-9]+)*\b["']?\s*[:=]\s*(?:["'][^\n"']{12,}["']|[A-Za-z0-9_./+=:@-]{12,})/giu;
 const PLACEHOLDER_MARKERS = [
   "...",
@@ -131,7 +131,7 @@ function containsUnsafeControlCharacter(value: string): boolean {
   return false;
 }
 
-function isPlaceholderCredential(value: string): boolean {
+export function isPlaceholderCredential(value: string): boolean {
   const normalized = value.trim().replace(/^["']|["']$/gu, "");
   const lower = normalized.toLowerCase();
   return (
@@ -191,6 +191,15 @@ function parseScalar(value: string, field: string): string {
   return trimmed;
 }
 
+export function isSensitiveSkillFileName(fileName: string): boolean {
+  const name = fileName.toLowerCase();
+  const suffixIndex = name.lastIndexOf(".");
+  return (
+    SENSITIVE_FILE_NAMES.has(name) ||
+    (suffixIndex >= 0 && SENSITIVE_FILE_SUFFIXES.has(name.slice(suffixIndex)))
+  );
+}
+
 function normalizeBundlePath(relativePath: string): string {
   const normalized = relativePath.replace(/\\/gu, "/");
   const parts = normalized.split("/").filter(Boolean);
@@ -202,10 +211,7 @@ function normalizeBundlePath(relativePath: string): string {
   ) {
     throw commonsError(`The local skill contains an unsafe path: ${relativePath}`);
   }
-  const fileName = parts.at(-1)!.toLowerCase();
-  const suffixIndex = fileName.lastIndexOf(".");
-  const suffix = suffixIndex >= 0 ? fileName.slice(suffixIndex) : "";
-  if (SENSITIVE_FILE_NAMES.has(fileName) || SENSITIVE_FILE_SUFFIXES.has(suffix)) {
+  if (isSensitiveSkillFileName(parts.at(-1)!)) {
     throw commonsError(
       `${parts.join("/")} is a sensitive file type and cannot be submitted publicly.`,
     );

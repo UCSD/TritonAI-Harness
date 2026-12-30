@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId, TeamLocalSkill } from "@t3tools/contracts";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -16,6 +16,39 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { useTeamProjectRequest } from "./TeamProjects";
+
+/** What goes along with a skill's instructions: a count, and every name once it is chosen. */
+function SharedFiles({ files, all }: { files: TeamLocalSkill["files"]; all: boolean }) {
+  const scripts = files.filter((file) => file.script);
+  const others = files.filter((file) => !file.script);
+  const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
+  if (!all)
+    return (
+      <p className="text-xs text-muted-foreground">
+        {[
+          scripts.length > 0 ? count(scripts.length, "script") : "",
+          others.length > 0 ? count(others.length, scripts.length > 0 ? "other file" : "file") : "",
+        ]
+          .filter(Boolean)
+          .join(" and ")}
+      </p>
+    );
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+      {[
+        { label: "Scripts", list: scripts },
+        { label: scripts.length > 0 ? "Other files" : "Files", list: others },
+      ].map(({ label, list }) =>
+        list.length > 0 ? (
+          <Fragment key={label}>
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="wrap-anywhere">{list.map((file) => file.path).join(", ")}</dd>
+          </Fragment>
+        ) : null,
+      )}
+    </dl>
+  );
+}
 
 /** Lets the user pick skills of their own to share with a linked project's team. Mount to open. */
 export function ShareSkillsDialog({
@@ -128,9 +161,9 @@ export function ShareSkillsDialog({
         <DialogHeader>
           <DialogTitle>Share your skills with {teamName}</DialogTitle>
           <DialogDescription>
-            Everyone in {teamName} can read them and turn them on. When you edit one on this
-            computer, the team gets the new version within a minute, and anyone using it gets it
-            automatically.
+            Everyone in {teamName} can read them and turn them on. Everything in a skill’s folder is
+            shared with it. When you edit one on this computer, anyone using it gets the new version
+            automatically. If you change a script, they’re asked first.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -174,10 +207,14 @@ export function ShareSkillsDialog({
                       ) : null}
                       {skill.problem ? (
                         <p className="text-xs text-warning-foreground">{skill.problem}</p>
-                      ) : skill.otherFiles && !skill.sharedPath ? (
-                        <p className="text-xs text-warning-foreground">
-                          Only its instructions are shared. Its scripts and other files aren’t.
-                        </p>
+                      ) : null}
+                      {skill.files.length > 0 ? (
+                        <SharedFiles
+                          files={skill.files}
+                          all={
+                            chosen.has(skill.localPath) || reading?.localPath === skill.localPath
+                          }
+                        />
                       ) : null}
                     </div>
                     <Button

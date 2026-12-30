@@ -8,13 +8,22 @@ import { type ComposerThreadTarget, composerTargetKey } from "../../composerDraf
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import {
   addDraftTeamMemory,
   clearDraftTeamReferenceText,
   removeDraftTeamMemory,
   useDraftTeamMemorySummary,
 } from "./teamMemoryDrafts";
-import { teamProjectSkillsNotice } from "./teamProjectSkills";
+import {
+  notifyTeamSkillsChanged,
+  pendingTeamSkill,
+  teamProjectSkillsNotice,
+  teamSkillPendingNotice,
+  type TeamSkillPending,
+} from "./teamProjectSkills";
+import { useTeamProjectRequest } from "./TeamProjects";
+import { TeamSkillUpdateDialog } from "./TeamSkillReview";
 import { ShareToTeamDialog, TeamContextDialog } from "./ThreadTeamDialogs";
 import { onOpenThreadTeamDialog } from "./threadTeamDialogBus";
 import {
@@ -54,6 +63,7 @@ export function useThreadTeams(input: {
   const [teamDialog, setTeamDialog] = useState<
     | { kind: "share"; threadId: ThreadId; text: string }
     | { kind: "skill"; threadId: ThreadId }
+    | { kind: "skill-update"; threadId: ThreadId; pending: TeamSkillPending }
     | null
   >(null);
   const threadId = thread?.id ?? null;
@@ -126,6 +136,33 @@ export function useThreadTeams(input: {
       ),
     };
   })() as ComposerBannerStackItem | null;
+  // A teammate's new scripts wait for the user, who can carry on with the version in use.
+  const pendingSkill =
+    teamsEnabled && !projectTeamSkills?.problem
+      ? pendingTeamSkill(projectTeamSkills?.skills ?? [])
+      : null;
+  const pendingSkillBannerItem = (() => {
+    if (!pendingSkill || !thread) return null;
+    const notice = teamSkillPendingNotice(pendingSkill);
+    return {
+      id: `team-skill-update:${thread.environmentId}:${thread.projectId}:${pendingSkill.path}`,
+      variant: notice.variant,
+      compact: notice.variant === "info",
+      icon: <UsersIcon />,
+      title: notice.title,
+      description: notice.description,
+      actions: (
+        <TeamSkillUpdateActions
+          environmentId={thread.environmentId}
+          projectId={thread.projectId}
+          pending={pendingSkill}
+          onReview={() =>
+            setTeamDialog({ kind: "skill-update", threadId: thread.id, pending: pendingSkill })
+          }
+        />
+      ),
+    };
+  })() as ComposerBannerStackItem | null;
   // Team skills turned on for this project are added by the server at send; say which, and
   // which are held back.
   const projectTeamSkillsBannerItem = (() => {
@@ -148,7 +185,7 @@ export function useThreadTeams(input: {
             description: projectTeamSkills.problem,
           }
         : teamProjectSkillsNotice(projectTeamSkills.teamName, projectTeamSkills.skills);
-    if (!notice) return null;
+    if (!notice || (pendingSkill && notice.variant === "info")) return null;
     return {
       id: `team-project-skills:${thread.environmentId}:${thread.projectId}`,
       variant: notice.variant,
@@ -222,9 +259,12 @@ export function useThreadTeams(input: {
     if (threadId !== null) setTeamDialog({ kind: "share", threadId, text });
   });
   return {
-    bannerItems: [teamMemoryBannerItem, teamSharingBannerItem, projectTeamSkillsBannerItem].filter(
-      (item) => item !== null,
-    ),
+    bannerItems: [
+      teamMemoryBannerItem,
+      teamSharingBannerItem,
+      projectTeamSkillsBannerItem,
+      pendingSkillBannerItem,
+    ].filter((item) => item !== null),
     headerActions:
       dialogsAvailable && thread
         ? {
@@ -275,7 +315,60 @@ export function useThreadTeams(input: {
               )
             }
           />
+          {teamDialog?.kind === "skill-update" && teamDialog.threadId === thread.id ? (
+            <TeamSkillUpdateDialog
+              environmentId={thread.environmentId}
+              projectId={project.id}
+              projectTitle={project.title}
+              teamName={projectTeamSkills?.teamName ?? "your team"}
+              path={teamDialog.pending.path}
+              inUse={teamDialog.pending.inUse}
+              onClose={() => setTeamDialog(null)}
+            />
+          ) : null}
         </>
       ) : null,
   };
+}
+
+/** Lets the user look at a teammate's new scripts, or start using them right away. */
+function TeamSkillUpdateActions({
+  environmentId,
+  projectId,
+  pending,
+  onReview,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  pending: TeamSkillPending;
+  onReview: () => void;
+}) {
+  const { run, busy } = useTeamProjectRequest(environmentId);
+  const allow = async () => {
+    const result = await run({
+      action: "skill-enable",
+      projectId,
+      path: pending.path,
+      version: pending.version,
+    });
+    if (!result) return;
+    if ("error" in result)
+      toastManager.add({
+        type: "error",
+        title: `“${pending.title}” wasn’t updated`,
+        description: result.error instanceof Error ? result.error.message : "Try again.",
+      });
+    // After a refusal, this shows the version that is there now.
+    notifyTeamSkillsChanged();
+  };
+  return (
+    <>
+      <Button size="xs" variant="ghost" disabled={busy} onClick={onReview}>
+        See changes
+      </Button>
+      <Button size="xs" variant="outline" disabled={busy} onClick={() => void allow()}>
+        Use new version
+      </Button>
+    </>
+  );
 }

@@ -20,6 +20,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { noTeamMirrorHost, TeamMirrorHost } from "../../memory/sync/teamMirror.ts";
 import { noTeamDailyHost, TeamDailyHost } from "../../memory/teamDailySource.ts";
 import { noTeamLocalSkills, TeamLocalSkills } from "../TeamLocalSkills.ts";
+import * as TeamSkillStore from "../TeamSkillStore.ts";
 import * as TeamProject from "../TeamProjectService.ts";
 import * as TeamStorage from "../TeamStorageService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -1024,12 +1025,17 @@ export const makeSyntheticTeamServices = (world: SyntheticTeamsWorld) =>
       yield* Effect.serviceOption(TeamLocalSkills),
       () => noTeamLocalSkills,
     );
+    const skillStore = Option.getOrElse(
+      yield* Effect.serviceOption(TeamSkillStore.TeamSkillStore),
+      () => TeamSkillStore.makeMemory().service,
+    );
     const project = yield* TeamProject.make.pipe(
       Effect.provideService(AccountService, world.account),
       Effect.provideService(TeamStorage.TeamStorageService, storage),
       Effect.provideService(TeamMirrorHost, mirrorHost),
       Effect.provideService(TeamDailyHost, dailyHost),
       Effect.provideService(TeamLocalSkills, localSkills),
+      Effect.provideService(TeamSkillStore.TeamSkillStore, skillStore),
       Effect.provideService(ServerSettingsService, settings),
     );
     /** Connects Microsoft for every app session the account service has seen, as the current identity. */

@@ -1,12 +1,8 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useTeamsEnabledEnvironments } from "./useTeamsEnabled";
 import {
-  formatTeamContext,
-  shortTeamSkillVersion,
-  teamNoteHeader,
   type EnvironmentId,
   type ProjectId,
-  type TeamDocument,
   type TeamProjectLink,
   type TeamProjectSkill,
   type TeamSharedSkill,
@@ -15,36 +11,25 @@ import { Link } from "@tanstack/react-router";
 import { UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ensureLocalApi } from "../../localApi";
-import { cn } from "../../lib/utils";
 import { useOptionalSettingsScope } from "../settings/SettingsScopeContext";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { useSearchableSetting } from "../settings/settingsSearch";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { ShareSkillsDialog } from "./ShareSkillsDialog";
 import {
   notifyTeamSkillsChanged,
   teamProjectSkillRows,
+  teamSkillFilesHint,
+  teamSkillPendingNotice,
   type TeamProjectSkillRow,
   type TeamProjectSkillState,
 } from "./teamProjectSkills";
 import { useTeamProjectRequest } from "./TeamProjects";
+import { SkillReviewDialog, type TeamSkillReview } from "./TeamSkillReview";
 import { SignedIn, storageProblem } from "./ThreadTeamDialogs";
-import {
-  teamDocumentAuthor,
-  teamDocumentChange,
-  type TeamListedDocument,
-} from "./threadTeamContext";
+import type { TeamListedDocument } from "./threadTeamContext";
 
 const badges: Record<
   TeamProjectSkillState,
@@ -183,17 +168,6 @@ function LinkedProjects({
   );
 }
 
-interface Review {
-  readonly document: TeamDocument;
-  readonly version: string;
-  /** Turning a skill on, or looking at the instructions in use. */
-  readonly mode: "enable" | "view";
-  /** It changed between being shown and being turned on. */
-  readonly changed: boolean;
-  /** What an edit changed since the user last looked; null when that can't be shown. */
-  readonly patch?: string | null | undefined;
-}
-
 /** One linked project's team skills, with whether each is on for the signed-in user. */
 function ProjectTeamSkills({
   environmentId,
@@ -218,7 +192,7 @@ function ProjectTeamSkills({
   const [notice, setNotice] = useState<string | null>(null);
   // Why the team couldn't be checked; the skills shown are then only the ones the user turned on.
   const [problem, setProblem] = useState<string | null>(null);
-  const [review, setReview] = useState<Review | null>(null);
+  const [review, setReview] = useState<TeamSkillReview | null>(null);
   const teamName = link === null || link === "unlinked" ? "your team" : link.teamName;
   const load = useStableCallback(async () => {
     const current = await run({ action: "skill-enabled", projectId });
@@ -256,7 +230,7 @@ function ProjectTeamSkills({
   }, [load]);
   const open = async (
     path: string,
-    mode: Review["mode"],
+    mode: TeamSkillReview["mode"],
     options: { changed?: boolean; since?: string | null } = {},
   ) => {
     setNotice(null);
@@ -272,14 +246,17 @@ function ProjectTeamSkills({
     if (!document || !result.version)
       return setNotice(storageProblem(result) ?? "This skill could not be opened.");
     if (result.authors) setAuthors(result.authors);
+    // Scripts the user hasn't allowed wait for them to say so, even if the list was older.
+    const allowed = result.skillFiles?.allowed !== false;
     setReview({
       document,
       version: result.version,
-      mode,
+      mode: mode === "view" && !allowed ? "update" : mode,
       changed: options.changed ?? false,
       patch: since ? (result.patch ?? null) : undefined,
+      files: result.skillFiles,
     });
-    if (!since) return;
+    if (!since || mode !== "view" || !allowed) return;
     // Seeing the change clears its note here and in the composer.
     const seen = await run({
       action: "skill-enable",
@@ -291,7 +268,7 @@ function ProjectTeamSkills({
     notifyTeamSkillsChanged();
     await load();
   };
-  const approve = async (current: Review) => {
+  const approve = async (current: TeamSkillReview) => {
     const result = await run({
       action: "skill-enable",
       projectId,
@@ -302,7 +279,10 @@ function ProjectTeamSkills({
     if ("error" in result) {
       // Someone changed it after it was opened: show the current text to review instead.
       if ((result.error as { code?: unknown }).code === "conflict")
-        await open(current.document.path, current.mode, { changed: true });
+        await open(current.document.path, current.mode, {
+          changed: true,
+          since: enabled.find((skill) => skill.path === current.document.path)?.version ?? null,
+        });
       return;
     }
     setReview(null);
@@ -369,7 +349,7 @@ function ProjectTeamSkills({
     <>
       <SettingsRow
         title={`Skills from ${teamName} for ${projectTitle}${environmentLabel ? ` on ${environmentLabel}` : ""}`}
-        description={`Harness adds the skills you turn on to each message you send in ${projectTitle}. That applies only to you, and nothing is installed. When someone edits a skill, you get the new version automatically.`}
+        description={`Harness adds the skills you turn on to each message you send in ${projectTitle}, for you only. When someone edits one, you get the new version automatically. New or changed scripts wait for your OK.`}
         control={
           link !== null && !problem ? (
             <Button size="xs" variant="outline" disabled={busy} onClick={() => setSharing(true)}>
@@ -450,13 +430,20 @@ function ProjectTeamSkills({
                       .join(" · ")}
                   </span>
                   {row.updated ? <span>Updated by {row.updated}</span> : null}
+                  {row.files ? <span>{teamSkillFilesHint(row.files)}</span> : null}
+                  {row.pending ? (
+                    <span className="max-w-xl text-xs text-warning-foreground">
+                      {teamSkillPendingNotice(row.pending).title}.{" "}
+                      {teamSkillPendingNotice(row.pending).description}
+                    </span>
+                  ) : null}
                   {mine && !mine.message ? (
                     <span>Shared from your skills. Your edits update it.</span>
                   ) : null}
                   {mine?.message ? (
                     <span className="max-w-xl text-xs text-warning-foreground">{mine.message}</span>
                   ) : null}
-                  {row.reason || row.warning ? (
+                  {!row.pending && (row.reason || row.warning) ? (
                     <span className="max-w-xl text-xs text-warning-foreground">
                       {row.reason ?? row.warning}
                     </span>
@@ -485,7 +472,16 @@ function ProjectTeamSkills({
                       Stop sharing
                     </Button>
                   ) : null}
-                  {row.state === "on" ? (
+                  {row.pending ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void open(row.path, "update", { since: row.pending!.inUse })}
+                    >
+                      See changes
+                    </Button>
+                  ) : row.state === "on" ? (
                     <Button
                       size="xs"
                       variant={row.seenVersion ? "outline" : "ghost"}
@@ -529,156 +525,5 @@ function ProjectTeamSkills({
         />
       ) : null}
     </>
-  );
-}
-
-/** A unified diff's lines, colored as added or removed. */
-function SkillPatch({ patch }: { patch: string }) {
-  return (
-    <div className="space-y-1">
-      <h4 className="text-xs font-medium">What changed since you last looked</h4>
-      <pre
-        aria-label="What changed"
-        className="max-h-60 overflow-auto rounded-lg border border-border bg-muted/40 py-2 text-xs whitespace-pre-wrap"
-      >
-        {patch
-          .split("\n")
-          .filter((line) => line && !line.startsWith("@@") && !line.startsWith("\\"))
-          .map((line, index) => (
-            <span
-              // oxlint-disable-next-line react/no-array-index-key -- Lines of one fixed text never reorder.
-              key={index}
-              className={cn(
-                "block px-3",
-                line.startsWith("+") && "bg-success/10 text-success-foreground",
-                line.startsWith("-") && "bg-destructive/10 text-destructive-foreground",
-              )}
-            >
-              {line}
-            </span>
-          ))}
-      </pre>
-    </div>
-  );
-}
-
-/** Shows exactly what Harness adds to each message, before a skill is turned on and after. */
-function SkillReviewDialog({
-  review,
-  teamName,
-  projectTitle,
-  authors,
-  busy,
-  onApprove,
-  onTurnOff,
-  onClose,
-}: {
-  review: Review | null;
-  teamName: string;
-  projectTitle: string;
-  authors: Readonly<Record<string, string>> | undefined;
-  busy: boolean;
-  onApprove: (review: Review) => void;
-  onTurnOff: (path: string) => void;
-  onClose: () => void;
-}) {
-  const details = review ? teamNoteHeader(review.document.text) : null;
-  const title = details?.title || "Untitled skill";
-  return (
-    <Dialog open={review !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
-      <DialogPopup className="max-w-2xl">
-        {review && details ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>
-                {review.mode === "enable"
-                  ? `Turn on “${title}” for ${projectTitle}?`
-                  : `“${title}” in ${projectTitle}`}
-              </DialogTitle>
-              <DialogDescription>
-                {review.mode === "view"
-                  ? `Harness adds exactly this to each message you send in ${projectTitle}.`
-                  : `Harness will add exactly this to each message you send in ${projectTitle}, until you turn it off. It applies to you only, and isn’t installed for any agent or other project. If someone edits it, you get the new version automatically.`}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogPanel>
-              <div className="space-y-3">
-                {review.changed ? (
-                  <p role="status" className="text-sm">
-                    This skill changed since you opened it. This is the current text.
-                  </p>
-                ) : null}
-                {review.patch ? <SkillPatch patch={review.patch} /> : null}
-                {review.patch === null ? (
-                  <p className="text-xs text-muted-foreground">
-                    The version you last saw isn’t available to compare. This is the current text.
-                  </p>
-                ) : null}
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border border-border p-3 text-xs">
-                  <dt className="text-muted-foreground">Skill</dt>
-                  <dd>{title}</dd>
-                  <dt className="text-muted-foreground">For</dt>
-                  <dd>{details.description || "No description"}</dd>
-                  <dt className="text-muted-foreground">Source</dt>
-                  <dd>
-                    {teamName} shared Skills folder, in{" "}
-                    {teamDocumentAuthor(review.document.path, authors)}’s folder
-                  </dd>
-                  <dt className="text-muted-foreground">Last changed by</dt>
-                  <dd>{teamDocumentChange(review.document.lastChange)}</dd>
-                  <dt className="text-muted-foreground">Version</dt>
-                  <dd>{shortTeamSkillVersion(review.version)}</dd>
-                  <dt className="text-muted-foreground">Who can change it</dt>
-                  <dd>
-                    Every member of {teamName} can read and change it. A change reaches your agent
-                    with your next message, and Harness tells you who made it.
-                  </dd>
-                </dl>
-                <pre
-                  aria-label="Team skill added to each message"
-                  className="max-h-80 overflow-auto rounded-lg border border-border bg-muted/40 p-3 text-xs whitespace-pre-wrap"
-                >
-                  {formatTeamContext({
-                    kind: "skill",
-                    teamName,
-                    path: review.document.path,
-                    text: review.document.text,
-                    projectVersion: review.version,
-                  })}
-                </pre>
-                <p className="text-xs text-muted-foreground">
-                  The agent may act on these instructions. Your access is checked every time a
-                  message is sent, and what was already sent stays in that conversation.
-                </p>
-              </div>
-            </DialogPanel>
-            <DialogFooter>
-              {review.mode === "enable" ? (
-                <Button variant="outline" disabled={busy} onClick={onClose}>
-                  Cancel
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => onTurnOff(review.document.path)}
-                >
-                  Turn off
-                </Button>
-              )}
-              {review.mode === "view" ? (
-                <Button disabled={busy} onClick={onClose}>
-                  Done
-                </Button>
-              ) : (
-                <Button disabled={busy} onClick={() => onApprove(review)}>
-                  Turn on for {projectTitle}
-                </Button>
-              )}
-            </DialogFooter>
-          </>
-        ) : null}
-      </DialogPopup>
-    </Dialog>
   );
 }

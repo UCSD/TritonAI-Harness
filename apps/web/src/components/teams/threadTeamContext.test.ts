@@ -60,17 +60,19 @@ describe("team memory context", () => {
       title: "Grant summary",
       description: "Summarize a grant report.",
       project: "Grants",
+      files: null,
     });
     // A memory note has no description line; its body is never read as one.
     expect(
       teamNoteHeader(
         formatTeamNote({ title: "Note", project: "Grants", text: "Description: body text" }),
       ),
-    ).toEqual({ title: "Note", description: "", project: "Grants" });
+    ).toEqual({ title: "Note", description: "", project: "Grants", files: null });
     expect(teamNoteHeader("No heading\n\nProject: Grants")).toEqual({
       title: "",
       description: "",
       project: "",
+      files: null,
     });
     expect(teamDocumentAuthor("Skills/alice-id/d/r.md", { "alice-id": "Alice" })).toBe("Alice");
     expect(teamDocumentAuthor("Skills/gone-id/d/r.md", { "alice-id": "Alice" })).toBe(
