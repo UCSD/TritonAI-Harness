@@ -1,10 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isListedThreadLineage,
-  type ProjectId,
-  type TeamMemoryReference,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type ProjectId, type TeamMemoryReference, type ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
@@ -12,7 +7,6 @@ import { UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type ComposerThreadTarget, composerTargetKey } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useQuietThreadShell } from "../../state/entities";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -37,6 +31,7 @@ import {
   draftTeamSharingNotice,
   parentNotSharedNotice,
   threadTeamSharingNotice,
+  useFollowsUnsharedThread,
   useProjectTeamSharing,
   useSetThreadTeamSharing,
 } from "./useProjectTeamSharing";
@@ -100,12 +95,9 @@ export function useThreadTeams(input: {
   );
   const setThreadTeamSharing = useSetThreadTeamSharing();
   const threadTeamShared = thread?.teamSharingOffAt == null;
-  const parent = useQuietThreadShell(
-    thread?.lineage.parentThreadId && !isListedThreadLineage(thread.lineage)
-      ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
-      : null,
+  const parentNotShared = useFollowsUnsharedThread(
+    thread ? scopeThreadRef(thread.environmentId, thread.id) : null,
   );
-  const parentNotShared = parent !== null && parent.teamSharingOffAt != null;
   // In a project linked to a team, say that this thread's work is or will be shared, and offer
   // the way out (or back in) once it exists.
   const teamSharingBannerItem = (() => {

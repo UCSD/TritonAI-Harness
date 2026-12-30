@@ -83,6 +83,7 @@ export function teamProjectFixture() {
   const skillStore = TeamSkillStore.makeMemory();
   // Folder contents by "<root>:<path>", replacing the default listing; names ending `.md` are files.
   const children = new Map<string, string[]>();
+  let deletesFail = false;
   // Roots Graph refuses with 403, as after the membership service revokes access.
   const denied = new Set<string>();
   const graph: string[] = [];
@@ -336,6 +337,7 @@ export function teamProjectFixture() {
             `v${versions.get(`${root}:${path}`) ?? 1}`);
       if (saved && request.method !== "GET" && stale) return json(null, 412);
       if (saved && request.method === "DELETE") {
+        if (deletesFail) return json(null, 503);
         writes.push({ method: "DELETE", url: request.url, body: "" });
         contents.delete(`${root}:${path}`);
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
@@ -511,6 +513,9 @@ export function teamProjectFixture() {
     /** Archives a team, as an owner's `archive` on the membership service would. */
     archive: (teamId: string) => {
       states[teamId] = "archived";
+    },
+    setDeletesFail: (fail: boolean) => {
+      deletesFail = fail;
     },
     setTeamsDown: (down: boolean) => {
       teamsDown = down;

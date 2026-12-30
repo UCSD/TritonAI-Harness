@@ -574,7 +574,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
           Effect.catchIf(
             (error) => error.code === "not_found",
             () =>
-              removeOldFiles(sessionId, skill, null).pipe(
+              tidyFiles(sessionId, skill, null).pipe(
                 Effect.andThen(forget((entry) => entry.path === skill.path)),
                 Effect.asVoid,
               ),
@@ -630,7 +630,7 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
       waiting.delete(path);
       // Someone removed it from the team; sharing it again is the user's choice.
       if (pushed.kind === "gone") {
-        yield* removeOldFiles(sessionId, skill, null);
+        yield* tidyFiles(sessionId, skill, null);
         return yield* Effect.asVoid(forget((e) => e.path === path));
       }
       const digest = document.bundle?.digest;

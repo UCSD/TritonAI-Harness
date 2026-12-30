@@ -668,19 +668,28 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
       return { priorVersion: { path, version: toVersion(version), text } };
     }
     if (command.action === "delete-file") {
-      const item = yield* child(parentId, parts, false, false);
-      if (item.eTag !== command.etag) return yield* conflict();
-      yield* verifyCurrent;
-      // Its files go first: while the document is still listed, a removal that failed can be retried.
-      if (match?.[1] === "Skills") yield* tidySkillFiles(null);
-      const response = yield* send(
-        HttpClientRequest.delete(anchoredPath).pipe(
-          HttpClientRequest.setHeader("if-match", command.etag),
+      const skill = match?.[1] === "Skills";
+      const current = yield* child(parentId, parts, false, false).pipe(
+        Effect.map((item) => item.eTag),
+        // Deleting a skill again removes files an earlier try left behind.
+        Effect.catchIf(
+          (error) => skill && error.code === "not_found",
+          () => Effect.succeed(null),
         ),
       );
-      if (response.status === 409 || response.status === 412) return yield* conflict();
-      if (response.status !== 204 && response.status !== 404)
-        return yield* unavailable("The document could not be removed. Refresh before retrying.");
+      if (current !== null && current !== command.etag) return yield* conflict();
+      yield* verifyCurrent;
+      if (current !== null) {
+        const response = yield* send(
+          HttpClientRequest.delete(anchoredPath).pipe(
+            HttpClientRequest.setHeader("if-match", command.etag),
+          ),
+        );
+        if (response.status === 409 || response.status === 412) return yield* conflict();
+        if (response.status !== 204 && response.status !== 404)
+          return yield* unavailable("The document could not be removed. Refresh before retrying.");
+      }
+      if (skill) yield* tidySkillFiles(null);
       yield* verifyCurrent;
       return null;
     }

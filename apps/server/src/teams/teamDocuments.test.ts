@@ -510,10 +510,14 @@ describe("private team document transport", () => {
       );
 
       const remove = { action: "delete-file", teamId, path, etag: document!.etag } as const;
-      // Files that can't be removed keep the document listed, so removing it can be tried again.
-      f.refuseDelete(/\.json$/u);
+      // A document that stays keeps its files.
+      f.refuseDelete(/\.md$/u);
       expect(yield* code(remove)).toBe("unavailable");
       expect(names()).toHaveLength(2);
+      // Files that stay are reported, and removed by deleting again.
+      f.refuseDelete(/\.json$/u);
+      expect(yield* code(remove)).toBe("unavailable");
+      expect(names()).toEqual([`${skill.recordId}-${second}.json`]);
       f.refuseDelete(null);
       yield* f.execute(remove);
       expect(names()).toEqual([]);

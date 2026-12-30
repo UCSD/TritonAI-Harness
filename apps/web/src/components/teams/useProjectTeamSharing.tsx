@@ -1,9 +1,24 @@
-import type { EnvironmentId, ProjectId, TeamProjectSharing, ThreadId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isListedThreadLineage,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type TeamProjectSharing,
+  type ThreadId,
+} from "@t3tools/contracts";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { readEnvironmentSupportsTeamSharing } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { onUcsdAccountChanged } from "../../hooks/ucsdAccountEvents";
 
@@ -97,6 +112,37 @@ export function draftTeamSharingNotice(sharing: TeamProjectSharing, teamsEnabled
     action: null,
   };
 }
+
+type SharingLineage = Pick<EnvironmentThreadShell, "lineage" | "teamSharingOffAt">;
+
+/** Whether a side chat or subagent sits under a thread kept out, however deep; see teamSharingOf. */
+export function followsUnsharedThread(
+  thread: SharingLineage | null,
+  threadOf: (threadId: ThreadId) => SharingLineage | null,
+) {
+  const seen = new Set<ThreadId>();
+  for (let current = thread; current && !isListedThreadLineage(current.lineage);) {
+    const parentId = current.lineage.parentThreadId;
+    if (parentId === null || seen.has(parentId)) return false;
+    seen.add(parentId);
+    current = threadOf(parentId);
+    if (current?.teamSharingOffAt != null) return true;
+  }
+  return false;
+}
+const followsUnsharedThreadAtom = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key);
+  return Atom.make((get) => {
+    if (ref === null) return false;
+    const threadOf = (threadId: ThreadId) =>
+      get(
+        environmentThreadShells.quietThreadShellAtom(scopeThreadRef(ref.environmentId, threadId)),
+      );
+    return followsUnsharedThread(threadOf(ref.threadId), threadOf);
+  });
+});
+export const useFollowsUnsharedThread = (ref: ScopedThreadRef | null) =>
+  useAtomValue(followsUnsharedThreadAtom(ref === null ? "" : scopedThreadKey(ref)));
 
 /** What the composer says in a side chat or subagent of a thread kept out, which it follows. */
 export const parentNotSharedNotice = (sharing: TeamProjectSharing) => ({

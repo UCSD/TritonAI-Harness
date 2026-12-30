@@ -282,6 +282,11 @@ describe("Sharing your own skills with a team", () => {
       expect(bundles()).toHaveLength(1);
       f.contents.delete(`rootA:${path}`);
       save("Run lookup.py.", { "lookup.py": "print(3)" });
+      // Files that couldn't be removed with it are tried again.
+      f.setDeletesFail(true);
+      yield* pass;
+      expect(bundles()).toHaveLength(1);
+      f.setDeletesFail(false);
       yield* pass;
       expect(bundles()).toEqual([]);
     }),

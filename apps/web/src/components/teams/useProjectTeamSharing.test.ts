@@ -1,5 +1,10 @@
+import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { draftTeamSharingNotice, threadTeamSharingNotice } from "./useProjectTeamSharing";
+import {
+  draftTeamSharingNotice,
+  followsUnsharedThread,
+  threadTeamSharingNotice,
+} from "./useProjectTeamSharing";
 
 const sharing = {
   teamId: "11111111-2222-4333-8444-555555555555",
@@ -8,6 +13,40 @@ const sharing = {
   message: null,
   lastPublishedAt: null,
 };
+
+describe("followsUnsharedThread", () => {
+  const thread = (
+    parent: string | null,
+    kind: "fork" | "subagent" | "side" | null,
+    off = false,
+  ) => ({
+    lineage: {
+      rootThreadId: ThreadId.make("main"),
+      parentThreadId: parent === null ? null : ThreadId.make(parent),
+      relationshipToParent: kind === "subagent" ? ("subagent" as const) : kind && ("fork" as const),
+      ...(kind === "side" ? { sideChat: true } : {}),
+    },
+    teamSharingOffAt: off ? "2026-12-29T00:00:00.000Z" : null,
+  });
+  const follows = (threads: Record<string, ReturnType<typeof thread>>, id: string) =>
+    followsUnsharedThread(threads[id]!, (threadId) => threads[threadId] ?? null);
+
+  it("covers a task inside a side chat, but not a fork or the thread itself", () => {
+    const threads = {
+      main: thread(null, null, true),
+      side: thread("main", "side"),
+      task: thread("side", "subagent"),
+      fork: thread("main", "fork"),
+      forkTask: thread("fork", "subagent"),
+    };
+    expect(follows(threads, "side")).toBe(true);
+    expect(follows(threads, "task")).toBe(true);
+    expect(follows(threads, "main")).toBe(false);
+    expect(follows(threads, "fork")).toBe(false);
+    expect(follows(threads, "forkTask")).toBe(false);
+    expect(follows({ ...threads, main: thread(null, null) }, "task")).toBe(false);
+  });
+});
 
 describe("draftTeamSharingNotice", () => {
   it("says a new thread will be shared before its first message, unless Teams is off", () => {
