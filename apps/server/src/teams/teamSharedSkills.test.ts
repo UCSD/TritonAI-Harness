@@ -280,6 +280,11 @@ describe("Sharing your own skills with a team", () => {
 
       expect((yield* share({ replace: true })).state).toBe("current");
       expect(bundles()).toHaveLength(1);
+      // Sharing it again puts back files that went missing.
+      const [bundle] = bundles();
+      f.contents.delete(bundle!);
+      expect((yield* share()).state).toBe("current");
+      expect(bundles()).toEqual([bundle]);
       f.contents.delete(`rootA:${path}`);
       save("Run lookup.py.", { "lookup.py": "print(3)" });
       // Files that couldn't be removed with it are tried again.

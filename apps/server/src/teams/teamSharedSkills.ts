@@ -304,10 +304,11 @@ export const makeTeamSharedSkills = Effect.fn("teamSharedSkills.make")(function*
         );
     const checkThenSave = Effect.gen(function* () {
       const current = yield* readCopy(sessionId, skill);
-      if (current.text === text) return { kind: "saved", etag: current.etag } satisfies Pushed;
-      if (!replace && versionOf(current.text) !== skill.published)
+      const same = current.text === text;
+      if (!same && !replace && versionOf(current.text) !== skill.published)
         return { kind: "edited", change: current.lastChange ?? null } satisfies Pushed;
       yield* pushFiles(sessionId, skill, bundle);
+      if (same) return { kind: "saved", etag: current.etag } satisfies Pushed;
       return yield* save(current.etag);
     });
     const saved = (bundle === null ? save(skill.etag) : checkThenSave).pipe(

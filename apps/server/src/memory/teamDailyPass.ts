@@ -252,6 +252,13 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
         })),
         modelSelection: settings.textGenerationModelSelection,
       });
+      // Leaving a thread out means it had no real work; a key nobody asked for means the model
+      // mislabeled one, which would otherwise replace its summary with nothing.
+      if (result.threads.some((entry) => !keyed.some(({ key }) => key === entry.key)))
+        return yield* new TextGenerationError({
+          operation: "generateTeamDailyMemory",
+          detail: "The model answered about a thread it wasn't given.",
+        });
       for (const { key, thread } of keyed) {
         const summary = result.threads.find((entry) => entry.key === key);
         sections.set(

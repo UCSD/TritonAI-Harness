@@ -296,6 +296,7 @@ const makeHarness = (options: {
   readonly teamsEnabled?: boolean;
   readonly during?: (input: TeamDailyMemoryGenerationInput) => Effect.Effect<void>;
   readonly fail?: () => boolean;
+  readonly mislabel?: () => boolean;
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -313,7 +314,7 @@ const makeHarness = (options: {
         if (options.during) yield* options.during(input);
         return {
           threads: input.threads.map((thread) => ({
-            key: thread.key,
+            key: options.mislabel?.() ? `${thread.key}0` : thread.key,
             summary: thread.activity.replace(/\s+/gu, " "),
             items: [{ kind: "outcome" as const, text: "Finished." }],
           })),
@@ -1140,6 +1141,38 @@ it.layer(NodeServices.layer)("team daily memory", (it) => {
           "eventually shared",
         );
         assert.deepInclude(yield* pass.status(TEAM_A), { state: "sharing" });
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("keeps a published summary when the model mislabels its thread, then tries again", () =>
+    Effect.gen(function* () {
+      let mislabeled = false;
+      const harness = yield* makeHarness({ mislabel: () => mislabeled });
+      yield* Effect.gen(function* () {
+        yield* TestClock.setTime(new Date(2026, 9, 10, 14).getTime());
+        yield* seedWorld;
+        yield* say("t-a1", "first finding", at(10, 12));
+        const teams = fakeTeams();
+        teams.setWorkspaces([teams.workspace(TEAM_A, [["p-a1", at(1, 9)]])]);
+        const pass = yield* makePass(harness.baseDir);
+        yield* pass.attach(teams.source);
+        yield* pass.run;
+        const file = teams.file(TEAM_A, dayOf(10), yield* deviceIdOf(harness.baseDir));
+        assert.include(file!, "first finding");
+
+        mislabeled = true;
+        yield* TestClock.setTime(new Date(2026, 9, 10, 20).getTime());
+        yield* say("t-a1", "second finding", at(10, 19));
+        yield* pass.run;
+        const current = Effect.map(deviceIdOf(harness.baseDir), (device) =>
+          teams.file(TEAM_A, dayOf(10), device),
+        );
+        assert.strictEqual(yield* current, file);
+
+        mislabeled = false;
+        yield* pass.run;
+        assert.include((yield* current)!, "second finding");
       }).pipe(Effect.provide(harness.layer));
     }),
   );
