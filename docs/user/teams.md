@@ -9,8 +9,9 @@ changing this requires permission to edit its settings. Then choose **Open Teams
 or **Teams** in the sidebar and sign in with UC San Diego. The team storage
 service must be configured by your administrator.
 Turning Teams off pauses new Teams operations, background sharing, and team
-skills on that environment. Existing teams, invitations, and project links are
-kept, so you can turn it on again to continue.
+skills on that environment. Existing teams, invitations, project links, and the
+team skills you turned on, with their files, are kept, so you can turn it on
+again to continue.
 Teams is available in the web and desktop clients. Once Teams is set up, the
 command palette offers **Open Teams**, **Link project to a team** for the
 current project, and, in a project thread, the share and team skill actions
