@@ -1,6 +1,8 @@
 const MAX_SUMMARY_CHARS = 600;
 const MAX_ARGUMENT_LINES = 8;
 const MAX_VALUE_CHARS = 120;
+/** What a write tool that applies an earlier preview takes; it validates the summary against the plan. */
+const PREVIEWED_CHANGE_ARGUMENTS = new Set(["summary", "planId", "previewHash"]);
 const SECRET_ARGUMENT = /secret|password|passphrase|token|api[-_]?key|credential/iu;
 
 function oneLine(value: string): string {
@@ -35,14 +37,15 @@ function describeValue(value: unknown): string | undefined {
 
 /**
  * Describe actual tool arguments in bounded lines; redact secret-looking values before persistence.
- * A nonempty summary replaces arguments only when the write tool validates it exactly
- * against its planned change (see docs/integrations.md).
+ * A nonempty summary stands alone only for a call that applies an earlier preview. Elsewhere it is
+ * one argument among others, such as a calendar event's title, and must not hide the rest.
  */
 export function describeToolCallForApproval(toolName: string, args: unknown): string {
   if (typeof args !== "object" || args === null || Array.isArray(args)) return toolName;
   const record = args as Record<string, unknown>;
   const summary = typeof record.summary === "string" ? oneLine(record.summary) : "";
-  if (summary) return `${toolName}\n${bounded(summary, MAX_SUMMARY_CHARS)}`;
+  if (summary && Object.keys(record).every((name) => PREVIEWED_CHANGE_ARGUMENTS.has(name)))
+    return `${toolName}\n${bounded(summary, MAX_SUMMARY_CHARS)}`;
 
   const lines: string[] = [];
   let omitted = 0;
