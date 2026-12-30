@@ -35,6 +35,8 @@ import {
 } from "./teamDocuments.ts";
 import { lookupInvitee } from "./teamInvitee.ts";
 
+declare const __TRITONAI_BUILD_TEAMS_MICROSOFT_OAUTH__: string | undefined;
+
 const Guid = Schema.String.check(Schema.isPattern(/^[a-f0-9-]{36}$/iu));
 const OAuth = Schema.Struct({ clientId: Guid, tenantId: Guid });
 const decodeOAuth = Schema.decodeUnknownOption(Schema.fromJsonString(OAuth));
@@ -780,7 +782,11 @@ export const layer = Layer.effect(
   TeamStorageService,
   Effect.gen(function* () {
     const json = yield* Config.String("TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON").pipe(
-      Config.withDefault(""),
+      Config.withDefault(
+        typeof __TRITONAI_BUILD_TEAMS_MICROSOFT_OAUTH__ === "undefined"
+          ? ""
+          : __TRITONAI_BUILD_TEAMS_MICROSOFT_OAUTH__,
+      ),
     );
     const config = decodeOAuth(json);
     return yield* make(

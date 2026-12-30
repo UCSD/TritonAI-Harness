@@ -307,6 +307,10 @@ Required repository secrets (values are never committed):
   Set `NIGHTLY_APPLE_API_ISSUER` for team keys and leave it unset for individual keys.
   Both workflows run on `macos-26`, whose default Xcode 26+ `notarytool` supports individual keys.
 
+Nightly also needs the repository variable `TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON`, the public
+`{"tenantId","clientId"}` of the Teams member app. Without it the build still succeeds, but Teams
+says shared storage isn't set up.
+
 Mac signing uses a temporary runner keychain, removes signing inputs afterward, and verifies
 signatures, notarization, Gatekeeper, plugin payloads, and isolated packaged-app boot before
 upload. Windows nightlies require Azure OIDC authentication, signed artifacts, matching publisher,

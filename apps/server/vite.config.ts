@@ -212,6 +212,9 @@ export default mergeConfig(
         __TRITONAI_BUILD_PLUGIN_COMPOSITION__: JSON.stringify(managedPluginComposition),
         __TRITONAI_BUILD_PLUGIN_CONFIGURATION__: JSON.stringify(managedPluginConfiguration),
         __TRITONAI_BUILD_MICROSOFT_OAUTH__: JSON.stringify(microsoftOAuthConfiguration),
+        __TRITONAI_BUILD_TEAMS_MICROSOFT_OAUTH__: JSON.stringify(
+          repoEnv.TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON?.trim() ?? "",
+        ),
         __TRITONAI_BUILD_MANAGED_CONFIG__: JSON.stringify(managedHarnessConfig.config),
         __TRITONAI_BUILD_MANAGED_CONFIG_DIGEST__: JSON.stringify(managedHarnessConfig.digest),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
