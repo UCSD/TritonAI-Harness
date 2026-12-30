@@ -30,7 +30,7 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+import { FILE_PREVIEW_SCRIPT } from "@t3tools/shared/htmlRender";
 
 import * as ServerConfig from "./config.ts";
 
@@ -123,7 +123,7 @@ describe("workspace page preview responses", () => {
       const response = HttpServerResponse.toWeb(
         yield* assetFileResponse({ path: page, renderIntent: "file-preview" }, "bytes=0-1"),
       );
-      const expected = html + FILE_PREVIEW_SCROLL_SCRIPT;
+      const expected = html + FILE_PREVIEW_SCRIPT;
       expect(response.status).toBe(200);
       expect(response.headers.get("content-length")).toBe(
         String(new TextEncoder().encode(expected).byteLength),
@@ -547,6 +547,10 @@ it.layer(
         expect(response.headers["etag"]).toBeUndefined();
         expect(response.headers["last-modified"]).toBeUndefined();
       }
+      const guest = yield* request("/guest?share=1");
+      expect(guest.headers["content-security-policy"]).toBe(
+        "frame-ancestors 'none'; frame-src 'self'",
+      );
       const head = yield* request("/", {
         method: "HEAD",
         headers: { "if-none-match": previousEtag, "accept-encoding": "identity" },
@@ -936,7 +940,9 @@ describe("assetResponseHeaders", () => {
     for (const name of ["page.html", "page.HTM", "page.shtml"]) {
       expect(assetResponseHeaders(`/workspace/${name}`)).toMatchObject({
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+        "Content-Security-Policy": expect.stringMatching(
+          /; sandbox allow-scripts allow-forms allow-popups allow-downloads$/,
+        ),
       });
     }
     expect(assetResponseHeaders("/workspace/page.xhtml")).toMatchObject({
@@ -962,8 +968,42 @@ describe("assetResponseHeaders", () => {
       assetResponseHeaders("/attachments/upload.bin", { mimeType: "text/html" }),
     ).toMatchObject({
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
     });
+    const directives = new Map(
+      (
+        assetResponseHeaders("/attachments/upload.bin", { mimeType: "text/html" })[
+          "Content-Security-Policy"
+        ] ?? ""
+      )
+        .split("; ")
+        .map((directive) => {
+          const [name = "", ...sources] = directive.split(" ");
+          return [name, sources] as const;
+        }),
+    );
+    expect(directives.get("sandbox")).toEqual([
+      "allow-scripts",
+      "allow-forms",
+      "allow-popups",
+      "allow-downloads",
+    ]);
+    expect(directives.get("script-src")).toContain("'unsafe-inline'");
+    // Every library host works only if both policies name it.
+    const allowlist =
+      assetResponseHeaders("/workspace/page.html")["Connection-Allowlist"] ?? "missing";
+    expect(new Set(allowlist.match(/https:[^"]+/g))).toEqual(
+      new Set([...directives.values()].flat().filter((source) => source.startsWith("https:"))),
+    );
+    expect(allowlist).toMatch(/^\(response-origin ("https:[^"]+" ?)+\); redirects=allow$/);
+    // A page may run its own scripts, but nothing it requests or submits can name another host.
+    for (const name of ["default-src", "img-src", "media-src", "connect-src", "form-action"]) {
+      expect(
+        (directives.get(name) ?? ["missing"]).filter(
+          (source) => !["'none'", "'self'", "data:", "blob:"].includes(source),
+        ),
+        name,
+      ).toEqual([]);
+    }
   });
 
   it("downloads uploaded documents without executing their content", () => {

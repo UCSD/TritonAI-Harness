@@ -10,7 +10,7 @@ import {
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
 } from "@t3tools/shared/mcpApp";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+import { CONFINED_PAGE_PARAM, FILE_PREVIEW_SCRIPT } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
@@ -69,6 +69,12 @@ import {
   DESKTOP_RENDERER_ORIGINS,
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
+import {
+  CONFINED_PAGE_HTML,
+  CONFINED_PAGE_POLICY,
+  htmlPageResourcePolicy,
+  PAGE_CONNECTION_ALLOWLIST,
+} from "./htmlRender/pagePolicy.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -76,8 +82,7 @@ const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
 // Agent HTML can open without a click, so disallow blocking modals.
-const HTML_CONTENT_SECURITY_POLICY =
-  "sandbox allow-scripts allow-forms allow-popups allow-downloads";
+const HTML_SANDBOX_POLICY = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
 const XML_DOCUMENT_MIME_TYPE_PATTERN = /(?:\/xml(?:$|-)|\+xml$)/i;
 // Proxies may strip disposition; force document-capable downloads to octet-stream.
@@ -120,6 +125,8 @@ export function assetResponseHeaders(
     readonly download?: boolean;
     readonly fileName?: string;
     readonly mimeType?: string;
+    readonly folderUrl?: string;
+    readonly topLevel?: boolean;
   },
 ): Record<string, string> {
   const base = { "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" };
@@ -139,7 +146,10 @@ export function assetResponseHeaders(
     return {
       ...base,
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY,
+      "Content-Security-Policy": `${htmlPageResourcePolicy(options?.folderUrl)}; ${HTML_SANDBOX_POLICY}`,
+      // It would also block outside links on a page opened by itself, which can leave regardless.
+      ...(options?.topLevel ? {} : { "Connection-Allowlist": PAGE_CONNECTION_ALLOWLIST }),
+      Vary: "Sec-Fetch-Dest",
     };
   }
   return {
@@ -182,17 +192,30 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly mimeType?: string;
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
+    readonly folderUrl?: string;
+    readonly confined?: boolean;
+    readonly topLevel?: boolean;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
   method: "GET" | "HEAD" = "GET",
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
+  if (asset.confined && headers["Content-Type"] === "text/html; charset=utf-8") {
+    headers["Content-Security-Policy"] = `${CONFINED_PAGE_POLICY}; ${HTML_SANDBOX_POLICY}`;
+    // Only the page gets this. On its parent too, Chromium 152 to 156 kills the app's renderer
+    // when the page creates an RTCPeerConnection.
+    delete headers["Connection-Allowlist"];
+    return HttpServerResponse.text(CONFINED_PAGE_HTML, { headers });
+  }
   if (
     asset.renderIntent === "mcp-app" &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
+    // An MCP app's document already carries a policy naming the hosts its server declared.
+    headers["Content-Security-Policy"] = HTML_SANDBOX_POLICY;
+    delete headers["Connection-Allowlist"];
     const bytes = yield* readMcpAppHtml(asset.path);
     if (bytes === null) {
       return HttpServerResponse.text("MCP app is too large to preview.", { status: 413 });
@@ -218,7 +241,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const bytes = yield* readMcpAppHtml(asset.path);
     // A page too large to buffer is served as is, without scroll restoration.
     if (bytes !== null) {
-      const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
+      const script = new TextEncoder().encode(FILE_PREVIEW_SCRIPT);
       const body = new Uint8Array(bytes.byteLength + script.byteLength);
       body.set(bytes);
       body.set(script, bytes.byteLength);
@@ -575,6 +598,10 @@ export const layerAssetRoute = HttpRouter.add(
             : {}),
         ...(mimeType !== undefined ? { mimeType } : {}),
         ...("file" in asset && asset.file !== undefined ? { file: asset.file } : {}),
+        renderIntent: ("renderIntent" in asset ? asset.renderIntent : undefined) ?? "file-preview",
+        folderUrl: `${url.value.origin}${ASSET_ROUTE_PREFIX}/${suffix.slice(0, separatorIndex + 1)}`,
+        confined: url.value.searchParams.has(CONFINED_PAGE_PARAM),
+        topLevel: request.headers["sec-fetch-dest"] === "document",
       },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
@@ -695,6 +722,14 @@ const SPA_FRAME_HEADERS = {
   "Content-Security-Policy": "frame-ancestors 'none'",
   "X-Frame-Options": "DENY",
 };
+// A guest page frames only this server's pages, so its own policy can keep them from leaving.
+const spaFrameHeaders = (pathname: string) =>
+  pathname === "/guest"
+    ? {
+        ...SPA_FRAME_HEADERS,
+        "Content-Security-Policy": "frame-ancestors 'none'; frame-src 'self'",
+      }
+    : SPA_FRAME_HEADERS;
 
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
   function* (immutableBuildAssets: ReadonlySet<string>) {
@@ -796,7 +831,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     };
     const headers: Record<string, string> = {
       "Cache-Control": cacheControl,
-      ...(isHtml ? SPA_FRAME_HEADERS : {}),
+      ...(isHtml ? spaFrameHeaders(url.value.pathname) : {}),
       ...validators(fileInfo),
     };
     const etag = headers.ETag;
@@ -833,7 +868,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.uint8Array(bytes, {
         headers: {
           "Cache-Control": cacheControl,
-          ...(isHtml ? SPA_FRAME_HEADERS : {}),
+          ...(isHtml ? spaFrameHeaders(url.value.pathname) : {}),
           ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
         },
         contentType,

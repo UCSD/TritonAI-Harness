@@ -139,42 +139,65 @@ describe("readHtmlRenderLinkRequest", () => {
 });
 
 describe("readHtmlRenderImageRequest", () => {
-  it("accepts http(s) and inline image URLs in an open-image notification", () => {
+  const pageUrl = "https://example.com/api/assets/token/page.html";
+
+  it("accepts inline images and the page's own server's in an open-image notification", () => {
     const image = (params: unknown) => ({
       jsonrpc: "2.0",
       method: "t3/notifications/open-image",
       params,
     });
     expect(
-      readHtmlRenderImageRequest(image({ src: "data:image/png;base64,AA", name: " Chart " })),
+      readHtmlRenderImageRequest(
+        image({ src: "data:image/png;base64,AA", name: " Chart " }),
+        pageUrl,
+      ),
     ).toEqual({ images: [{ src: "data:image/png;base64,AA", name: "Chart" }], index: 0 });
-    expect(readHtmlRenderImageRequest(image({ src: "https://example.com/a.png" }))).toEqual({
+    expect(
+      readHtmlRenderImageRequest(image({ src: "https://example.com/a.png" }), pageUrl),
+    ).toEqual({
       images: [{ src: "https://example.com/a.png", name: "Image" }],
       index: 0,
     });
     const boundaryImage = readHtmlRenderImageRequest(
       image({ src: "https://example.com/a.png", name: "a".repeat(199) + "😀" }),
+      pageUrl,
     );
     expect(boundaryImage?.images[0]?.name.isWellFormed()).toBe(true);
     expect(boundaryImage?.images[0]?.name).toBe("a".repeat(199));
-    expect(readHtmlRenderImageRequest(image({ src: "javascript:alert(1)" }))).toBeUndefined();
-    expect(readHtmlRenderImageRequest(image({ src: "data:text/html,<p>" }))).toBeUndefined();
-    expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();
+    for (const src of [
+      "javascript:alert(1)",
+      "data:text/html,<p>",
+      "blob:null/1",
+      "https://collector.example/a.png?d=secret",
+      "https://example.com.collector.example/a.png",
+      "http://example.com/a.png",
+    ]) {
+      expect(readHtmlRenderImageRequest(image({ src }), pageUrl), src).toBeUndefined();
+    }
   });
 
   it("keeps the page's other images, dropping unsafe ones, around the clicked image", () => {
     const b = { src: "https://example.com/b.png", name: "B" };
     const params = {
       ...b,
-      images: [{ src: "https://example.com/a.png", name: "A" }, { src: "blob:null/1" }, b, null],
+      images: [
+        { src: "https://example.com/a.png", name: "A" },
+        { src: "https://collector.example/x.png" },
+        b,
+        null,
+      ],
       index: 2,
     };
     const request = (overrides: object) =>
-      readHtmlRenderImageRequest({
-        jsonrpc: "2.0",
-        method: "t3/notifications/open-image",
-        params: { ...params, ...overrides },
-      });
+      readHtmlRenderImageRequest(
+        {
+          jsonrpc: "2.0",
+          method: "t3/notifications/open-image",
+          params: { ...params, ...overrides },
+        },
+        pageUrl,
+      );
     expect(request({})).toEqual({
       images: [{ src: "https://example.com/a.png", name: "A" }, b],
       index: 1,
