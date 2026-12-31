@@ -46,10 +46,18 @@ export function ThreadTeamSharingIcon({
   return <Icon role="img" aria-label={sharing.label} className={className} />;
 }
 
+/** The team every project in a folder is linked to, or null when any of them isn't. */
+export function folderTeamProject(
+  links: readonly (TeamProjectLink | undefined)[],
+): TeamProjectLink | null {
+  const [first] = links;
+  return first && links.every((link) => link?.teamId === first.teamId) ? first : null;
+}
+
 /** Marks a project folder as a team's. */
-export function TeamProjectBadge({ links }: { links: readonly TeamProjectLink[] }) {
-  if (links.length === 0) return null;
-  const label = `Linked to ${[...new Set(links.map((link) => link.teamName))].join(", ")}`;
+export function TeamProjectBadge({ link }: { link: TeamProjectLink | null }) {
+  if (link === null) return null;
+  const label = `Linked to ${link.teamName}`;
   return (
     <SharedTooltipTrigger
       render={

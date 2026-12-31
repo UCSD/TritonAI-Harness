@@ -1,12 +1,16 @@
 import { act, render as renderComponent, type Screen } from "../../../test/render";
 import { useState } from "react";
-import { EnvironmentId, type TeamProjectCommand } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type TeamProjectCommand } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ calls: [] as TeamProjectCommand[] }));
+const mocks = vi.hoisted(() => ({
+  calls: [] as TeamProjectCommand[],
+  held: null as Promise<void> | null,
+}));
 vi.mock("../../state/use-atom-command", () => {
   const request = async ({ input }: { input: TeamProjectCommand }) => {
     mocks.calls.push(input);
+    await mocks.held;
     return {
       _tag: "Success",
       value: {
@@ -42,6 +46,7 @@ async function mount(ui: import("react").ReactNode) {
 function setup() {
   view = null;
   mocks.calls = [];
+  mocks.held = null;
 }
 
 /** A parent that refreshes its own state whenever links are reported, as the Teams page does. */
@@ -126,4 +131,26 @@ it("requires a fresh acknowledgement when the selected project changes", async (
   });
   expect(acknowledgement.checked).toBe(false);
   expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+});
+
+it("tells the sidebar about a link that finished after its view closed", async () => {
+  setup();
+  using stack = new DisposableStack();
+  const changed = vi.fn();
+  window.addEventListener("t3code:team-projects-changed", changed);
+  stack.defer(() => window.removeEventListener("t3code:team-projects-changed", changed));
+  const linkProject = { action: "bind", teamId: "team", projectId: ProjectId.make("p-2") } as const;
+  function Linker() {
+    const { apply } = useTeamProjectLinks(EnvironmentId.make("env"), "team");
+    return <button onClick={() => void apply(linkProject)}>Link</button>;
+  }
+  const screen = await mount(<Linker />);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  mocks.held = promise;
+  await act(async () => container.querySelector("button")!.click());
+  expect(mocks.calls.at(-1)).toEqual(linkProject);
+  await screen.unmount();
+  expect(changed).not.toHaveBeenCalled();
+  resolve();
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
 });

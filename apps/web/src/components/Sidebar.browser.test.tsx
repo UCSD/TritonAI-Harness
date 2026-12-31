@@ -289,60 +289,78 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
 }
 
 describe("sidebar team projects", () => {
+  async function renderTeamProjects(
+    stack: DisposableStack,
+    settings: Partial<typeof DEFAULT_CLIENT_SETTINGS>,
+    projects: readonly Project[],
+    linkedProject: Project,
+    threads: ReturnType<typeof threadShell>[],
+  ) {
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...settings });
+    vi.mocked(useTeamProjects).mockReturnValue(
+      new Map([
+        [
+          `${linkedProject.environmentId}:${linkedProject.id}`,
+          {
+            projectId: linkedProject.id,
+            projectTitle: linkedProject.title,
+            teamId: "11111111-2222-4333-8444-555555555555",
+            teamName: "Finance",
+            linkedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useTeamProjects).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([...projects]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const marks = async (title: string) => {
+      const row = screen.getByRole("button", { name: title, exact: false });
+      await expect.element(row).toBeInTheDocument();
+      const icons = [...row.element().querySelectorAll('svg[aria-label*="Finance"]')];
+      return {
+        icons: icons.map((icon) => icon.getAttribute("aria-label")),
+        name: row.element().getAttribute("aria-label"),
+      };
+    };
+    return { screen, marks };
+  }
+
   it.each([true, false])(
     "marks a team project once and each thread kept out of it, project folders=%s",
     async (folders) => {
       using stack = new DisposableStack();
-      const previousSettings = getClientSettings();
-      stack.defer(() => __setClientSettingsForTests(previousSettings));
-      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: folders });
       const reports = project("reports");
       const personal = project("personal");
-      vi.mocked(useTeamProjects).mockReturnValue(
-        new Map([
-          [
-            `${reports.environmentId}:${reports.id}`,
-            {
-              projectId: reports.id,
-              projectTitle: reports.title,
-              teamId: "11111111-2222-4333-8444-555555555555",
-              teamName: "Finance",
-              linkedAt: "2026-01-01T00:00:00.000Z",
-            },
-          ],
-        ]),
+      const { screen, marks } = await renderTeamProjects(
+        stack,
+        { boringSidebarEnabled: folders },
+        [reports, personal],
+        reports,
+        [
+          threadShell(reports.id, 0),
+          { ...threadShell(reports.id, 1), teamSharingOffAt: "2026-01-02T00:00:00.000Z" },
+          threadShell(personal.id, 2),
+        ],
       );
-      stack.defer(() => vi.mocked(useTeamProjects).mockRestore());
-      vi.mocked(useProjects).mockReturnValue([reports, personal]);
-      vi.mocked(useQuietThreadShells).mockReturnValue([
-        threadShell(reports.id, 0),
-        { ...threadShell(reports.id, 1), teamSharingOffAt: "2026-01-02T00:00:00.000Z" },
-        threadShell(personal.id, 2),
-      ]);
-      vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-      vi.mocked(useHandleNewThread).mockReturnValue({
-        activeDraftThread: null,
-        activeThread: null,
-        defaultProjectRef: null,
-        defaultProjectFallbackReady: true,
-        handleNewThread: vi.fn(),
-        routeDraftId: null,
-        routeThreadRef: null,
-      });
-      await using screen = await render(
-        <SidebarProvider>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarProvider>,
-      );
-      const marks = async (title: string) => {
-        const row = screen.getByRole("button", { name: title, exact: false });
-        await expect.element(row).toBeInTheDocument();
-        const icons = [...row.element().querySelectorAll('svg[aria-label*="Finance"]')];
-        return {
-          icons: icons.map((icon) => icon.getAttribute("aria-label")),
-          name: row.element().getAttribute("aria-label"),
-        };
-      };
+      await using _screen = screen;
       // The row's own name replaces its contents for screen readers, so it says it too.
       expect(await marks("Thread 0")).toEqual({
         icons: folders ? [] : ["Shares with Finance"],
@@ -358,6 +376,37 @@ describe("sidebar team projects", () => {
       );
     },
   );
+
+  it("marks the shared threads instead when a folder also holds an unlinked project", async () => {
+    using stack = new DisposableStack();
+    const clone = (id: string) => ({
+      ...project(id),
+      repositoryIdentity: {
+        canonicalKey: "example.com/acme/reports",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "https://example.com/acme/reports.git",
+        },
+      },
+    });
+    const linked = clone("linked");
+    const unlinked = clone("unlinked");
+    const { screen, marks } = await renderTeamProjects(
+      stack,
+      { boringSidebarEnabled: true, sidebarProjectGroupingMode: "repository" },
+      [linked, unlinked],
+      linked,
+      [threadShell(linked.id, 0), threadShell(unlinked.id, 1)],
+    );
+    await using _screen = screen;
+    expect((await marks("Thread 0")).icons).toEqual(["Shares with Finance"]);
+    expect((await marks("Thread 1")).icons).toEqual([]);
+    expect(screen.getByRole("img", { name: "Linked to Finance" }).elements()).toHaveLength(0);
+    expect(
+      screen.container.querySelectorAll('[data-testid="sidebar-project-folder"]'),
+    ).toHaveLength(1);
+  });
 });
 
 describe("sidebar render isolation", () => {

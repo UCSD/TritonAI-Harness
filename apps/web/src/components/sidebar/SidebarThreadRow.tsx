@@ -659,6 +659,8 @@ type SidebarThreadRowProps = {
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
   teamProject: TeamProjectLink | null;
+  /** Its folder shows the team, so a shared row needn't. */
+  folderMarksTeam: boolean;
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
@@ -1320,9 +1322,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     )
   ) : null;
 
-  // A folder already says its threads are a team's, so only cards repeat it; others mark exceptions.
+  // Under a folder that names the team, and in the compact shelves, rows mark only the exceptions.
   const teamSharingIcon =
-    teamSharing && (variant === "card" || !teamSharing.shared) ? (
+    teamSharing && !(teamSharing.shared && (props.folderMarksTeam || variant === "slim")) ? (
       <ThreadTeamSharingIcon sharing={teamSharing} className="size-3.5 shrink-0 text-icon-muted" />
     ) : null;
   const diff = latestRunDiff(thread);

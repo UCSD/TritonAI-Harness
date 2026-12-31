@@ -182,7 +182,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
-import { TeamProjectBadge } from "./teams/TeamSharingMark";
+import { folderTeamProject, TeamProjectBadge } from "./teams/TeamSharingMark";
 import { useTeamProjects } from "./teams/useTeamProjects";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
@@ -3857,6 +3857,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The project of the folder this row sorts and sits in, when folders are on.
                       folderProjectKey?: string,
+                      folderMarksTeam = false,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3946,6 +3947,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             teamProjectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
                             null
                           }
+                          folderMarksTeam={folderMarksTeam}
                           projectDisplayName={
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,
@@ -4068,6 +4070,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     {projectFolders.map((folder) => {
                                       const folderScope = sidebarFolderId(folder.group.projectKey);
                                       const threadKeys = folder.threads.map(threadShellKey);
+                                      const folderTeam = folderTeamProject(
+                                        folder.group.memberProjects.map((member) =>
+                                          teamProjectByKey.get(
+                                            `${member.environmentId}:${member.id}`,
+                                          ),
+                                        ),
+                                      );
                                       return (
                                         <SortableSidebarFolder
                                           key={folderScope}
@@ -4085,14 +4094,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                                 canReorder={optimisticDrop === null}
                                                 badge={
                                                   <>
-                                                    <TeamProjectBadge
-                                                      links={folder.group.memberProjects.flatMap(
-                                                        (member) =>
-                                                          teamProjectByKey.get(
-                                                            `${member.environmentId}:${member.id}`,
-                                                          ) ?? [],
-                                                      )}
-                                                    />
+                                                    <TeamProjectBadge link={folderTeam} />
                                                     {showProjectEnvironments ? (
                                                       <ProjectEnvironmentBadge
                                                         group={folder.group}
@@ -4125,6 +4127,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                                         thread,
                                                         "active",
                                                         folder.group.projectKey,
+                                                        folderTeam !== null,
                                                       ),
                                                     )}
                                                   </SidebarMotionList>

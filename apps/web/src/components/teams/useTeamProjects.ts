@@ -40,8 +40,10 @@ export function useTeamProjects(
   const known = useRef(links);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read each environment's team projects from its server, and again when they change.
   useEffect(() => {
-    if (enabledKey === "") return;
-    const environmentIds = enabledKey.split("\n") as EnvironmentId[];
+    const environmentIds = (enabledKey === "" ? [] : enabledKey.split("\n")) as EnvironmentId[];
+    // While Teams is off an account change goes unheard, so nothing is kept for later.
+    const kept = new Map([...known.current].filter(([id]) => environmentIds.includes(id)));
+    if (kept.size < known.current.size) setLinks((known.current = kept));
     const latest = new Map<EnvironmentId, number>();
     let current = true;
     const store = (environmentId: EnvironmentId, next: readonly TeamProjectLink[]) => {

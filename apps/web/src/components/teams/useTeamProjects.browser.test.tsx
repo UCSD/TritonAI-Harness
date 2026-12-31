@@ -115,3 +115,16 @@ it("asks again only when a composer hears something else about a project", async
   await heard(laptop, "Finance", true);
   expect(mocks.requests).toHaveLength(3);
 });
+
+it("keeps no teams from before Teams was turned off, when the account may have changed", async () => {
+  setup("laptop");
+  await using screen = await render(<Projects />, { router: false });
+  await answer(0, linked("Finance"));
+  mocks.enabled = [];
+  await screen.rerender(<Projects />);
+  await act(async () => emitUcsdAccountChanged(laptop));
+  mocks.enabled = ["laptop"];
+  await screen.rerender(<Projects />);
+  await answer(1, failed("unavailable"));
+  expect(screen.container.textContent).toBe("");
+});

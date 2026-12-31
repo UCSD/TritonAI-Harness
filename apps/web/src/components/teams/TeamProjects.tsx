@@ -56,6 +56,9 @@ export function useTeamProjectRequest(environmentId: EnvironmentId) {
       return request({ environmentId, input })
         .then((response) => {
           if (response._tag !== "Success") throw squashAtomCommandFailure(response);
+          // The sidebar outlives this view, so it hears of a change even after the view is gone.
+          if (input.action === "bind" || input.action === "unbind")
+            notifyTeamProjectsChanged({ environmentId });
           return generation.current === requestId ? response.value : null;
         })
         .catch((cause: unknown) => {
@@ -99,7 +102,6 @@ export function useTeamProjectLinks(
     // Linked, however it was: a later "make" is a new project, never one unlinked since.
     if (result.projects.some((link) => link.projectId === made.current)) made.current = null;
     onLinksChange?.(result.projects.length > 0);
-    if (command.action !== "list") notifyTeamProjectsChanged({ environmentId });
     return true;
   });
   // The project gets a new, empty folder, so linking it shares nothing already on this computer.
