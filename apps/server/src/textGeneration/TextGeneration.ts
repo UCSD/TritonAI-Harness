@@ -23,6 +23,8 @@ import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
+  TeamDailyMemoryGenerationInput,
+  TeamDailyMemoryGenerationResult,
   DailyMemoryGenerationInput,
   DailyMemoryGenerationResult,
   IdeasGenerationInput,
@@ -53,6 +55,7 @@ type TextGenerationOp =
   | "generateThreadTitle"
   | "generateReviewGuide"
   | "generateDailyMemory"
+  | "generateTeamDailyMemory"
   | "generateIdeas"
   | "generateHelp"
   | "generateTranscriptionPostProcessing";
@@ -272,6 +275,21 @@ export const make = Effect.gen(function* () {
                   operation: "generateDailyMemory",
                   detail:
                     "Daily memory needs a Codex text generation model. Choose one under Settings, Text generation.",
+                }),
+              ),
+        ),
+      ),
+    ),
+    generateTeamDailyMemory: Effect.fn("TextGeneration.generateTeamDailyMemory")((input) =>
+      resolveInstance(registry, "generateTeamDailyMemory", input.modelSelection.instanceId).pipe(
+        Effect.flatMap((textGeneration) =>
+          textGeneration.generateTeamDailyMemory
+            ? textGeneration.generateTeamDailyMemory(input)
+            : Effect.fail(
+                new TextGenerationError({
+                  operation: "generateTeamDailyMemory",
+                  detail:
+                    "Team memory needs a Codex text generation model. Choose one under Settings, Text generation.",
                 }),
               ),
         ),

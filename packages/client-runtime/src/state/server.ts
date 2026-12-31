@@ -1,3 +1,9 @@
+export {
+  createTeamsControllerCache,
+  mergeTeamStorageResult,
+  pendingTeamInvitationCount,
+  type TeamsController,
+} from "./teams.ts";
 import {
   errorI18nMessage,
   type MarkedText,
@@ -25,7 +31,11 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
-export { accountCommandValue, createAccountLoginController } from "./accountLogin.ts";
+export {
+  accountCommandValue,
+  createAccountLoginController,
+  type AccountLoginState,
+} from "./accountLogin.ts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -1630,6 +1640,18 @@ export function createServerEnvironmentAtoms<R, E>(
     removeProviderInstallation: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:install-remove",
       tag: WS_METHODS.providerInstallRemove,
+    }),
+    teamStorage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:team-storage",
+      tag: WS_METHODS.serverTeamStorage,
+    }),
+    teams: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:teams",
+      tag: WS_METHODS.serverTeams,
+    }),
+    teamProjects: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:team-projects",
+      tag: WS_METHODS.serverTeamProjects,
     }),
     getAccountStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:account-status",

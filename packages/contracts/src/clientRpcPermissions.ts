@@ -23,6 +23,12 @@ import { WS_METHODS } from "./rpc.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.credentialsManage]: AuthProvidersManageScope,
   [WS_METHODS.credentialsReview]: AuthProvidersManageScope,
+  [WS_METHODS.serverTeamStorage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverTeams]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverTeamProjects]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverStartAccountLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverPollAccountLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverSignOutAccount]: AuthProvidersManageScope,
   [WS_METHODS.helpGetContext]: AuthDiagnosticsReadScope,
   [WS_METHODS.helpAsk]: AuthOrchestrationOperateScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,

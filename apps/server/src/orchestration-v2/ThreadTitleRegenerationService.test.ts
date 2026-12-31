@@ -1,3 +1,4 @@
+import * as TeamMessageGate from "../teams/TeamMessageGate.ts";
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -12,6 +13,7 @@ import {
   ProviderThreadId,
   RunId,
   TextGenerationError,
+  TeamsError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -54,6 +56,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly teamGate?: Layer.Layer<TeamMessageGate.TeamMessageGate>;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -99,6 +102,7 @@ function makeHarness(
       ),
   });
   const layerTitleRegeneration = ThreadTitleRegeneration.layer.pipe(
+    Layer.provide(options.teamGate ?? TeamMessageGate.layerMemory()),
     Layer.provide(
       Layer.mergeAll(
         layerThreadManagement,
@@ -335,6 +339,65 @@ describe("formatThreadTitleContext", () => {
 });
 
 describe("ThreadTitleRegenerationService", () => {
+  it.effect("keeps refused queued team text out of the title model", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        teamGate: Layer.mock(TeamMessageGate.TeamMessageGate)({
+          verifyBeforeSend: () =>
+            Effect.fail(new TeamsError({ code: "forbidden", message: "Membership removed" })),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "team-title-create",
+          thread: "team-title",
+        });
+        yield* dispatchUserMessage({
+          command: "team-title-message",
+          threadId,
+          text: "Private team content",
+        });
+        const requestId = yield* armRegeneration({ command: "team-title-request", threadId });
+        yield* service.execute({ threadId, requestId, kind: { type: "regenerate" } });
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.title, "Seed title");
+        assert.isNotOk(projection.thread.titleRegeneration);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("titles a fork without the inherited team text its sender lost", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        teamGate: Layer.mock(TeamMessageGate.TeamMessageGate)({
+          verifyBeforeSend: ({ text }) =>
+            text.startsWith("Move session storage")
+              ? Effect.fail(new TeamsError({ code: "forbidden", message: "Membership removed" }))
+              : Effect.void,
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const { forkThreadId } = yield* forkSeededSource("thread:title:team-fork");
+        const requestId = yield* armRegeneration({
+          command: "thread:title:team-fork:request",
+          threadId: forkThreadId,
+        });
+        yield* service.execute({
+          threadId: forkThreadId,
+          requestId,
+          kind: { type: "regenerate" },
+        });
+        const history = harness.generateThreadTitle.mock.calls[0]?.[0]?.forkSource?.history;
+        assert.include(history, "Sessions now persist in the Postgres sessions table.");
+        assert.notInclude(history, "Move session storage");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("keeps a title set before the first message unless it is a placeholder", () =>
     Effect.gen(function* () {
       const seed = "work on this and pr to dev";

@@ -84,6 +84,8 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as TeamMessageGate from "../teams/TeamMessageGate.ts";
+import * as TeamContextHandoff from "../teams/teamContextHandoff.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -351,6 +353,7 @@ export const layer: Layer.Layer<
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
   | ThreadWorktreeRestore
+  | TeamMessageGate.TeamMessageGate
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -367,6 +370,8 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const teamMessageGate = yield* TeamMessageGate.TeamMessageGate;
+    const filterTeamContext = yield* TeamContextHandoff.makeFilter;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -771,6 +776,11 @@ export const layer: Layer.Layer<
           });
         },
       );
+      yield* teamMessageGate.verifyBeforeSend({
+        messageId: providerMessage.id,
+        threadId: input.threadId,
+        text: providerMessage.text,
+      });
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -2289,7 +2299,7 @@ export const layer: Layer.Layer<
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const delivery = yield* deliverContextHandoffs({
-            handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
+            handoffs: yield* filterTeamContext([...effectiveHandoffs, ...retryHandoff.handoffs]),
             deferInline: compact || slashCommand,
             providerThread: runningProviderThread,
             budget,
@@ -2341,6 +2351,11 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
+          yield* teamMessageGate.verifyBeforeSend({
+            messageId: providerMessage.id,
+            threadId: input.threadId,
+            text: providerMessage.text,
+          });
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -2424,9 +2439,9 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      // Even an ordinary queued turn rechecks access at the provider boundary: session
+      // preparation and context handoffs may have waited after the initial queue check.
+      const deliverySession = makeDeliverySession(session, startWithHandoffs);
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

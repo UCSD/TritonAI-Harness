@@ -4,6 +4,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
+  buildTeamActionItems,
   newThreadNoProjectIndex,
   buildNestedSearchItems,
   resolveCommandPaletteProject,
@@ -15,6 +16,7 @@ import {
   resolveAddProjectEntry,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
+  type CommandPaletteActionItem,
   type CommandPaletteUiState,
 } from "./CommandPalette.logic";
 
@@ -60,6 +62,67 @@ describe("linked pull request thread navigation", () => {
   });
 });
 
+describe("buildTeamActionItems", () => {
+  const build = (
+    input: Pick<Parameters<typeof buildTeamActionItems>[0], "teamsConfigured" | "project">,
+  ) => buildTeamActionItems({ ...input, icon: () => null, run: async () => {} });
+  const titles = (items: ReadonlyArray<CommandPaletteActionItem>) =>
+    items.map((item) => item.title);
+  const project = (thread: { selectedText: string } | null, teamsConfigured = true) => ({
+    title: "Harness",
+    teamsConfigured,
+    thread,
+  });
+
+  it("offers nothing until Teams is configured", () => {
+    expect(
+      build({ teamsConfigured: false, project: project({ selectedText: "" }, false) }),
+    ).toEqual([]);
+  });
+
+  it("offers project and thread actions only where the project's environment has Teams", () => {
+    expect(titles(build({ teamsConfigured: true, project: null }))).toEqual(["Open Teams"]);
+    expect(titles(build({ teamsConfigured: true, project: project(null, false) }))).toEqual([
+      "Open Teams",
+    ]);
+    expect(titles(build({ teamsConfigured: false, project: project(null) }))).toEqual([
+      "Link project to a team",
+    ]);
+  });
+
+  it("adds the thread's team dialogs only for an active thread in the project", () => {
+    expect(titles(build({ teamsConfigured: true, project: project(null) }))).toEqual([
+      "Open Teams",
+      "Link project to a team",
+    ]);
+    expect(
+      titles(build({ teamsConfigured: true, project: project({ selectedText: " " }) })),
+    ).toEqual([
+      "Open Teams",
+      "Link project to a team",
+      "Share text to a team",
+      "Use a team skill in message",
+    ]);
+    expect(
+      titles(build({ teamsConfigured: true, project: project({ selectedText: "A reply" }) })),
+    ).toContain("Share selection to a team");
+  });
+
+  it("is reachable by searching for teams", () => {
+    const items = build({ teamsConfigured: true, project: project({ selectedText: "" }) });
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [{ value: "actions", label: "Actions", items }],
+      query: ">team memory",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [],
+    });
+    // Searching for team memory finds sharing; no action adds team memory to a message.
+    expect(groups.flatMap((group) => group.items.map((item) => item.title))).toEqual([
+      "Share text to a team",
+    ]);
+  });
+});
 describe("reduceCommandPaletteUiState", () => {
   it("opens PR search from another overlay and replaces an earlier search", () => {
     const first = reduceCommandPaletteUiState(

@@ -84,16 +84,20 @@ import {
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
+  ScrollTextIcon,
   SettingsIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  ShareIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  UsersIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { captureAssistantTextSelection } from "~/lib/assistantTextSelection";
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -212,6 +216,7 @@ import {
   browseInputEndPaddingClass,
   buildBrowseGroups,
   buildRootGroups,
+  buildTeamActionItems,
   buildLinkedThreadActionItems,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
@@ -231,6 +236,7 @@ import {
   HELP_COMMAND_PALETTE_ACTION,
   ITEM_ICON_CLASS,
   RECENT_THREAD_LIMIT,
+  type TeamPaletteAction,
   createCommandPaletteSearchState,
   type CommandPaletteGroup,
   resolveAddProjectEntry,
@@ -274,6 +280,8 @@ import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
+import { openThreadTeamDialog } from "./teams/threadTeamDialogBus";
+import { useTeamsConfigured } from "./teams/useTeamsConfigured";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -439,6 +447,13 @@ function CommandPaletteDialog(props: {
     </CommandDialogPopup>
   );
 }
+
+const TEAM_ACTION_ICONS: Record<TeamPaletteAction, ReactNode> = {
+  open: <UsersIcon className={ITEM_ICON_CLASS} />,
+  "link-project": <LinkIcon className={ITEM_ICON_CLASS} />,
+  share: <ShareIcon className={ITEM_ICON_CLASS} />,
+  skill: <ScrollTextIcon className={ITEM_ICON_CLASS} />,
+};
 
 function OpenCommandPaletteDialog(props: {
   readonly openIntent: CommandPaletteOpenIntent | null;
@@ -782,6 +797,18 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
+  const teamsConfigured = useTeamsConfigured(primaryEnvironmentId);
+  const currentProjectTeamsConfigured = useTeamsConfigured(currentProjectEnvironmentId);
+  // The palette takes focus once it opens, so read a selected reply before it does.
+  const [selectedReplyText] = useState(() => {
+    for (const viewport of document.querySelectorAll<HTMLElement>(
+      "[data-assistant-citation-viewport]",
+    )) {
+      const captured = captureAssistantTextSelection(viewport, window.getSelection());
+      if (captured) return captured.selector.text;
+    }
+    return "";
+  });
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -1757,6 +1784,43 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push(
+    ...buildTeamActionItems({
+      teamsConfigured,
+      project: currentProject
+        ? {
+            title: currentProject.title,
+            teamsConfigured: currentProjectTeamsConfigured,
+            thread: activeThread ? { selectedText: selectedReplyText } : null,
+          }
+        : null,
+      icon: (action) => TEAM_ACTION_ICONS[action],
+      run: async (action) => {
+        if (action === "open") {
+          await navigate({ to: "/teams" });
+          return;
+        }
+        if (action === "link-project") {
+          if (currentProject)
+            await navigate({
+              to: "/teams",
+              search: {
+                environmentId: currentProject.environmentId,
+                projectId: currentProject.id,
+              },
+            });
+          return;
+        }
+        if (!activeThread) return;
+        openThreadTeamDialog(
+          action === "share"
+            ? { kind: "share", threadId: activeThread.id, text: selectedReplyText }
+            : { kind: action, threadId: activeThread.id },
+        );
+      },
+    }),
+  );
 
   actionItems.push({
     kind: "action",

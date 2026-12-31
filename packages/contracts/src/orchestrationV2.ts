@@ -1,3 +1,4 @@
+import { MAX_TEAM_MESSAGE_REFERENCES } from "./teams.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
@@ -580,6 +581,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  teamSharingOffAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  teamSharingResumedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
@@ -1570,6 +1573,9 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   nodeId: Schema.NullOr(NodeId),
   role: Schema.Literals(["user", "assistant", "system"]),
   text: Schema.String,
+  teamReferences: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(MAX_TEAM_MESSAGE_REFERENCES)),
+  ),
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
   streaming: Schema.Boolean,
@@ -1962,6 +1968,9 @@ export const OrchestrationV2TurnItem = Schema.Union([
     text: Schema.String,
     /** Same as the text of message `messageId`. */
     textOmitted: DedupedBodyMarker,
+    teamReferences: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(MAX_TEAM_MESSAGE_REFERENCES)),
+    ),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -2518,6 +2527,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  teamSharingOffAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  teamSharingResumedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
@@ -2691,6 +2702,8 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  teamSharingOffAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  teamSharingResumedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtcFromString).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2869,6 +2882,9 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    teamReferences: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(MAX_TEAM_MESSAGE_REFERENCES)),
+    ),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -3158,6 +3174,8 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  teamSharingOffAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  teamSharingResumedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   titleRegeneration: Schema.optional(
     Schema.NullOr(
@@ -3400,6 +3418,11 @@ export const OrchestrationV2Command = Schema.Union([
       Schema.Struct({
         messageId: MessageId,
         text: Schema.String,
+        teamReferences: Schema.optional(
+          Schema.Array(TrimmedNonEmptyString).check(
+            Schema.isMaxLength(MAX_TEAM_MESSAGE_REFERENCES),
+          ),
+        ),
         attachments: Schema.Array(ChatAttachment),
         context: Schema.optional(OrchestrationMessageContext),
         titleSeed: Schema.optional(TrimmedNonEmptyString),
@@ -3526,6 +3549,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.metadata.update"),
+    /** Whether this thread contributes to its linked team’s daily summaries. */
+    teamSharing: Schema.optional(Schema.Boolean),
     commandId: CommandId,
     threadId: ThreadId,
     title: Schema.optional(TrimmedNonEmptyString),
@@ -3651,6 +3676,10 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    /** Server-issued Team memory or skill references, resolved under the authenticated caller. */
+    teamReferences: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(MAX_TEAM_MESSAGE_REFERENCES)),
+    ),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
@@ -3779,6 +3808,10 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
     modelSelection: Schema.optional(ModelSelection),
+    /** Server-issued Team memory or skill references, resolved under the authenticated caller. */
+    teamReferences: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(MAX_TEAM_MESSAGE_REFERENCES)),
+    ),
     context: Schema.optional(OrchestrationMessageContext),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4232,6 +4265,9 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),
+      teamReferences: Schema.optional(
+        Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(MAX_TEAM_MESSAGE_REFERENCES)),
+      ),
       text: Schema.String,
       context: Schema.optional(OrchestrationMessageContext),
       attachments: Schema.Array(ChatAttachment),

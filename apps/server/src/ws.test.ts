@@ -178,6 +178,9 @@ import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
+import * as TeamProjects from "./teams/TeamProjectService.ts";
+import { noTeamMirrorHost } from "./memory/sync/teamMirror.ts";
+import { noTeamDailyHost } from "./memory/teamDailySource.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
@@ -848,7 +851,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(GuestShareService.GuestShareService)({}),
   Layer.mock(ProjectBrief.ProjectBriefService)({}),
   Layer.mock(ProjectOverview.ProjectOverview)({}),
-  Layer.mock(DailyMemory.DailyMemory)({}),
+  Layer.mock(DailyMemory.DailyMemory)({ teams: noTeamDailyHost }),
   Layer.mock(PublicSkillRepository.PublicSkillRepository)({}),
   Layer.mock(VcsProcess.VcsProcess)({}),
   Layer.succeed(
@@ -858,7 +861,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(Account.AccountService)({}),
   Layer.mock(Ideas.Ideas)({}),
   Layer.mock(Help.Help)({}),
-  Layer.mock(MemorySync.MemorySync)({}),
+  Layer.mock(MemorySync.MemorySync)({ teams: noTeamMirrorHost }),
+  Layer.mock(TeamProjects.TeamProjectService)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),

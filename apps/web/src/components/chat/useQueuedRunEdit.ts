@@ -26,6 +26,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
@@ -76,6 +77,12 @@ import {
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import {
+  draftTeamReferenceIds,
+  inheritDraftTeamReferences,
+  moveDraftTeamMemory,
+  settleDraftTeamMemory,
+} from "../teams/teamMemoryDrafts";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -111,7 +118,8 @@ interface QueuedRunEditContent {
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
   record.kind === "thread" || record.kind === "environment";
 
-async function submitQueuedRunEdit(input: {
+/** Uploads the edit's new attachments and saves it. Returns the error to show, or null. */
+export async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
   readonly draftTarget: ComposerThreadTarget;
   readonly editing: EditingQueuedRun;
@@ -121,6 +129,8 @@ async function submitQueuedRunEdit(input: {
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
   const { environmentId, draftTarget, editing, content } = input;
+  // The payload owns this snapshot even if account reconciliation changes the draft during uploads.
+  const teamReferences = draftTeamReferenceIds(draftTarget, content.prompt);
   const editText = content.prompt.trim();
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
@@ -181,6 +191,7 @@ async function submitQueuedRunEdit(input: {
       input: {
         threadId: editing.threadId,
         runId: editing.runId,
+        teamReferences,
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
@@ -199,7 +210,11 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
+    if (result._tag === "Success") return null;
+    return (
+      thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+      m(msg("Could not save the edited queued message."))
+    );
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
@@ -302,7 +317,9 @@ export function useQueuedRunEdit(input: {
     const store = useComposerDraftStore.getState();
     store.clearComposerContent(target);
     store.clearDraftThread(target);
+    settleDraftTeamMemory();
     store.setPrompt(target, text);
+    inheritDraftTeamReferences(target, message?.teamReferences ?? []);
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
@@ -364,6 +381,13 @@ export function useQueuedRunEdit(input: {
                 : [],
             ),
           });
+          if (recovery === "kept") {
+            moveDraftTeamMemory(
+              queuedRunEditDraftId(routeThreadRef, edit.runId),
+              threadDraftTarget,
+            );
+          }
+          settleDraftTeamMemory();
           if (recovery === "clean") return;
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
@@ -390,6 +414,7 @@ export function useQueuedRunEdit(input: {
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;
     clearEditDraft(editing.runId);
+    settleDraftTeamMemory();
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });

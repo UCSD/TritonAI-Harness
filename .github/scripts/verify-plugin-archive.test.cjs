@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createRequire } = require("node:module");
+const { finished } = require("node:stream/promises");
 const {
   findPluginPackageRoots,
   verifyPluginArchive: verifyArchiveAtRoot,
@@ -49,7 +50,9 @@ async function fixture(t, modify = () => {}) {
   };
   modify(plugins, source, composition);
   const archive = path.join(root, "payload.asar");
-  await asar.createPackage(source, archive);
+  const writer = await asar.createPackage(source, archive);
+  // ASAR 3 resolves before the output stream has finished flushing the payload.
+  await finished(writer);
   return { archive, composition, root };
 }
 

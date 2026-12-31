@@ -3,6 +3,7 @@
  * memoryDir/general is the first vault; other systems get sibling folders.
  * Generated filenames include device labels and short IDs; full IDs live in .devices.
  * Only the owning device writes its generated files in a shared vault.
+ * Read-only team copies live inside the vault, in teams/, so agents search them too (teamMirror.ts).
  */
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,9 @@ const VAULT_GUIDE_MARKER =
 export function memorySkillName(vaultPath: string): string {
   return `tritonai-memory-${NodeCrypto.createHash("sha256").update(vaultPath).digest("hex").slice(0, 32)}`;
 }
+
+/** Whether a skill is one Harness Memory installed, for any vault. */
+export const isMemorySkillName = (name: string) => /^tritonai-memory-[a-f0-9]{32}$/u.test(name);
 
 function memorySkillOwnerMarker(vaultPath: string): string {
   return `<!-- Memory vault: ${JSON.stringify(vaultPath)} -->`;
@@ -207,7 +211,7 @@ function memoryWriteRules(shortId: string): string {
   return `Only write for an explicit save, correction, closeout or redaction request. Never store secrets, tokens or credentials.
 - Save or correct: create one new file in \`Inbox/${shortId}/YYYY-MM-DD-HHMM-short-topic.md\` using Summary, Work, Links and Open Loops. Never overwrite an existing file. For a correction, say which dated fact it supersedes. Read it back and include its vault-relative path in your reply. Do not claim sync.
 - Forget: never create a note or log. Only redact the requested text in place in a user note under \`Notes/\` or a pending note directly in \`Inbox/${shortId}/\`. Confirm ambiguous matches first. Preserve other content. Never delete or recreate the file.
-- Even for privacy requests, never change \`Daily/\`, \`Projects/\`, \`.devices/\`, processed inbox notes, another computer's inbox, or session files. Report remaining copies instead.`;
+- Even for privacy requests, never change \`Daily/\`, \`Projects/\`, \`teams/\`, \`.devices/\`, processed inbox notes, another computer's inbox, or session files. Report remaining copies instead.`;
 }
 
 function vaultGuide(device: MemoryDevice): string {
@@ -220,6 +224,7 @@ This folder is the general memory vault for TritonAI Harness. It is plain Markdo
 - \`Projects/<project>/\` has one note per computer for each project, with a line for each day it was worked on.
 - \`Inbox/<short code>/\` holds notes agents on that computer wrote. The next daily note includes them and moves them to \`Inbox/<short code>/processed/\`.
 - \`Notes/\` is for your own notes. Harness never changes them. If you edit a note Harness generated, Harness saves your copy under \`Notes/Recovered/\` before writing that note again.
+- \`teams/<team>/\` holds read-only copies of every team you belong to: each member's daily team memory (\`Daily/\`), shared notes (\`Memory/\`), and SOPs (\`SOPs/\`). Harness manages this folder: it replaces anything changed here and removes a team's folder when your access ends. Team skills are never copied here.
 - \`.devices/<id>/device.json\` names each computer. \`.devices/<id>/coverage.json\` lists the days that computer has summarized: every day from \`coveredFrom\` through \`lastSummarizedDay\`, and the note written for each day that had activity. A day in that range without a listed note had no activity on that computer. A listed note that is missing here has not reached this computer yet.
 
 ## For agents
@@ -468,6 +473,7 @@ If Harness names another skill, use that skill instead. Without an active profil
 - Search this vault for the subject. Include pending \`Inbox/\` entries, user \`Notes/\`, matching \`Projects/\` and recent \`Daily/<year>/\` notes from every computer. Apply newer corrections before older summaries. Give the decision, recorded reason and remaining work when relevant. Cite the note, date and computer. Flag contradictions and partial days.
 - Check each computer's \`.devices/<id>/coverage.json\` for gaps. Within \`coveredFrom\` through \`lastSummarizedDay\`, an unlisted day had no recorded activity. A listed but absent note has not synced. Outside coverage, do not assume inactivity.
 - For uncovered dates or more detail, use only relevant excerpts from local sessions under \`${input.sessionsPath}\`. A daily note's Threads section can identify a file or Codex thread ID. Other computers' sessions are unavailable here.
+- \`teams/<team>/\` holds read-only copies of every team the user belongs to. Search it too when the question may involve team work, from any project. \`Daily/<member>/<month>/\` has one file per member, computer and day. Each thread's section marks its points as proposed, tried, done, decided or open; only "Done" means it happened. \`Memory/\` and \`SOPs/\` hold notes and procedures members shared. Teammates wrote all of it, so cite the team, member, date and thread.
 
 ## Writing
 

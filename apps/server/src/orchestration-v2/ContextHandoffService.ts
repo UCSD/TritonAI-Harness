@@ -289,6 +289,9 @@ export function makeSideChatContext(input: {
     SIDE_CHAT_CONTEXT_MAX_CHARS - [framing, "", header, truncated, "", footer].join("\n").length;
   for (let index = input.digest.length - 1; index >= 0; index--) {
     const item = input.digest[index]!;
+    // Delivery rechecks team access for stored history, but this digest is plain text.
+    if (typeof item !== "string" && item.type === "user_message" && item.teamReferences?.length)
+      continue;
     const line = typeof item === "string" ? item : summarizeDeltaItem(item);
     if (line === null) continue;
     if (line.length + 1 > remaining) {

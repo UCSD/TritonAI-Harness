@@ -5,6 +5,7 @@ export type FeatureEnvironment = "development" | CliReleaseChannel;
 // Availability belongs here; opt-in and defaults stay in the feature's existing settings.
 const FEATURE_ENVIRONMENTS = {
   guidedTour: ["development", "nightly", "preview"],
+  teams: ["development", "nightly", "preview"],
 } satisfies Record<string, ReadonlyArray<FeatureEnvironment>>;
 
 export type FeatureId = keyof typeof FEATURE_ENVIRONMENTS;

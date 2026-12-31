@@ -72,7 +72,7 @@ anything.
 
 - [Downstream notes](./tritonai-downstream.md) · [Upstream sync automation](./tritonai-sync-automation.md) · [Plugin foundation](./integrations.md)
 - [Managed Codex approval policy](./internals/managed-engine-policy.md) · [Managed plugin host runtime](./internals/managed-plugin-runtime.md) · [Desktop release identity](./internals/desktop-release-identity.md)
-- [Computer-use runtime](./internals/computer-use.md) · [TritonAI image request budget](./internals/tritonai-image-requests.md)
+- [Computer-use runtime](./internals/computer-use.md) · [TritonAI image request budget](./internals/tritonai-image-requests.md) · [Team memory and skills](./internals/team-memory.md)
 
 ### Runbooks
 

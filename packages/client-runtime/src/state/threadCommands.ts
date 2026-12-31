@@ -53,6 +53,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadTeamSharing,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -321,6 +322,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: setThreadAutoSettle,
+      scheduler,
+      concurrency,
+    }),
+    setTeamSharing: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-team-sharing",
+      execute: setThreadTeamSharing,
       scheduler,
       concurrency,
     }),

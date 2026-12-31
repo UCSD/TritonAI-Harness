@@ -25,7 +25,7 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: 
 
 export type Operation = Exclude<
   keyof ProviderTextGeneration,
-  "generateDailyMemory" | "generateIdeas"
+  "generateDailyMemory" | "generateIdeas" | "generateTeamDailyMemory"
 >;
 
 export interface Request<S extends Schema.Top> {

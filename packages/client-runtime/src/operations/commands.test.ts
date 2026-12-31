@@ -45,6 +45,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
   archiveThread,
+  editQueuedRun,
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
@@ -263,6 +264,46 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  it.effect("carries team references on every send path and on queued edits", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const provide = Effect.provideService(
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        supervisor,
+      );
+      for (const dispatchMode of ["auto", "start"] as const) {
+        yield* startThreadTurn({
+          commandId: CommandId.make(`send-${dispatchMode}`),
+          threadId: v2ThreadId,
+          teamReferences: ["note-reference"],
+          message: {
+            messageId: MessageId.make(`message-${dispatchMode}`),
+            role: "user",
+            text: "Use the note",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode,
+        }).pipe(provide);
+      }
+      yield* editQueuedRun({
+        commandId: CommandId.make("edit"),
+        threadId: v2ThreadId,
+        runId: RunId.make("run-3"),
+        text: "updated queued text",
+        teamReferences: ["note-reference"],
+      }).pipe(provide);
+
+      expect(commands).toMatchObject([
+        { type: "message.dispatch", teamReferences: ["note-reference"] },
+        { type: "message.dispatch", teamReferences: ["note-reference"] },
+        { type: "queued-run.edit", teamReferences: ["note-reference"] },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("preserves an existing worktree and branch during first-message launch", () =>
     Effect.gen(function* () {
       const launches: OrchestrationV2ThreadLaunchInput[] = [];
@@ -270,6 +311,7 @@ describe("V2 environment commands", () => {
 
       yield* startThreadTurn({
         commandId: CommandId.make("launch-existing-worktree"),
+        teamReferences: ["new-thread-note-reference"],
         threadId: v2ThreadId,
         message: {
           messageId: MessageId.make("message-existing-worktree"),
@@ -294,6 +336,7 @@ describe("V2 environment commands", () => {
         },
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
+      expect(launches[0]?.initialMessage?.teamReferences).toEqual(["new-thread-note-reference"]);
       expect(launches[0]).toMatchObject({
         threadId: v2ThreadId,
         title: "Continue here",

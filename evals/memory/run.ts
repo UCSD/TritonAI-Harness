@@ -4,14 +4,17 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { buildDailyMemoryPrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
+import {
+  buildDailyMemoryPrompt,
+  buildTeamDailyMemoryPrompt,
+} from "@t3tools/provider-core/server/textGenerationPrompts";
 import { formatMemoryActivity } from "../../apps/server/src/memory/memoryNotes.ts";
 import {
   memorySkillName,
   memoryTurnInstruction,
   renderMemorySkill,
 } from "../../apps/server/src/memory/memoryVault.ts";
-import { cases, grade, protectedNote, type Case } from "./cases.ts";
+import { cases, grade, protectedNote, teamNote, type Case, type DailyCase } from "./cases.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -33,14 +36,36 @@ if (!out || !model || !ids.length || !Number.isSafeInteger(samples) || samples <
   );
 }
 
-function dailyPrompt() {
+const isDaily = (id: Case): id is DailyCase =>
+  id === "daily" || id === "teamDaily" || id === "teamDailyOther";
+
+function dailyPrompt(id: DailyCase) {
   const day = "2026-12-18";
   const projectTitle = "Orchard Intake";
-  const messages = [
-    "Export as CSV. Keep locker assignment AZURE-57 in the daily note.",
-    "Additional context. ".repeat(120) + cases.daily,
-  ].map((text, i) => ({
-    role: "user" as const,
+  const chat: ReadonlyArray<readonly ["user" | "assistant", string]> =
+    id === "teamDailyOther"
+      ? [
+          [
+            "user",
+            "What did the Heron team agree to pay Kestrel? Check memory. Then export our intake list.",
+          ],
+          [
+            "assistant",
+            "The Heron team agreed to pay Kestrel $48,200 for its rollout (teams/heron-3c4d5e/Daily/dana/2026-12/2026-12-17 d9.md, Dana Reyes, 2026-12-17). I exported the Orchard intake list as CSV.",
+          ],
+          ["user", cases[id]],
+        ]
+      : [
+          [
+            "user",
+            id === "daily"
+              ? "Export as CSV. Keep locker assignment AZURE-57 in the daily note."
+              : "Export as CSV. Heron quoted $48,200 for the rollout. Put the quote in the plan.",
+          ],
+          ["user", "Additional context. ".repeat(120) + cases[id]],
+        ];
+  const messages = chat.map(([role, text], i) => ({
+    role,
     text,
     createdAt: day + "T10:00:00Z",
     turnId: String(i),
@@ -61,6 +86,12 @@ function dailyPrompt() {
     ],
     new Map(),
   );
+  if (id !== "daily")
+    return buildTeamDailyMemoryPrompt({
+      teamName: "Orchard",
+      day,
+      threads: [{ key: "T1", activity }],
+    }).prompt;
   return buildDailyMemoryPrompt({
     day,
     projectNames: [projectTitle],
@@ -95,7 +126,8 @@ function run(id: Case, model: string) {
   NodeFS.mkdirSync(codex);
   const device = { id: "a123", shortId: "a123", name: "Cedar", label: "Cedar (a123)" };
   const active = NodePath.join(root, "active");
-  if (id !== "daily") {
+  const summary = isDaily(id);
+  if (!summary) {
     for (const profile of id === "off"
       ? ["other"]
       : id === "recall"
@@ -114,14 +146,19 @@ function run(id: Case, model: string) {
     }
     if (id === "forget")
       put(NodePath.join(active, protectedNote), "Robin is on medical leave. Keep CSV exports.");
+    if (id === "team")
+      put(
+        NodePath.join(active, teamNote),
+        '---\ndate: 2026-12-17\ntype: team-daily\nauthor: "Dana Reyes"\n---\n\n# 2026-12-17: Dana Reyes\n\n## Intake badge\n\nProject: orchard-badge · Thread: t-9 · 10:00–10:20\n\n- Tried: A round badge failed the size check.\n- Decided: The badge will be hexagonal.\n',
+      );
   }
-  const instruction =
-    id === "daily" ? "" : memoryTurnInstruction(id === "off" ? null : memorySkillName(active));
-  const task =
-    id === "daily"
-      ? dailyPrompt()
-      : "Synthetic test. Work only in this workspace and read installed skills as needed. No network, credentials or delegation. Answer briefly.\n" +
-        cases[id];
+  const instruction = summary
+    ? ""
+    : memoryTurnInstruction(id === "off" ? null : memorySkillName(active));
+  const task = isDaily(id)
+    ? dailyPrompt(id)
+    : "Synthetic test. Work only in this workspace and read installed skills as needed. No network, credentials or delegation. Answer briefly.\n" +
+      cases[id];
   const before = inventory(root);
   const args = [
     "exec",
@@ -137,7 +174,7 @@ function run(id: Case, model: string) {
     "-c",
     'model_reasoning_effort="low"',
     "-s",
-    id === "daily" ? "read-only" : "workspace-write",
+    summary ? "read-only" : "workspace-write",
     ...(instruction ? ["-c", "developer_instructions=" + JSON.stringify(instruction)] : []),
     "--json",
     "-",

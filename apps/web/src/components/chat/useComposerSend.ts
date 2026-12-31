@@ -105,7 +105,7 @@ import {
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -119,6 +119,13 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
+import {
+  beginDraftTeamMemorySend,
+  draftTeamMemoryInPrompt,
+  draftTeamReferenceIds,
+  setDraftTeamMemoryProblem,
+} from "../teams/teamMemoryDrafts";
+import { verifyTeamMemorySend } from "../teams/teamMemorySend";
 import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
@@ -139,6 +146,7 @@ import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -403,6 +411,9 @@ export function useComposerSend(input: ComposerSendInput) {
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
+  const teamProjectsRequest = useAtomCommand(serverEnvironment.teamProjects, {
+    reportFailure: false,
+  });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
@@ -434,7 +445,43 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
-  const onSend = async (
+  // Team context in the text is checked before enqueueing, with provenance retained by the server
+  // for another access check at delivery. False keeps the draft and says why.
+  const verifyTeamContext = async (threadId: ThreadId, prompt: string) => {
+    sendInFlightRef.current = true;
+    const checked = await verifyTeamMemorySend({
+      environmentId,
+      draftTarget: composerDraftTarget,
+      prompt,
+      verify: async (references) => {
+        const result = await teamProjectsRequest({
+          environmentId,
+          input: { action: "memory-verify", references },
+        });
+        if (result._tag === "Success") return null;
+        return (
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+          m(msg("Team memory could not be checked. Try again."))
+        );
+      },
+    }).finally(() => {
+      sendInFlightRef.current = false;
+    });
+    if (checked.status === "stale") {
+      setThreadError(
+        threadId,
+        m(msg("Draft changed while preparing this message. Review it and send again.")),
+      );
+      return false;
+    }
+    setDraftTeamMemoryProblem(
+      composerDraftTarget,
+      checked.status === "denied" ? checked.problem : null,
+    );
+    return checked.status === "ready";
+  };
+
+  const sendComposerMessage = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -675,6 +722,9 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       if (warnStrandedThreadContext(prompt, sendCtx.threadContexts)) return;
+      const teamReferences = draftTeamReferenceIds(composerDraftTarget, prompt);
+      if (teamReferences.length === 0) setDraftTeamMemoryProblem(composerDraftTarget, null);
+      else if (!(await verifyTeamContext(activeThread.id, prompt))) return;
       const snapshot = snapshotComposerSend({
         ...sendCtx,
         prompt,
@@ -721,6 +771,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           }),
           titleSeed: deriveComposerSendTitle(snapshot),
+          teamReferences,
         });
       }).finally(() => {
         sendInFlightRef.current = false;
@@ -891,6 +942,11 @@ export function useComposerSend(input: ComposerSendInput) {
         composerThreadContexts.length +
         composerEnvironmentContexts.length,
     });
+    const teamMemory = draftTeamMemoryInPrompt(composerDraftTarget, promptForSend);
+    const teamReferences = draftTeamReferenceIds(composerDraftTarget, promptForSend);
+    // Without team context this stays synchronous, so an inline dock renders with the send.
+    if (teamReferences.length === 0) setDraftTeamMemoryProblem(composerDraftTarget, null);
+    else if (!(await verifyTeamContext(activeThread.id, promptForSend))) return;
     const trimmed = computerUsePrompt(rawTrimmed);
     if (isComputerUseRequest(rawTrimmed) && !directAnnotation) {
       if (ctxSelectedProvider !== "codex") {
@@ -1402,7 +1458,11 @@ export function useComposerSend(input: ComposerSendInput) {
         respondingRequestIdsRef.current.includes(approval.requestId),
       );
       if (approvalFeedbackTarget !== undefined) {
-        if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
+        if (
+          composerAttachmentsSnapshot.length > 0 ||
+          outgoingMessageContext !== undefined ||
+          teamReferences.length > 0
+        ) {
           setThreadError(
             threadIdForSend,
             m(msg("Send approval feedback without attachments or added context.")),
@@ -1510,6 +1570,8 @@ export function useComposerSend(input: ComposerSendInput) {
         selections: multipleModelSelections,
         targets: multipleTargets,
         sendSnapshot,
+        teamMemory,
+        teamReferences,
         createdAt: messageCreatedAt,
         attachmentsPromise: turnAttachmentsPromise,
         usesAttachmentUploads: turnUsesAttachmentUploads,
@@ -1685,6 +1747,7 @@ export function useComposerSend(input: ComposerSendInput) {
         environmentId,
         input: {
           threadId: threadIdForSend,
+          teamReferences,
           message: {
             messageId: messageIdForSend,
             role: "user",
@@ -1899,6 +1962,13 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
     }
+  };
+
+  // References stay while a send holds the draft's text. Afterwards only those whose text is back
+  // in a draft remain; accepted messages keep their provenance on the server.
+  const onSend = async (...args: Parameters<typeof sendComposerMessage>) => {
+    const finishTeamMemorySend = beginDraftTeamMemorySend(composerDraftTarget);
+    await sendComposerMessage(...args).finally(finishTeamMemorySend);
   };
 
   const onSendLatest = useStableCallback(onSend);

@@ -64,6 +64,7 @@ jobs:
       - name: Build Linux x64 desktop packages
         env:
           TRITONAI_PLUGIN_CONFIGURATION_JSON: ${{ inputs.nightly && secrets.plugin_configuration || env.TRITONAI_PLUGIN_CONFIGURATION_JSON }}
+          TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON: ${{ inputs.nightly && vars.TRITONAI_TEAMS_MICROSOFT_OAUTH_JSON || '' }}
           UCSD_AI_BASE_URL: ${{ secrets.api_base_url }}
           T3CODE_CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
         run: |

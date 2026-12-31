@@ -436,6 +436,15 @@ import {
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
+  TeamCommand,
+  TeamsResult,
+  TeamsError,
+  TeamStorageCommand,
+  TeamStorageStatus,
+  TeamProjectCommand,
+  TeamProjectResult,
+} from "./teams.ts";
+import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -677,6 +686,9 @@ export const WS_METHODS = {
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
+  serverTeamStorage: "server.teamStorage",
+  serverTeams: "server.teams",
+  serverTeamProjects: "server.teamProjects",
   serverGetAccountStatus: "server.getAccountStatus",
   serverStartAccountLogin: "server.startAccountLogin",
   serverPollAccountLogin: "server.pollAccountLogin",
@@ -1153,6 +1165,22 @@ const WsPeerLinksPairLinkRpc = Rpc.make(WS_METHODS.peerLinksPairLink, {
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsServerTeamStorageRpc = Rpc.make(WS_METHODS.serverTeamStorage, {
+  payload: TeamStorageCommand,
+  success: TeamStorageStatus,
+  error: Schema.Union([TeamsError, EnvironmentAuthorizationError]),
+});
+const WsServerTeamsRpc = Rpc.make(WS_METHODS.serverTeams, {
+  payload: TeamCommand,
+  success: TeamsResult,
+  error: Schema.Union([TeamsError, EnvironmentAuthorizationError]),
+});
+const WsServerTeamProjectsRpc = Rpc.make(WS_METHODS.serverTeamProjects, {
+  payload: TeamProjectCommand,
+  success: TeamProjectResult,
+  error: Schema.Union([TeamsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetAccountStatusRpc = Rpc.make(WS_METHODS.serverGetAccountStatus, {
@@ -2970,6 +2998,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
+  WsServerTeamStorageRpc,
+  WsServerTeamsRpc,
+  WsServerTeamProjectsRpc,
   WsServerGetAccountStatusRpc,
   WsServerStartAccountLoginRpc,
   WsServerPollAccountLoginRpc,

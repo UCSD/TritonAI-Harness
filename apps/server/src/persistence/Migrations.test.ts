@@ -120,6 +120,7 @@ const POST_032_MIGRATION_IDENTITIES: Array<readonly [number, string]> = [
   [127, "WorkflowMailSender"],
   [128, "WorkflowPools"],
   [129, "WorkflowRunSubject"],
+  [130, "TeamSharing"],
 ];
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(

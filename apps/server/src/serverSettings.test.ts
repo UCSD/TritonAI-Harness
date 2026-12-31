@@ -73,6 +73,7 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
   ),
 );
 
+const DEV_URL = new URL("http://localhost:5733");
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
@@ -92,7 +93,9 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
     ),
   );
 
-const layerServerSettingsWithSecrets = () =>
+const layerServerSettingsWithSecrets = (
+  config: Partial<ServerConfig.ServerConfig["Service"]> = {},
+) =>
   ServerSettingsModule.layerUnmanagedTest.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
@@ -100,9 +103,7 @@ const layerServerSettingsWithSecrets = () =>
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(
       Layer.fresh(
-        ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
-        }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3code-server-settings-test-" }, config),
       ),
     ),
   );
@@ -171,6 +172,55 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("keeps Teams on by default and off across restarts once it is turned off", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      assert.isTrue((yield* service.getSettings).experimentalTeamsEnabled);
+      yield* service.updateSettings({ experimentalTeamsEnabled: false });
+      const readAfterRestart = yield* Effect.gen(function* () {
+        const restarted = yield* ServerSettingsModule.ServerSettingsService;
+        return yield* restarted.getSettings;
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(ServerSettingsModule.layerUnmanagedTest).pipe(
+            Layer.provide(ManagedPolicy.layerTest()),
+          ),
+        ),
+      );
+      assert.isFalse(readAfterRestart.experimentalTeamsEnabled);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets({ devUrl: DEV_URL }))),
+  );
+
+  it.effect("keeps Teams off while the settings file, which may turn it off, can't be read", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        settingsPath,
+        `{"experimentalTeamsEnabled":false,"usageHistoryRetentionDays":0}`,
+      );
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets({ devUrl: DEV_URL }))),
+  );
+
+  it.effect("keeps Teams off in Stable without changing the setting a Nightly shares", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const changes = yield* service.subscribeChanges;
+      assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
+      const returned = yield* service.updateSettings({ memoryEnabled: false });
+      const streamed = yield* changes.pipe(Stream.take(1), Stream.runCollect);
+      assert.isFalse(returned.experimentalTeamsEnabled);
+      assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
+      assert.deepEqual(
+        Array.from(streamed, (settings) => settings.experimentalTeamsEnabled),
+        [false],
+      );
+      assert.isTrue((yield* service.getPersistedSettings).experimentalTeamsEnabled);
+    }).pipe(Effect.scoped, Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

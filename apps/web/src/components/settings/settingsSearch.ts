@@ -89,6 +89,8 @@ export interface SettingsSearchItem {
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
+  /** Teams entries require an environment with Teams and its account service. */
+  readonly teamsOnly?: boolean;
 }
 
 export interface SettingsSearchAvailability {
@@ -101,6 +103,7 @@ export interface SettingsSearchAvailability {
   readonly canManageLocalBackend: boolean;
   readonly isWslSettingsRowVisible: boolean;
   readonly hasThreadAutoSettlement: boolean;
+  readonly hasTeams?: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
@@ -310,6 +313,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/maintenance",
     searchTerms: [msg("onedrive microsoft sync memory other computers devices sign in")],
     scope: "environment-defaults",
+  },
+  {
+    id: "team-skills",
+    title: msg("Team Skills"),
+    to: "/settings/skills",
+    teamsOnly: true,
+    searchTerms: [msg("teams shared skill documents linked project turn on review update")],
   },
   {
     id: "experimental-guided-tour",
@@ -1785,6 +1795,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
+      (!item.teamsOnly || availability.hasTeams === true) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||

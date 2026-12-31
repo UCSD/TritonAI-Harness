@@ -232,6 +232,8 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
+import { draftTeamReferenceIds } from "./teams/teamMemoryDrafts";
+import { useThreadTeams } from "./teams/useThreadTeams";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
@@ -2819,6 +2821,18 @@ export default function ChatView(props: ChatViewProps) {
     ),
     skills: timelineSkills,
   });
+  const threadTeams = useThreadTeams({
+    environmentId,
+    draftTarget: composerDraftTarget,
+    thread: activeThread,
+    project: activeProject,
+    isServerThread,
+    sentUserMessages:
+      serverProjection?.messages.filter((message) => message.role === "user").length ?? 0,
+    editingQueuedRun: queuedRunEdit.isEditing,
+    insertTextAtEnd: (text) =>
+      composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) ?? false,
+  });
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -2891,6 +2905,7 @@ export default function ChatView(props: ChatViewProps) {
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...threadTeams.bannerItems,
         ...feedbackBannerItems,
         ...gettingStartedItems,
         ...fallbackItems,
@@ -2904,6 +2919,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
+      ...threadTeams.bannerItems,
       ...feedbackBannerItems,
       ...gettingStartedItems,
       ...fallbackItems,
@@ -3301,12 +3317,15 @@ export default function ChatView(props: ChatViewProps) {
         if (currentRouteThreadKeyRef.current === threadKey) promptRef.current = next;
         setComposerDraftPrompt(target, next);
       };
-      if (composerHasNonPromptContent) {
+      const hasTeamContext = draftTeamReferenceIds(target, existing).length > 0;
+      if (composerHasNonPromptContent || hasTeamContext) {
         setPrompt(existing ? `${existing}\n\n${prompt}` : prompt);
         toastManager.add({
           type: "info",
           title: m(msg("Recording added to your message")),
-          description: m(msg("Your message has attachments, so send it when you're ready.")),
+          description: hasTeamContext
+            ? m(msg("Your message has team context, so send it when you're ready."))
+            : m(msg("Your message has attachments, so send it when you're ready.")),
         });
         return;
       }
@@ -3725,9 +3744,11 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              teamActions={threadTeams.headerActions}
             />
           </header>
         )}
+        {threadTeams.dialogs}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
@@ -3788,6 +3809,7 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
+                  onShareAssistantText={threadTeams.onShareAssistantText}
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }

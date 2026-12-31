@@ -1,7 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off - HMAC, encryption and constant-time credential comparisons require Node crypto.
+import * as ExperimentalTeams from "../teams/experimentalTeams.ts";
 import * as NodeCrypto from "node:crypto";
 import { accountCallbackId } from "@t3tools/shared/accountCallback";
-import { AccountProfile, type AccountStatus, ServerAccountError } from "@t3tools/contracts";
+import {
+  AccountProfile,
+  type AccountStatus,
+  ServerAccountError,
+  TeamsResult,
+  TeamsError,
+  type TeamCommand,
+} from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -93,6 +101,16 @@ interface SessionLane {
 interface LoginOptions {
   readonly returnUrl?: string;
 }
+const decodeTeamsResult = Schema.decodeEffect(Schema.fromJsonString(TeamsResult));
+const decodeTeamsFailure = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      code: TeamsError.fields.code,
+      error: Schema.String.check(Schema.isMaxLength(1024)),
+    }),
+  ),
+);
+
 interface LoginCompletion {
   readonly requestId?: string;
   readonly completionCode?: string;
@@ -101,6 +119,10 @@ interface LoginCompletion {
 export class AccountService extends Context.Service<
   AccountService,
   {
+    readonly teams: (
+      sessionId: string,
+      command: TeamCommand,
+    ) => Effect.Effect<TeamsResult, TeamsError>;
     readonly getStatus: (sessionId: string) => Effect.Effect<AccountStatus, ServerAccountError>;
     readonly startLogin: (
       sessionId: string,
@@ -123,6 +145,7 @@ export const make = Effect.fn("AccountService.make")(function* (
     readonly now?: () => number;
   } = {},
 ) {
+  const teamsAccess = yield* ExperimentalTeams.makeAccess;
   const secrets = yield* ServerSecretStore;
   const clock = yield* Clock.Clock;
   const serviceUrl = yield* Effect.try({
@@ -195,7 +218,10 @@ export const make = Effect.fn("AccountService.make")(function* (
     }
     return credential;
   });
-  const request = (path: string, input?: { token?: string; body?: unknown; method?: string }) =>
+  const request = (
+    path: string,
+    input?: { token?: string; body?: unknown; method?: string; timeoutMs?: number },
+  ) =>
     Effect.tryPromise({
       try: (signal) =>
         fetchImpl(`${serviceUrl}${path}`, {
@@ -208,11 +234,11 @@ export const make = Effect.fn("AccountService.make")(function* (
           ...(input?.body === undefined ? {} : { body: encodeBody(input.body) }),
           redirect: "error",
           credentials: "omit",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(input?.timeoutMs ?? 10_000)]),
         }),
       catch: () => error("unavailable", "The account service could not be reached. Try again."),
     });
-  const responseText = (response: Response) =>
+  const responseText = (response: Response, maxBytes = 32_768) =>
     Effect.tryPromise({
       try: async () => {
         const reader = response.body?.getReader();
@@ -224,7 +250,7 @@ export const make = Effect.fn("AccountService.make")(function* (
             const { done, value } = await reader.read();
             if (done) break;
             length += value.length;
-            if (length > 32_768) throw new Error("Oversize response");
+            if (length > maxBytes) throw new Error("Oversize response");
             chunks.push(value);
           }
         } finally {
@@ -484,6 +510,120 @@ export const make = Effect.fn("AccountService.make")(function* (
       }),
     );
   });
+  const teams = Effect.fn("AccountService.teams")(function* (
+    sessionId: string,
+    command: TeamCommand,
+  ) {
+    const allowed =
+      command.action === "get" || command.action === "list"
+        ? teamsAccess.requireRead
+        : teamsAccess.requireEnabled;
+    yield* allowed;
+    const lane = getLane(sessionId);
+    return yield* lane.semaphore.withPermit(
+      Effect.gen(function* () {
+        if (!serviceUrl)
+          return yield* new TeamsError({
+            code: "not_configured",
+            message: "UC San Diego sign-in is not configured on this environment.",
+          });
+        const credential = yield* Effect.gen(function* () {
+          const current = yield* read(sessionId);
+          if (current && current.expiresAt <= now() + 300 && current.renewalToken) {
+            yield* statusLocked(sessionId, lane);
+            return yield* read(sessionId);
+          }
+          return current;
+        }).pipe(
+          Effect.mapError(
+            () =>
+              new TeamsError({
+                code: "unavailable",
+                message: "Your account could not be read securely.",
+              }),
+          ),
+        );
+        if (!credential)
+          return yield* new TeamsError({
+            code: "sign_in_required",
+            message: "Sign in with UC San Diego to use Teams.",
+          });
+        const generation = lane.generation;
+        yield* allowed;
+        const reading =
+          command.action === "list" || command.action === "get" || command.action === "admin-list";
+        const response = yield* request("/v1/teams", {
+          token: credential.accessToken,
+          body: command,
+          // The account service has 30 seconds to update SharePoint permissions before it answers.
+          ...(reading ? {} : { timeoutMs: 35_000 }),
+        }).pipe(
+          Effect.mapError(
+            () =>
+              new TeamsError({
+                code: "unavailable",
+                // An unanswered change can still be running on the account service.
+                message: reading
+                  ? "Teams could not be reached. Refresh before retrying a change."
+                  : "Teams did not confirm this change, and it may still be in progress. Refresh before trying again.",
+              }),
+          ),
+        );
+        yield* allowed;
+        if (generation !== lane.generation)
+          return yield* new TeamsError({
+            code: "sign_in_required",
+            message: "Your account changed. Sign in again.",
+          });
+        if (response.status === 401) {
+          yield* remove(sessionId).pipe(
+            Effect.mapError(
+              () =>
+                new TeamsError({
+                  code: "unavailable",
+                  message: "Sign out and reconnect your account.",
+                }),
+            ),
+          );
+          return yield* new TeamsError({
+            code: "sign_in_required",
+            message: "Your UC San Diego sign-in expired. Sign in again.",
+          });
+        }
+        const body = yield* responseText(response, 262_144).pipe(
+          Effect.mapError(
+            () =>
+              new TeamsError({
+                code: "unavailable",
+                message: "Teams returned an invalid response.",
+              }),
+          ),
+        );
+        yield* allowed;
+        if (response.status !== 200) {
+          const failure = yield* decodeTeamsFailure(body).pipe(
+            Effect.mapError(
+              () =>
+                new TeamsError({
+                  code: "unavailable",
+                  message: "Teams is unavailable on this environment.",
+                }),
+            ),
+          );
+          return yield* new TeamsError({ code: failure.code, message: failure.error });
+        }
+        return yield* decodeTeamsResult(body).pipe(
+          Effect.mapError(
+            () =>
+              new TeamsError({
+                code: "unavailable",
+                message: "Teams returned an invalid response.",
+              }),
+          ),
+        );
+      }),
+    );
+  });
   // The environment owns renewal, so leaving Settings does not stop keeping sign-in alive.
   if (serviceUrl) {
     yield* Effect.gen(function* () {
@@ -506,14 +646,14 @@ export const make = Effect.fn("AccountService.make")(function* (
       }
     }).pipe(Effect.forkScoped);
   }
-  return AccountService.of({ getStatus, startLogin, pollLogin, signOut });
+  return AccountService.of({ getStatus, startLogin, pollLogin, signOut, teams });
 });
 
 export const layer = Layer.effect(
   AccountService,
   Effect.gen(function* () {
     const serviceUrl = yield* Config.String("TRITONAI_ACCOUNT_SERVICE_URL").pipe(
-      Config.withDefault("https://23ys8aak93.execute-api.us-west-2.amazonaws.com"),
+      Config.withDefault("https://tritonai-accounts.ucsd.edu"),
     );
     const allowInsecureLoopback = yield* Config.String(
       "TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK",

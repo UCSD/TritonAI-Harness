@@ -48,6 +48,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
+import { isFeatureAvailable } from "./features.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
@@ -542,6 +543,7 @@ function decodeSettingsFile(
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
           defaultRuntimeMode: "approval-required",
+          experimentalTeamsEnabled: false,
         };
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
@@ -840,7 +842,9 @@ const make = Effect.fn("serverSettings.make")(function* (
   managedPolicyEnabled: boolean,
   credentialEnvironment?: NodeJS.ProcessEnv,
 ) {
-  const { settingsPath, baseDir } = yield* ServerConfig.ServerConfig;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const { settingsPath, baseDir } = serverConfig;
+  const teamsAvailable = isFeatureAvailable("teams", serverConfig);
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const defaultCodexHomePath = pathService.join(baseDir, "codex");
@@ -867,12 +871,17 @@ const make = Effect.fn("serverSettings.make")(function* (
     providers: managedProviders,
     summary: managedPolicy,
   } = yield* ManagedPolicy.ManagedPolicy;
-  // Locks are laid over every settings value that leaves this service, never persisted.
-  const toEffective = (settings: ServerSettings) =>
-    resolveTextGenerationProvider(
+  // Locks are laid over every settings value that leaves this service, never persisted. The Teams
+  // release gate goes last so neither a policy nor a home shared with Nightly turns it on in Stable.
+  const toEffective = (settings: ServerSettings) => {
+    const effective = resolveTextGenerationProvider(
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
     );
+    return teamsAvailable || !effective.experimentalTeamsEnabled
+      ? effective
+      : { ...effective, experimentalTeamsEnabled: false };
+  };
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();

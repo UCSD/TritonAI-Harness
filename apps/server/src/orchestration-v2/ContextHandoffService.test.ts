@@ -240,6 +240,23 @@ it.effect("caps the side chat context block without summarizing discarded parent
       ],
     });
     assert.include(multiFilePatch, "- File change: src/a.ts, src/b.ts, src/new.ts");
+
+    const teamMessage = importedItem({
+      role: "user",
+      id: "team-message",
+      text: "Private team content",
+      ordinal: 1,
+    });
+    if (teamMessage.type !== "user_message") return assert.fail("expected a user message");
+    const withTeamMessage = ContextHandoffService.makeSideChatContext({
+      parentThreadId,
+      digest: [
+        { ...teamMessage, teamReferences: ["reference-1"] },
+        importedItem({ role: "user", id: "own-message", text: "Own question", ordinal: 2 }),
+      ],
+    });
+    assert.notInclude(withTeamMessage, "Private team content");
+    assert.include(withTeamMessage, "- User: Own question");
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -52,7 +52,7 @@ it.layer(NodeServices.layer)("memory skills", (it) => {
       for (const text of [installed, yield* fs.readFileString(vault.guide)]) {
         assert.include(text, "Inbox/3f2a/");
         assert.include(text, "Never delete or recreate the file");
-        assert.include(text, "never change `Daily/`, `Projects/`, `.devices/`");
+        assert.include(text, "never change `Daily/`, `Projects/`, `teams/`, `.devices/`");
         assert.include(text, "vault-relative path");
       }
     }),

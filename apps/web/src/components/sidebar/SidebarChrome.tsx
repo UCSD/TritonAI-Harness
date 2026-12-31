@@ -1,3 +1,4 @@
+import { useTeamsEnabled } from "../teams/useTeamsEnabled";
 import { useDeveloperMode } from "~/hooks/useDeveloperMode";
 import {
   ArrowLeftIcon,
@@ -5,9 +6,13 @@ import {
   ChartNoAxesColumnIcon,
   CircleHelpIcon,
   LightbulbIcon,
+  UsersIcon,
   SettingsIcon,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, memo } from "react";
+import { usePendingTeamInvitationCount } from "../teams/useTeamsController";
+import { useUcsdAccount } from "../../hooks/useUcsdAccount";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
@@ -41,6 +46,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "../ui/sidebar";
+import { Badge } from "../ui/badge";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
@@ -212,6 +218,8 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  count = 0,
+  countLabel,
   tooltip = true,
   isActive = false,
   render,
@@ -220,6 +228,8 @@ function SidebarUtilityItem({
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  count?: number;
+  countLabel?: string;
   /** Off where the icon already says enough. */
   tooltip?: boolean;
   isActive?: boolean;
@@ -228,7 +238,7 @@ function SidebarUtilityItem({
 }) {
   const button = (
     <SidebarMenuButton
-      aria-label={label}
+      aria-label={count > 0 && countLabel ? `${label}, ${countLabel}` : label}
       data-getting-started-target={gettingStartedTarget}
       isActive={isActive}
       onClick={onClick}
@@ -241,6 +251,11 @@ function SidebarUtilityItem({
   return (
     <SidebarMenuItem className="relative shrink-0">
       {tooltip ? <SharedTooltipTrigger render={button} label={label} /> : button}
+      {count > 0 ? (
+        <span aria-hidden className="pointer-events-none absolute -top-1 -right-1">
+          <Badge size="sm">{count > 9 ? "9+" : count}</Badge>
+        </span>
+      ) : null}
     </SidebarMenuItem>
   );
 }
@@ -260,7 +275,11 @@ function SidebarIdeasItem({ onClick }: { onClick: () => void }) {
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  pendingTeamInvitations = 0,
+}: {
+  pendingTeamInvitations?: number;
+}) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -270,6 +289,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const isOnHelpPage = useLocation({ select: (location) => location.pathname === "/help" });
   const pullRequestsSupported = usePullRequestsSupported();
+  const teamsEnabled = useTeamsEnabled(usePrimaryEnvironmentId());
   const issuesSupported = useIssuesSupported();
   const developerMode = useDeveloperMode();
   const closeMobileSidebar = () => {
@@ -344,6 +364,21 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 onClick={handleIssuesClick}
               />
             ) : null}
+            {teamsEnabled ? (
+              <SidebarUtilityItem
+                icon={<UsersIcon />}
+                label={gt("Teams")}
+                count={pendingTeamInvitations}
+                countLabel={gt(
+                  "{count, plural, one {{count} pending invitation} other {{count} pending invitations}}",
+                  { count: pendingTeamInvitations },
+                )}
+                onClick={() => {
+                  closeMobileSidebar();
+                  void navigate({ to: "/teams" });
+                }}
+              />
+            ) : null}
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
               label={gt("Usage")}
@@ -366,13 +401,28 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
+/** Signing in happens on the Teams page; the sidebar only counts waiting invitations. */
+function SidebarTeamsUtilityMenu({ environmentId }: { environmentId: EnvironmentId }) {
+  const account = useUcsdAccount(environmentId);
+  return (
+    <SidebarUtilityMenu
+      pendingTeamInvitations={usePendingTeamInvitationCount(environmentId, account)}
+    />
+  );
+}
+
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+  const environmentId = usePrimaryEnvironmentId();
   return (
     <SidebarFooter>
       <GettingStartedSidebarEntry />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
-      <SidebarUtilityMenu />
+      {environmentId ? (
+        <SidebarTeamsUtilityMenu key={environmentId} environmentId={environmentId} />
+      ) : (
+        <SidebarUtilityMenu />
+      )}
     </SidebarFooter>
   );
 });

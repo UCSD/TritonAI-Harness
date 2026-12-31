@@ -43,6 +43,11 @@ import {
   restoreComposerDraft,
   startFanoutThread,
 } from "./chatViewSend";
+import {
+  type DraftTeamMemory,
+  inheritDraftTeamReferences,
+  restoreDraftTeamMemory,
+} from "../teams/teamMemoryDrafts";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
 interface MultipleModelSendInput {
@@ -96,6 +101,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     selections,
     targets,
     sendSnapshot,
+    teamMemory,
+    teamReferences,
     createdAt,
     attachmentsPromise,
     usesAttachmentUploads,
@@ -110,6 +117,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly selections: ReadonlyArray<ModelSelection>;
     readonly targets: ReadonlyArray<MultipleModelTarget>;
     readonly sendSnapshot: ComposerSendSnapshot;
+    /** Team context in the sent text, tracked again if that text returns to the draft. */
+    readonly teamMemory: readonly DraftTeamMemory[];
+    readonly teamReferences: readonly string[];
     readonly createdAt: string;
     readonly attachmentsPromise: ReturnType<typeof prepareTurnAttachments>;
     readonly usesAttachmentUploads: boolean;
@@ -173,6 +183,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                 environmentId,
                 input: {
                   threadId: targetThreadId,
+                  teamReferences,
                   message: {
                     messageId: newMessageId(),
                     role: "user",
@@ -250,6 +261,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       appAtomRegistry.set(fanoutSelectionsAtom, failedSelections);
       if (clearedDraft) {
         restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        // Toast recovery can run after the send settled its draft references.
+        restoreDraftTeamMemory(teamMemory);
+        inheritDraftTeamReferences(composerDraftTarget, teamReferences);
         if (composerRef.current && currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
           composerRef.current.resetCursorState({

@@ -639,7 +639,7 @@ function checkoutGitSkillPath(input: {
   });
 }
 
-function isSymbolicLinkPath(
+export function isSymbolicLinkPath(
   fs: FileSystem.FileSystem,
   absolutePath: string,
 ): Effect.Effect<boolean, PlatformError.PlatformError> {
