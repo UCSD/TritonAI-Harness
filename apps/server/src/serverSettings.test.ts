@@ -172,28 +172,11 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
-  it.effect("defaults Teams off and persists both opt-in and opt-out across reconstruction", () =>
+  it.effect("keeps Teams on by default and off across restarts once it is turned off", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
-      yield* service.updateSettings({ experimentalTeamsEnabled: true });
-      assert.isTrue(
-        (yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath)))
-          .experimentalTeamsEnabled,
-      );
-      yield* Effect.gen(function* () {
-        const restarted = yield* ServerSettingsModule.ServerSettingsService;
-        assert.isTrue((yield* restarted.getSettings).experimentalTeamsEnabled);
-        yield* restarted.updateSettings({ experimentalTeamsEnabled: false });
-      }).pipe(
-        Effect.provide(
-          Layer.fresh(ServerSettingsModule.layerUnmanagedTest).pipe(
-            Layer.provide(ManagedPolicy.layerTest()),
-          ),
-        ),
-      );
+      assert.isTrue((yield* service.getSettings).experimentalTeamsEnabled);
+      yield* service.updateSettings({ experimentalTeamsEnabled: false });
       const readAfterRestart = yield* Effect.gen(function* () {
         const restarted = yield* ServerSettingsModule.ServerSettingsService;
         return yield* restarted.getSettings;
@@ -208,11 +191,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets({ devUrl: DEV_URL }))),
   );
 
-  it.effect("keeps Teams off in Stable but preserves a Nightly opt-in from the same home", () =>
+  it.effect("keeps Teams off in Stable without changing the setting a Nightly shares", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const changes = yield* service.subscribeChanges;
-      const returned = yield* service.updateSettings({ experimentalTeamsEnabled: true });
+      assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
+      const returned = yield* service.updateSettings({ memoryEnabled: false });
       const streamed = yield* changes.pipe(Stream.take(1), Stream.runCollect);
       assert.isFalse(returned.experimentalTeamsEnabled);
       assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
@@ -220,7 +204,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         Array.from(streamed, (settings) => settings.experimentalTeamsEnabled),
         [false],
       );
-      yield* service.updateSettings({ memoryEnabled: false });
       assert.isTrue((yield* service.getPersistedSettings).experimentalTeamsEnabled);
     }).pipe(Effect.scoped, Effect.provide(layerServerSettingsWithSecrets())),
   );

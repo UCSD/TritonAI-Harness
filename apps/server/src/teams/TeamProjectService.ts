@@ -160,7 +160,7 @@ const storageUnavailable = (status: TeamStorageStatus["status"]) =>
     message:
       status === "not-configured"
         ? "Microsoft storage is not set up for this environment yet."
-        : "Connect Microsoft in Teams → your team → Shared storage, then try again.",
+        : "Connect Microsoft in Teams → your team, then try again.",
   });
 /** Complete wrappers emitted by formatTeamContext; ordinary mentions of tag names are prose. */
 const teamContextBlocks = (text: string) => {
@@ -1584,14 +1584,24 @@ export const make = Effect.gen(function* () {
       return { projects: [], storage: null, sharing: null };
     const team = yield* readyTeam(sessionId, link.teamId);
     const status = yield* daily.status(team.id);
+    // A pass only notices a missing Microsoft connection once there is work to publish.
+    const unconnected =
+      status?.state !== "held" && (yield* teamsAccess.enabled)
+        ? yield* storage.execute(sessionId, { action: "status", teamId: team.id }).pipe(
+            Effect.map((found) => found.status !== "connected"),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
     return {
       projects: [],
       storage: null,
       sharing: {
         teamId: team.id,
         teamName: team.name,
-        state: status?.state ?? ("sharing" as const),
-        message: status?.message ?? null,
+        state: unconnected ? ("held" as const) : (status?.state ?? ("sharing" as const)),
+        message: unconnected
+          ? "Connect Microsoft in Teams to share your work."
+          : (status?.message ?? null),
         lastPublishedAt: status?.lastPublishedAt ?? null,
       },
     };

@@ -118,6 +118,12 @@ export function createTeamsController(
     }
     return false;
   };
+  /** With one team there is nothing to choose, so the workspace shows it straight away. */
+  const openOnlyTeam = () => {
+    if (workspaces === 0 || !state.result || state.result.team) return;
+    const [only, another] = state.result.teams;
+    if (only?.state === "ready" && !another) void run({ action: "get", teamId: only.id });
+  };
   const run = async (command: TeamCommand): Promise<boolean> => {
     if (!active || state.busy) return false;
     // While an earlier creation is unconfirmed, only checking its exact request
@@ -144,6 +150,7 @@ export function createTeamsController(
       if (!active || generation !== request) return false;
       pendingAction = null;
       publish({ result, busy: false });
+      if (command.action === "list") openOnlyTeam();
       return true;
     } catch (error) {
       if (active && generation === request) failed(error);
@@ -170,6 +177,7 @@ export function createTeamsController(
         (view === "workspace" && state.creation?.phase === "unconfirmed")
       )
         void run({ action: "list" });
+      else if (view === "workspace") openOnlyTeam();
       let stopped = false;
       return () => {
         if (stopped) return;

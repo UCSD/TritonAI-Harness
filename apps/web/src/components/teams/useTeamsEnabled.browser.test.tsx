@@ -24,6 +24,7 @@ vi.mock("../../state/server", () => ({
 import { useTeamsEnabled, useTeamsEnabledEnvironments } from "./useTeamsEnabled";
 import { useTeamsConfigured } from "./useTeamsConfigured";
 
+const teamsOff: ServerSettings = { ...DEFAULT_SERVER_SETTINGS, experimentalTeamsEnabled: false };
 const laptop = EnvironmentId.make("laptop");
 const remote = EnvironmentId.make("remote");
 
@@ -44,11 +45,11 @@ function setup() {
   return { registry, [Symbol.dispose]: () => registry.dispose() };
 }
 
-it("requires the destination environment's explicit opt-in and grant, including after changes", async () => {
+it("follows the destination environment's setting and grant, including after changes", async () => {
   using state = setup();
   const { registry } = state;
   registry.set(grants(laptop), true);
-  registry.set(settings(remote), { ...DEFAULT_SERVER_SETTINGS, experimentalTeamsEnabled: true });
+  registry.set(settings(remote), DEFAULT_SERVER_SETTINGS);
   registry.set(grants(remote), true);
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
@@ -57,15 +58,13 @@ it("requires the destination environment's explicit opt-in and grant, including 
     { router: false },
   );
   expect(screen.container.textContent).toBe("false:true:false:remote");
-  await act(async () => registry.set(settings(laptop), DEFAULT_SERVER_SETTINGS));
+  await act(async () => registry.set(settings(laptop), teamsOff));
   expect(screen.container.textContent).toBe("false:true:false:remote");
-  await act(async () =>
-    registry.set(settings(laptop), { ...DEFAULT_SERVER_SETTINGS, experimentalTeamsEnabled: true }),
-  );
+  await act(async () => registry.set(settings(laptop), DEFAULT_SERVER_SETTINGS));
   expect(screen.container.textContent).toBe("true:true:false:laptop,remote");
   await act(async () => registry.set(grants(laptop), false));
   expect(screen.container.textContent).toBe("false:true:false:remote");
-  await act(async () => registry.set(settings(remote), DEFAULT_SERVER_SETTINGS));
+  await act(async () => registry.set(settings(remote), teamsOff));
   expect(screen.container.textContent).toBe("false:false:false:");
 });
 
@@ -76,7 +75,7 @@ it("does not discover the account service until Teams is enabled on the requeste
   using state = setup();
   const { registry } = state;
   registry.set(grants(laptop), true);
-  registry.set(settings(remote), { ...DEFAULT_SERVER_SETTINGS, experimentalTeamsEnabled: true });
+  registry.set(settings(remote), DEFAULT_SERVER_SETTINGS);
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <Configured />
@@ -85,15 +84,10 @@ it("does not discover the account service until Teams is enabled on the requeste
   );
   expect(screen.container.textContent).toBe("false");
   expect(mocks.requests).toEqual([]);
-  await act(async () =>
-    registry.set(settings(laptop), {
-      ...DEFAULT_SERVER_SETTINGS,
-      experimentalTeamsEnabled: true,
-    }),
-  );
+  await act(async () => registry.set(settings(laptop), DEFAULT_SERVER_SETTINGS));
   await expect.poll(() => screen.container.textContent).toBe("true");
   expect(mocks.requests).toEqual([laptop]);
-  await act(async () => registry.set(settings(laptop), DEFAULT_SERVER_SETTINGS));
+  await act(async () => registry.set(settings(laptop), teamsOff));
   expect(screen.container.textContent).toBe("false");
   expect(mocks.requests).toEqual([laptop]);
 });

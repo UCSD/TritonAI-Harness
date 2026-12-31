@@ -19,12 +19,33 @@ vi.mock("../../state/server", () => ({
   serverEnvironment: { teamProjects: "projects", teamStorage: "storage" },
 }));
 vi.mock("../../state/entities", () => ({ useProjects: () => [] }));
+vi.mock("../../state/projects", () => ({ projectEnvironment: { createNew: "create-new" } }));
+vi.mock("../../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (tag: string) => (tag === "storage" ? storageRequest : projectRequest),
 }));
 
-import { TeamSharedStorage } from "./TeamSharedStorage";
-import { TeamProjects } from "./TeamProjects";
+import { TeamSharedStorage, useTeamStorage } from "./TeamSharedStorage";
+import { TeamProjects, useTeamProjectLinks } from "./TeamProjects";
+
+const environmentId = EnvironmentId.make("env");
+function Storage({ onConnected = () => {} }: { onConnected?: () => void }) {
+  const storage = useTeamStorage(environmentId, teamId, onConnected);
+  return <TeamSharedStorage teamId={teamId} canWrite storage={storage} />;
+}
+function Projects() {
+  const projects = useTeamProjectLinks(environmentId, teamId);
+  return (
+    <TeamProjects
+      environmentId={environmentId}
+      teamId={teamId}
+      teamName="Alpha"
+      linkProjectId={null}
+      canWrite
+      projects={projects}
+    />
+  );
+}
 const teamId = "11111111-2222-4333-8444-555555555555";
 const path = `Memory/${"a".repeat(43)}/device/record.md`;
 const current = { path, etag: "e1", text: "Published document" };
@@ -133,14 +154,7 @@ it("retains shared-storage edits through disconnected and pending Microsoft stat
   setup();
   const onConnected = vi.fn();
   using _timers = fakeTimers();
-  await using _screen = await mount(
-    <TeamSharedStorage
-      environmentId={EnvironmentId.make("env")}
-      teamId={teamId}
-      canWrite
-      onConnected={onConnected}
-    />,
-  );
+  await using _screen = await mount(<Storage onConnected={onConnected} />);
   await edit();
   await press("Save changes");
   expectDrafts();
@@ -161,14 +175,7 @@ it("retains shared-storage edits through disconnected and pending Microsoft stat
 
 it("retains linked-project document drafts when a save needs Microsoft reconnection", async () => {
   setup();
-  await using _screen = await mount(
-    <TeamProjects
-      environmentId={EnvironmentId.make("env")}
-      teamId={teamId}
-      linkProjectId={null}
-      canWrite
-    />,
-  );
+  await using _screen = await mount(<Projects />);
   await press("Open team memory");
   await edit();
   await press("Save changes");
@@ -184,14 +191,7 @@ it("retains shared-storage drafts after the Graph sign_in_required error and rec
   setup();
   using _timers = fakeTimers();
   mocks.failureCode = "sign_in_required";
-  await using _screen = await mount(
-    <TeamSharedStorage
-      environmentId={EnvironmentId.make("env")}
-      teamId={teamId}
-      canWrite
-      onConnected={() => {}}
-    />,
-  );
+  await using _screen = await mount(<Storage />);
   await edit();
   await press("Save changes");
   expectDrafts();
@@ -210,14 +210,7 @@ it("retains shared-storage drafts after the Graph sign_in_required error and rec
 it("retains linked-project drafts after the Graph sign_in_required error", async () => {
   setup();
   mocks.failureCode = "sign_in_required";
-  await using _screen = await mount(
-    <TeamProjects
-      environmentId={EnvironmentId.make("env")}
-      teamId={teamId}
-      linkProjectId={null}
-      canWrite
-    />,
-  );
+  await using _screen = await mount(<Projects />);
   await press("Open team memory");
   await edit();
   await press("Save changes");
@@ -235,23 +228,7 @@ it.each(["shared storage", "linked project"] as const)(
   async (surface) => {
     setup();
     mocks.failureCode = "not_found";
-    await using _screen = await mount(
-      surface === "shared storage" ? (
-        <TeamSharedStorage
-          environmentId={EnvironmentId.make("env")}
-          teamId={teamId}
-          canWrite
-          onConnected={() => {}}
-        />
-      ) : (
-        <TeamProjects
-          environmentId={EnvironmentId.make("env")}
-          teamId={teamId}
-          linkProjectId={null}
-          canWrite
-        />
-      ),
-    );
+    await using _screen = await mount(surface === "shared storage" ? <Storage /> : <Projects />);
     if (surface === "linked project") await press("Open team memory");
     await edit();
     await press("Save changes");

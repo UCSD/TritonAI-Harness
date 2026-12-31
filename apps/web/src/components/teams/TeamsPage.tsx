@@ -1,8 +1,7 @@
-import { Link } from "@tanstack/react-router";
 import { useTeamsEnabled } from "./useTeamsEnabled";
-import { TeamSharedStorage } from "./TeamSharedStorage";
+import { ReadyTeam } from "./TeamSetup";
 import { TeamInviteForm } from "./TeamInviteForm";
-import { StuckProjectLinks, TeamProjects } from "./TeamProjects";
+import { StuckProjectLinks } from "./TeamProjects";
 import { HeldTeams, type HeldTeam } from "./TeamAdmin";
 import { TeamMemoryCopyControl, TeamMemoryCopyList, useTeamMemoryCopies } from "./TeamMemoryCopies";
 // @effect-diagnostics cryptoRandomUUID:off - Browser event creates a retry-stable request ID before dispatch.
@@ -156,24 +155,11 @@ export function TeamAccount({
   if (!enabled)
     return (
       <div className="space-y-3 rounded-xl border border-border p-4">
-        <h3 className="text-sm font-medium">Teams is off on this environment</h3>
+        <h3 className="text-sm font-medium">Teams is turned off on this environment</h3>
         <p className="text-sm text-muted-foreground">
-          Teams is experimental. Enable it to create or join a team with your UC San Diego account.
-          While it is off, new Teams operations, background sharing, and team skills are paused
-          here. Existing teams and project links are kept.
+          Whoever manages this environment turned Teams off. Sharing and team skills are paused
+          here, and existing teams and project links are kept.
         </p>
-        <Button
-          variant="outline"
-          render={
-            <Link
-              to="/settings/labs"
-              search={{ machine: environmentId }}
-              hash="experimental-teams"
-            />
-          }
-        >
-          Open Experimental settings
-        </Button>
       </div>
     );
   return <EnabledTeamAccount environmentId={environmentId} linkProjectId={linkProjectId} />;
@@ -370,6 +356,8 @@ function MembershipReviewDialog({
   );
 }
 
+const JOINS: ReadonlySet<TeamCommand["action"]> = new Set(["accept", "accept-pending"]);
+
 /** Changes that give or end this account's access, which the server's local copies follow. */
 const ACCESS_CHANGES: ReadonlySet<TeamCommand["action"]> = new Set([
   "accept",
@@ -408,6 +396,8 @@ export function TeamWorkspace({
   const [rename, setRename] = useState("");
   const creation = useRef<{ name: string; requestId: string } | null>(null);
   const team = result?.team;
+  // Creating or joining a team opens its setup here; the team's page reopens it.
+  const [settingUp, setSettingUp] = useState<string | null>(null);
   const archived = team?.state === "archived";
   // An archived team can't be managed; members can only remove it from their list.
   const owner = team?.canManage === true && !archived;
@@ -422,6 +412,8 @@ export function TeamWorkspace({
         setName("");
         creation.current = null;
       }
+      if (ok && (checkingCreation || JOINS.has(command.action)))
+        setSettingUp(controller.getSnapshot().result?.team?.id ?? null);
       if (ok && ACCESS_CHANGES.has(command.action)) void applyCopies({ action: "mirror-list" });
       return ok;
     });
@@ -520,6 +512,21 @@ export function TeamWorkspace({
         destructive: false,
       }
     : null;
+  const inviteForm =
+    team && owner ? (
+      <TeamInviteForm
+        key={team.id}
+        environmentId={environmentId}
+        account={account}
+        teamId={team.id}
+        ready={ready}
+        invite={(email) =>
+          run({ action: "invite", teamId: team.id, email, role, revision: team.revision })
+        }
+      >
+        <RoleSelect label="Invitation role" value={role} onChange={setRole} disabled={!ready} />
+      </TeamInviteForm>
+    ) : null;
   const copy = async (text: string, message: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -571,74 +578,13 @@ export function TeamWorkspace({
       ) : null}
       {result ? (
         <>
-          <form
-            className="flex flex-wrap items-end gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const clean = name.trim();
-              if (!clean || controller.getSnapshot().busy || controller.getSnapshot().creation)
-                return;
-              if (creation.current?.name !== clean)
-                creation.current = { name: clean, requestId: crypto.randomUUID() };
-              void run({ action: "create", ...creation.current });
-            }}
-          >
-            <label className="min-w-48 flex-1 text-sm">
-              New team name
-              <Input
-                className="mt-1"
-                value={name}
-                disabled={busy || creatingTeam !== null}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={80}
-                placeholder="e.g. Finance Operations"
-                required
-              />
-            </label>
-            <Button type="submit" disabled={busy || creatingTeam !== null || !name.trim()}>
-              {creatingTeam
-                ? creatingTeam.phase === "unconfirmed"
-                  ? "Awaiting confirmation"
-                  : "Creating…"
-                : "Create team"}
-            </Button>
-          </form>
-          {result.teams.length ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {result.teams.map((entry) => (
-                <button
-                  type="button"
-                  key={entry.id}
-                  disabled={busy}
-                  onClick={() => void run({ action: "get", teamId: entry.id })}
-                  className={`rounded-xl border p-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${team?.id === entry.id ? "border-primary bg-accent/40" : "border-border hover:bg-accent/30"}`}
-                >
-                  <div className="flex items-center gap-2">
-                    <UsersIcon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{entry.name}</span>
-                  </div>
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {entry.reference} · {entry.role} ·{" "}
-                    {entry.state === "ready"
-                      ? "Private folder ready"
-                      : entry.state === "provisioning"
-                        ? "Setting up"
-                        : entry.state === "archived"
-                          ? "Archived"
-                          : "Needs attention"}
-                  </p>
-                </button>
-              ))}
-            </div>
-          ) : !busy && !creatingTeam && !error ? (
-            <p className="py-3 text-sm text-muted-foreground">
-              You haven’t joined a team yet. Create one or accept an invitation below.
-            </p>
-          ) : null}
-          <TeamMemoryCopyList copies={copies} />
           {result.invitations.length ? (
             <section className="rounded-xl border border-border p-4">
               <h3 className="font-medium">Pending invitations</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Accepting adds a project for the team to this Harness. New work in that project is
+                summarized for everyone in the team each day.
+              </p>
               <ul className="mt-3 space-y-3">
                 {result.invitations.map((invite) => (
                   <li
@@ -678,6 +624,74 @@ export function TeamWorkspace({
                 ))}
               </ul>
             </section>
+          ) : null}
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const clean = name.trim();
+              if (!clean || controller.getSnapshot().busy || controller.getSnapshot().creation)
+                return;
+              if (creation.current?.name !== clean)
+                creation.current = { name: clean, requestId: crypto.randomUUID() };
+              void run({ action: "create", ...creation.current });
+            }}
+          >
+            <label className="min-w-48 flex-1 text-sm">
+              New team name
+              <Input
+                className="mt-1"
+                value={name}
+                disabled={busy || creatingTeam !== null}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={80}
+                placeholder="e.g. Finance Operations"
+                required
+              />
+            </label>
+            <Button type="submit" disabled={busy || creatingTeam !== null || !name.trim()}>
+              {creatingTeam
+                ? creatingTeam.phase === "unconfirmed"
+                  ? "Awaiting confirmation"
+                  : "Creating…"
+                : "Create team"}
+            </Button>
+            <p className="basis-full text-xs text-muted-foreground">
+              Harness makes a private folder and a project for the team. New work in that project is
+              summarized for everyone you invite; your other projects aren’t shared.
+            </p>
+          </form>
+          {result.teams.length ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {result.teams.map((entry) => (
+                <button
+                  type="button"
+                  key={entry.id}
+                  disabled={busy}
+                  onClick={() => void run({ action: "get", teamId: entry.id })}
+                  className={`rounded-xl border p-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${team?.id === entry.id ? "border-primary bg-accent/40" : "border-border hover:bg-accent/30"}`}
+                >
+                  <div className="flex items-center gap-2">
+                    <UsersIcon className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-medium">{entry.name}</span>
+                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {entry.reference} · {entry.role} ·{" "}
+                    {entry.state === "ready"
+                      ? "Private folder ready"
+                      : entry.state === "provisioning"
+                        ? "Setting up"
+                        : entry.state === "archived"
+                          ? "Archived"
+                          : "Needs attention"}
+                  </p>
+                </button>
+              ))}
+            </div>
+          ) : !busy && !creatingTeam && !error ? (
+            <p className="py-3 text-sm text-muted-foreground">
+              You haven’t joined a team yet. Create one, or accept an invitation.
+            </p>
           ) : null}
           <form
             className="flex flex-wrap items-end gap-3"
@@ -779,22 +793,16 @@ export function TeamWorkspace({
             </p>
           )}
           {team.state === "ready" ? (
-            <TeamSharedStorage
-              key={`storage:${team.id}:${team.storage?.folderId ?? ""}`}
+            <ReadyTeam
+              key={`${team.id}:${team.storage?.folderId ?? ""}`}
               environmentId={environmentId}
-              teamId={team.id}
-              canWrite={team.role !== "reader" || team.canManage}
-              onConnected={() => void applyCopies({ action: "mirror-list" })}
-            />
-          ) : null}
-          {team.state === "ready" ? (
-            <TeamProjects
-              key={`projects:${team.id}:${team.storage?.folderId ?? ""}`}
-              environmentId={environmentId}
-              teamId={team.id}
+              team={team}
               linkProjectId={linkProjectId}
-              canWrite={team.role !== "reader" || team.canManage}
-              onLinksChange={() => void applyCopies({ action: "mirror-list" })}
+              settingUp={settingUp === team.id}
+              onSettingUpChange={(open) => setSettingUp(open ? team.id : null)}
+              onAccessChange={() => void applyCopies({ action: "mirror-list" })}
+              inviteForm={inviteForm}
+              error={error}
             />
           ) : null}
           {team.state === "ready" ? (
@@ -881,28 +889,12 @@ export function TeamWorkspace({
           </div>
           {owner ? (
             <>
-              <TeamInviteForm
-                key={team.id}
-                environmentId={environmentId}
-                account={account}
-                teamId={team.id}
-                ready={ready}
-                invite={(email) =>
-                  run({ action: "invite", teamId: team.id, email, role, revision: team.revision })
-                }
-              >
-                <RoleSelect
-                  label="Invitation role"
-                  value={role}
-                  onChange={setRole}
-                  disabled={!ready}
-                />
-              </TeamInviteForm>
+              {inviteForm}
               {result?.invitationCode ? (
                 <div className="rounded-lg bg-muted/40 p-3">
                   <p className="text-sm">
-                    Send this code to the invited person. Access starts after they sign in and
-                    accept it.
+                    They’ll see this invitation on their Teams page once they sign in, and join when
+                    they accept it. You can also send them this code.
                   </p>
                   <p className="my-2 select-all break-all font-mono text-xs">
                     {result.invitationCode}
@@ -1008,6 +1000,7 @@ export function TeamWorkspace({
           )}
         </section>
       ) : null}
+      {result ? <TeamMemoryCopyList copies={copies} /> : null}
       <MembershipReviewDialog
         copy={reviewCopy}
         busy={busy}

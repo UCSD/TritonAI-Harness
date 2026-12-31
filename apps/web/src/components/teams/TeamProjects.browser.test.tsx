@@ -23,9 +23,11 @@ vi.mock("../../state/entities", () => ({
     { id: "p-3", environmentId: "env", title: "Office procedures" },
   ],
 }));
+vi.mock("../../state/projects", () => ({ projectEnvironment: { createNew: "create-new" } }));
+vi.mock("../../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
 vi.mock("./TeamDocuments", () => ({ TeamDocuments: () => null }));
 
-import { TeamProjects } from "./TeamProjects";
+import { TeamProjects, useTeamProjectLinks } from "./TeamProjects";
 
 let view: Screen | null = null;
 let container: HTMLElement;
@@ -45,18 +47,30 @@ function setup() {
 /** A parent that refreshes its own state whenever links are reported, as the Teams page does. */
 function Parent() {
   const [notices, setNotices] = useState(0);
+  const environmentId = EnvironmentId.make("env");
+  const projects = useTeamProjectLinks(environmentId, "team", () =>
+    setNotices((count) => count + 1),
+  );
   return (
     <div data-notices={notices}>
       <TeamProjects
-        environmentId={EnvironmentId.make("env")}
+        environmentId={environmentId}
         teamId="team"
+        teamName="Alpha"
         linkProjectId={null}
         canWrite
-        onLinksChange={() => setNotices((count) => count + 1)}
+        projects={projects}
       />
     </div>
   );
 }
+
+const openLinkForm = () =>
+  act(async () => {
+    [...container.querySelectorAll("button")]
+      .find((button) => button.textContent === "Link another project")!
+      .click();
+  });
 
 it("loads a team's projects once, however the parent reacts to the links it reports", async () => {
   setup();
@@ -70,6 +84,7 @@ it("loads a team's projects once, however the parent reacts to the links it repo
 it("requires acknowledgement of automatic sharing before linking a project", async () => {
   setup();
   await using _screen = await mount(<Parent />);
+  await openLinkForm();
   const select = container.querySelector<HTMLSelectElement>("select")!;
   await act(async () => {
     select.value = "p-2";
@@ -90,12 +105,13 @@ it("requires acknowledgement of automatic sharing before linking a project", asy
   expect(link.disabled).toBe(false);
   await act(async () => link.click());
   expect(mocks.calls).toContainEqual({ action: "bind", teamId: "team", projectId: "p-2" });
-  expect(acknowledgement.checked).toBe(false);
+  expect(container.querySelector("form")).toBeNull();
 });
 
 it("requires a fresh acknowledgement when the selected project changes", async () => {
   setup();
   await using _screen = await mount(<Parent />);
+  await openLinkForm();
   const select = container.querySelector<HTMLSelectElement>("select")!;
   const acknowledgement = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   await act(async () => {

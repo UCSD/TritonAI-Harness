@@ -1,4 +1,4 @@
-/** Internal privacy work can remove prior sharing while the experiment is paused. */
+/** Internal privacy work can remove prior sharing while Teams is paused. */
 import { TeamsError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,14 +17,14 @@ export const withPrivacyCleanup = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 // enabled again before its caller observes the failure. The transport stays unchanged.
 const experimentPaused = new TeamsError({
   code: "forbidden",
-  message: "Teams is turned off. Turn it on in Settings → Experimental to continue.",
+  message: "Teams is turned off on this environment. Ask whoever manages it to turn Teams back on.",
 });
 export const isExperimentPaused = (error: TeamsError) => error === experimentPaused;
 
 /** Capture the service, then read its latest value at each side-effect boundary. */
 export const makeAccess = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
-  // Unreadable settings cannot silently turn an experiment on.
+  // Unreadable settings cannot silently turn Teams on.
   const enabled = settings.getSettings.pipe(
     Effect.map((current) => current.experimentalTeamsEnabled === true),
     Effect.orElseSucceed(() => false),

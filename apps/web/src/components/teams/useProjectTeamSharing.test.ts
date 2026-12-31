@@ -53,6 +53,15 @@ describe("draftTeamSharingNotice", () => {
     expect(draftTeamSharingNotice(sharing)).toMatchObject({ title: "Will be shared with Alpha" });
     expect(draftTeamSharingNotice(sharing, false)).toBeNull();
   });
+
+  it("says sharing is waiting, and why, instead of promising it", () => {
+    const message = "Connect Microsoft in Teams to share your work.";
+    expect(draftTeamSharingNotice({ ...sharing, state: "held", message })).toMatchObject({
+      variant: "warning",
+      title: "Sharing with Alpha is waiting",
+      description: message,
+    });
+  });
 });
 
 describe("threadTeamSharingNotice", () => {
@@ -73,7 +82,7 @@ describe("threadTeamSharingNotice", () => {
       action: null,
     });
     expect(threadTeamSharingNotice(sharing, false, false).description).toContain(
-      "Experimental settings",
+      "until Teams is back on",
     );
     expect(threadTeamSharingNotice(sharing, false, true).action).toBe("Share this thread");
   });

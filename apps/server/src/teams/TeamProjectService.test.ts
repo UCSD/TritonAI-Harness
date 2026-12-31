@@ -885,7 +885,7 @@ describe("Team skills turned on for a project", () => {
         const savedSkills = f.values.get("team-project-skills")!.slice();
         // Fail with the real gate's exact error after the caller's initial ON check.
         const access = yield* ExperimentalTeams.makeAccess.pipe(
-          Effect.provide(ServerSettings.layerTest()),
+          Effect.provide(ServerSettings.layerTest({ experimentalTeamsEnabled: false })),
         );
         const original = account.teams;
         using lookup = vi.spyOn(account, "teams").mockImplementation((sessionId, command) =>
@@ -947,6 +947,21 @@ describe("Team skills turned on for a project", () => {
         lookup.mockRestore();
         expect(yield* sent("Plain.")).toBe("Plain.");
       }),
+  );
+
+  it.effect("says sharing is waiting until Microsoft is connected", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const { service, connect } = yield* f.make;
+      yield* service.execute("s", { action: "bind", teamId: teamA, projectId });
+      const status = service.execute("s", { action: "sharing-status", projectId });
+      expect((yield* status).sharing).toMatchObject({
+        state: "held",
+        message: "Connect Microsoft in Teams to share your work.",
+      });
+      yield* connect(teamA);
+      expect((yield* status).sharing).toMatchObject({ state: "sharing", message: null });
+    }),
   );
 
   it.effect("still says which team has a project's work while the experiment is off", () =>
@@ -1630,7 +1645,7 @@ describe("Team skills turned on for a project", () => {
       expect(status.enabledSkills).toEqual([
         expect.objectContaining({
           state: "unavailable",
-          reason: "Connect Microsoft in Teams → your team → Shared storage, then try again.",
+          reason: "Connect Microsoft in Teams → your team, then try again.",
         }),
       ]);
     }),

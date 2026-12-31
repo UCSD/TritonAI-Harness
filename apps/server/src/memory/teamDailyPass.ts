@@ -852,7 +852,7 @@ export const makeTeamDailyPass = Effect.fn("teamMemory.makeTeamDailyPass")(funct
 
   const paused = {
     state: "held",
-    message: "Experimental Teams is off, so background sharing is paused.",
+    message: "Teams is off on this environment, so background sharing is paused.",
   } as const;
   const unreadable = {
     state: "held",

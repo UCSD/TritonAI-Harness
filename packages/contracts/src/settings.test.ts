@@ -45,24 +45,21 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
-describe("experimental Teams settings", () => {
-  it("keeps existing and fresh environments off until explicitly enabled", () => {
-    expect(decodeServerSettings({}).experimentalTeamsEnabled).toBe(false);
-    expect(DEFAULT_SERVER_SETTINGS.experimentalTeamsEnabled).toBe(false);
+describe("Teams settings", () => {
+  it("keeps Teams on unless an environment turns it off", () => {
+    expect(decodeServerSettings({}).experimentalTeamsEnabled).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.experimentalTeamsEnabled).toBe(true);
     expect(decodeServerSettingsPatch({})).not.toHaveProperty("experimentalTeamsEnabled");
   });
 
-  it.each([true, false])(
-    "round-trips the environment opt-in %s and requires settings permission",
-    (enabled) => {
-      const patch = { experimentalTeamsEnabled: enabled };
-      expect(encodeServerSettings(decodeServerSettings(patch))).toMatchObject(patch);
-      expect(decodeServerSettingsPatch(patch)).toEqual(patch);
-      expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthSettingsWriteScope]);
-    },
-  );
+  it.each([true, false])("round-trips %s and requires settings permission", (enabled) => {
+    const patch = { experimentalTeamsEnabled: enabled };
+    expect(encodeServerSettings(decodeServerSettings(patch))).toMatchObject(patch);
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthSettingsWriteScope]);
+  });
 
-  it.each(["true", 1, null])("rejects non-boolean opt-ins %s", (experimentalTeamsEnabled) => {
+  it.each(["true", 1, null])("rejects the non-boolean value %s", (experimentalTeamsEnabled) => {
     expect(() => decodeServerSettings({ experimentalTeamsEnabled })).toThrow();
     expect(() => decodeServerSettingsPatch({ experimentalTeamsEnabled })).toThrow();
   });

@@ -261,45 +261,6 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
-  it("keeps the environment Teams opt-in discoverable while Team Skills are hidden", () => {
-    const available = filterAvailableSettingsSearchItems({
-      hasCloudPublicConfig: false,
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-      hasTeamsRelease: true,
-      hasTeams: false,
-    });
-    expect(searchSettings("teams", available)).toContainEqual(
-      expect.objectContaining({
-        id: "experimental-teams",
-        to: "/settings/labs",
-        scope: "environment-defaults",
-      }),
-    );
-    expect(available.some((item) => item.id === "team-skills")).toBe(false);
-    const target = getSettingsSearchTargetScope("experimental-teams");
-    expect(target?.scope).toBe("environment-defaults");
-    expect(isSettingsSearchScopeAvailable(target!.scope, "all")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(target!.scope, "environment")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(target!.scope, "project")).toBe(false);
-    expect(isSettingsSearchScopeAvailable(target!.scope, "checkout")).toBe(false);
-  });
-
-  it("hides the Teams opt-in when no connected server's release offers it", () => {
-    const available = filterAvailableSettingsSearchItems({
-      hasCloudPublicConfig: false,
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-    });
-    expect(available.some((item) => item.id === "experimental-teams")).toBe(false);
-  });
-
   it("finds Team Skills only where Teams is configured", () => {
     const availability = {
       hasCloudPublicConfig: false,

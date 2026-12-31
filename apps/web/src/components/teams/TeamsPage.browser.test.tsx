@@ -49,8 +49,10 @@ vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => null,
 }));
 vi.mock("../../hooks/useUcsdAccount", () => ({ useUcsdAccount: vi.fn() }));
-vi.mock("./TeamSharedStorage", () => ({ TeamSharedStorage: () => null }));
-vi.mock("./TeamProjects", () => ({ TeamProjects: () => null, StuckProjectLinks: () => null }));
+vi.mock("./TeamSetup", () => ({
+  ReadyTeam: ({ settingUp }: { settingUp: boolean }) => (settingUp ? "Setup is open" : null),
+}));
+vi.mock("./TeamProjects", () => ({ StuckProjectLinks: () => null }));
 vi.mock("./TeamMemoryCopies", () => ({
   useTeamMemoryCopies: () => ({
     mirrors: [],
@@ -209,6 +211,7 @@ it("keeps creation visible through a timeout and shows the ready team without a 
   expect(input.disabled).toBe(false);
   expect(mocks.calls[1]).toEqual(mocks.calls[0]);
   expect(mocks.calls[2]).toEqual({ action: "get", teamId: TEAM_ID });
+  expect(container.textContent).toContain("Setup is open");
 });
 
 it("offers an explicit status check without an empty-state or failure message when creation stays unconfirmed", async () => {
@@ -587,7 +590,7 @@ it("shows a reader recorded before owners and members as read-only and offers on
   ]);
 });
 
-it("offers the Teams switch only where the environment's release includes Teams", async () => {
+it("says whether Teams is missing from the release or turned off on the environment", async () => {
   setup();
   mocks.teamsEnabled = false;
   const environmentId = EnvironmentId.make("env");
@@ -599,13 +602,12 @@ it("offers the Teams switch only where the environment's release includes Teams"
       <TeamAccount environmentId={environmentId} linkProjectId={null} />,
     );
     expect(stable.container.textContent).toContain("It is available in Nightly.");
-    expect(stable.container.textContent).not.toContain("Open Experimental settings");
     await stable.unmount();
     mocks.serverConfigs = release(true);
     const nightly = await renderComponent(
       <TeamAccount environmentId={environmentId} linkProjectId={null} />,
     );
-    expect(nightly.container.textContent).toContain("Open Experimental settings");
+    expect(nightly.container.textContent).toContain("Teams is turned off on this environment");
   } finally {
     mocks.teamsEnabled = true;
   }

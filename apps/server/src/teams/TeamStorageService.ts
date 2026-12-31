@@ -770,7 +770,7 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
                 message:
                   status.status === "not-configured"
                     ? "Microsoft storage is not set up for this environment yet."
-                    : "Connect Microsoft in Teams → your team → Shared storage, then try again.",
+                    : "Connect Microsoft in Teams → your team, then try again.",
               }),
             ),
       ),

@@ -9,19 +9,16 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { TeamDocuments } from "./TeamDocuments";
 
-/** Mounted only for the current account and a ready team; no cross-account or persistent UI cache. */
-export function TeamSharedStorage({
-  environmentId,
-  teamId,
-  canWrite,
-  onConnected,
-}: {
-  environmentId: EnvironmentId;
-  teamId: string;
-  canWrite: boolean;
+/**
+ * One ready team's Microsoft connection and files, shared by the views that show them. Used only
+ * for the current account; no cross-account or persistent UI cache.
+ */
+export function useTeamStorage(
+  environmentId: EnvironmentId,
+  teamId: string,
   /** Microsoft was just connected here, so status shown elsewhere may be out of date. */
-  onConnected: () => void;
-}) {
+  onConnected: () => void,
+) {
   const request = useAtomCommand(serverEnvironment.teamStorage, { reportFailure: false });
   const [state, setState] = useState<TeamStorageStatus | null>(null);
   const [editorState, setEditorState] = useState<TeamStorageStatus | null>(null);
@@ -102,6 +99,43 @@ export function TeamSharedStorage({
     );
     return () => clearTimeout(timer);
   }, [busy, run, state, teamId]);
+  return { state, editorState, error, busy, run };
+}
+
+export type TeamStorage = ReturnType<typeof useTeamStorage>;
+
+/** The code Microsoft asks for while its sign-in page is open. */
+export function MicrosoftSignInCode({ state }: { state: TeamStorageStatus }) {
+  return (
+    <div className="space-y-2 rounded-lg bg-muted/40 p-3 text-sm">
+      <p>Enter this code on the Microsoft sign-in page using your UCSD account.</p>
+      <p className="select-all font-mono font-semibold tracking-widest">{state.userCode}</p>
+      {state.verificationUri ? (
+        <Button
+          variant="outline"
+          onClick={() => void ensureLocalApi().shell.openExternal(state.verificationUri!)}
+        >
+          Reopen Microsoft sign-in
+        </Button>
+      ) : null}
+      {state.expiresAt ? (
+        <p className="text-xs text-muted-foreground">
+          Code expires {new Date(state.expiresAt).toLocaleTimeString()}.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function TeamSharedStorage({
+  teamId,
+  canWrite,
+  storage: { state, editorState, error, busy, run },
+}: {
+  teamId: string;
+  canWrite: boolean;
+  storage: TeamStorage;
+}) {
   return (
     <section className="space-y-3 border-t border-border pt-4">
       <h4 className="text-sm font-medium">Shared storage</h4>
@@ -120,25 +154,7 @@ export function TeamSharedStorage({
           Connect your UCSD Microsoft account to open this team’s shared files inside Harness.
         </p>
       ) : null}
-      {state?.status === "pending" ? (
-        <div className="space-y-2 rounded-lg bg-muted/40 p-3 text-sm">
-          <p>Enter this code on the Microsoft sign-in page using your UCSD account.</p>
-          <p className="select-all font-mono font-semibold tracking-widest">{state.userCode}</p>
-          {state.verificationUri ? (
-            <Button
-              variant="outline"
-              onClick={() => void ensureLocalApi().shell.openExternal(state.verificationUri!)}
-            >
-              Reopen Microsoft sign-in
-            </Button>
-          ) : null}
-          {state.expiresAt ? (
-            <p className="text-xs text-muted-foreground">
-              Code expires {new Date(state.expiresAt).toLocaleTimeString()}.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      {state?.status === "pending" ? <MicrosoftSignInCode state={state} /> : null}
       <div className="flex flex-wrap gap-2">
         {state?.status === "disconnected" ? (
           <Button disabled={busy} onClick={() => void run({ action: "connect", teamId })}>

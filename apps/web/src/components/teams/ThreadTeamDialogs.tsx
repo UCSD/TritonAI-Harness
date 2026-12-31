@@ -58,7 +58,7 @@ export function storageProblem(result: TeamProjectResult): string | null {
       return "Microsoft storage is not set up for this environment yet.";
     case "disconnected":
     case "pending":
-      return "Connect Microsoft in Teams → your team → Shared storage, then try again.";
+      return "Connect Microsoft in Teams → your team, then try again.";
     default:
       return null;
   }
@@ -81,8 +81,7 @@ export function SignedIn({
   if (!allowed)
     return (
       <p className="text-sm text-muted-foreground">
-        Teams is off or unavailable on this environment. Enable it in Settings → General →
-        Experimental.
+        Teams is turned off or unavailable on this environment.
       </p>
     );
   if (!account) return <p className="text-sm text-muted-foreground">Checking your account…</p>;

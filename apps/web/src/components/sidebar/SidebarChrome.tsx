@@ -10,7 +10,6 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, memo } from "react";
-import { SidebarAccount } from "../teams/SidebarAccount";
 import { usePendingTeamInvitationCount } from "../teams/useTeamsController";
 import { useUcsdAccount } from "../../hooks/useUcsdAccount";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -402,16 +401,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   );
 });
 
-/** The account and the Teams item's invitation count share one account check. */
-function SidebarAccountFooter({ environmentId }: { environmentId: EnvironmentId }) {
+/** Signing in happens on the Teams page; the sidebar only counts waiting invitations. */
+function SidebarTeamsUtilityMenu({ environmentId }: { environmentId: EnvironmentId }) {
   const account = useUcsdAccount(environmentId);
-  const teamsEnabled = useTeamsEnabled(environmentId);
-  const pendingTeamInvitations = usePendingTeamInvitationCount(environmentId, account);
   return (
-    <>
-      <SidebarAccount {...account} teamsEnabled={teamsEnabled} />
-      <SidebarUtilityMenu pendingTeamInvitations={pendingTeamInvitations} />
-    </>
+    <SidebarUtilityMenu
+      pendingTeamInvitations={usePendingTeamInvitationCount(environmentId, account)}
+    />
   );
 }
 
@@ -423,7 +419,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
       {environmentId ? (
-        <SidebarAccountFooter key={environmentId} environmentId={environmentId} />
+        <SidebarTeamsUtilityMenu key={environmentId} environmentId={environmentId} />
       ) : (
         <SidebarUtilityMenu />
       )}

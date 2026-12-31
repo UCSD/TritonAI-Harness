@@ -2,7 +2,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type ProjectId, type TeamMemoryReference, type ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
 import { UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type ComposerThreadTarget, composerTargetKey } from "../../composerDraftStore";
@@ -129,21 +128,6 @@ export function useThreadTeams(input: {
               {notice.action}
             </Button>
           ) : null}
-          {!teamsEnabled ? (
-            <Button
-              size="xs"
-              variant="outline"
-              render={
-                <Link
-                  to="/settings/labs"
-                  search={{ machine: thread.environmentId }}
-                  hash="experimental-teams"
-                />
-              }
-            >
-              Experimental settings
-            </Button>
-          ) : null}
         </>
       ),
     };
@@ -186,7 +170,7 @@ export function useThreadTeams(input: {
             updated: false,
             title: "Team skills are paused",
             description:
-              "Teams is off on this environment, so project team skills are not added to messages. Enable Teams in Experimental settings to use them again.",
+              "Teams is turned off on this environment, so team skills aren’t added to your messages.",
           }
         : null
       : projectTeamSkills.problem
@@ -209,21 +193,7 @@ export function useThreadTeams(input: {
         <ManageTeamSkillsButton environmentId={thread.environmentId} projectId={thread.projectId}>
           {notice.updated ? "See changes" : "Manage"}
         </ManageTeamSkillsButton>
-      ) : (
-        <Button
-          size="xs"
-          variant="outline"
-          render={
-            <Link
-              to="/settings/labs"
-              search={{ machine: thread.environmentId }}
-              hash="experimental-teams"
-            />
-          }
-        >
-          Experimental settings
-        </Button>
-      ),
+      ) : null,
     };
   })() as ComposerBannerStackItem | null;
   // Team memory in an unsent draft stays visible with a way out until it is sent or removed.

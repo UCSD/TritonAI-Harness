@@ -265,7 +265,7 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
     error.code === "sign_in_required"
       ? note(
           teamId,
-          "Reconnect Microsoft in Teams → your team → Shared storage to keep this copy up to date.",
+          "Reconnect Microsoft in Teams → your team to keep this copy up to date.",
           "microsoft",
         )
       : note(teamId, error.message);
@@ -274,7 +274,7 @@ export const makeTeamMemoryMirror = Effect.fn("teamMemoryMirror.make")(function*
       teamId,
       status === "not-configured"
         ? "Microsoft storage is not set up for this environment yet."
-        : "Connect Microsoft in Teams → your team → Shared storage to keep this copy up to date.",
+        : "Connect Microsoft in Teams → your team to keep this copy up to date.",
       "microsoft",
     );
 

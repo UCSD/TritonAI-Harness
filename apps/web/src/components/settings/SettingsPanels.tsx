@@ -1,5 +1,3 @@
-import { ExperimentalTeamsSetting, useTeamsOffered } from "./ExperimentalTeamsSetting";
-import { isFeatureAvailable } from "~/features";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ComputerUseSetting } from "./ComputerUseSetting";
@@ -816,10 +814,7 @@ function CollapsedFeaturesSection({
   );
 }
 
-const EXPERIMENTAL_FEATURE_TARGET_IDS: ReadonlySet<string> = new Set([
-  "experimental-guided-tour",
-  "experimental-teams",
-]);
+const EXPERIMENTAL_FEATURE_TARGET_IDS: ReadonlySet<string> = new Set(["experimental-guided-tour"]);
 
 /**
  * Features still being tried out. Each stays off, with no other entry point, until it is
@@ -832,47 +827,41 @@ export function ExperimentalFeaturesSection() {
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
   const guidedTourEnabled = settings.experimentalGuidedTourEnabled;
-  const teamsOffered = useTeamsOffered();
-  const guidedTourOffered = isFeatureAvailable("guidedTour");
-  if (!teamsOffered && !guidedTourOffered) return null;
   return (
     <CollapsedFeaturesSection
       id="experimental-features"
       title={gt("Experimental")}
       targetIds={EXPERIMENTAL_FEATURE_TARGET_IDS}
     >
-      {teamsOffered ? <ExperimentalTeamsSetting /> : null}
-      {guidedTourOffered ? (
-        <SettingsRow
-          {...setting("experimental-guided-tour")}
-          description={gt(
-            "Guided chapters for people new to AI: practice a conversation, connect your work, use files, and explore Ideas. Turn it on to show Start tour and Getting started.",
-          )}
-          control={
-            <div className="flex items-center gap-2">
-              {guidedTourEnabled ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    void navigate({ to: "/guided-tour" });
-                  }}
-                >
-                  <T>Start tour</T>
-                </Button>
-              ) : null}
-              <Switch
-                checked={guidedTourEnabled}
-                onCheckedChange={(checked) => {
-                  if (!checked) cancelGettingStartedPreparation();
-                  updateSettings({ experimentalGuidedTourEnabled: Boolean(checked) });
+      <SettingsRow
+        {...setting("experimental-guided-tour")}
+        description={gt(
+          "Guided chapters for people new to AI: practice a conversation, connect your work, use files, and explore Ideas. Turn it on to show Start tour and Getting started.",
+        )}
+        control={
+          <div className="flex items-center gap-2">
+            {guidedTourEnabled ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void navigate({ to: "/guided-tour" });
                 }}
-                aria-label={gt("Guided tour (experimental)")}
-              />
-            </div>
-          }
-        />
-      ) : null}
+              >
+                <T>Start tour</T>
+              </Button>
+            ) : null}
+            <Switch
+              checked={guidedTourEnabled}
+              onCheckedChange={(checked) => {
+                if (!checked) cancelGettingStartedPreparation();
+                updateSettings({ experimentalGuidedTourEnabled: Boolean(checked) });
+              }}
+              aria-label={gt("Guided tour (experimental)")}
+            />
+          </div>
+        }
+      />
     </CollapsedFeaturesSection>
   );
 }

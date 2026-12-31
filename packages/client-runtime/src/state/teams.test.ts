@@ -270,7 +270,7 @@ describe("team account lifecycle", () => {
     expect(controller.getSnapshot().result).toBeNull();
   });
   it("keeps the account's teams when an invitation is refused", async () => {
-    const listed: TeamsResult = { ...empty, teams: [openedTeam] };
+    const listed: TeamsResult = { ...empty, teams: [openedTeam, { ...openedTeam, id: "other" }] };
     const execute = vi
       .fn()
       .mockResolvedValueOnce(listed)
@@ -492,6 +492,29 @@ describe("pending invitation count", () => {
     stopSecondPage();
     expect(controller.getSnapshot().result).toEqual(invited("a"));
     stopSidebar();
+  });
+
+  it("opens the account's only team on its page, and never picks between several", async () => {
+    const only = { ...empty, teams: [openedTeam] };
+    const execute = vi.fn().mockResolvedValue(only);
+    const controller = createTeamsController(execute);
+    const stopIndicator = controller.activate("indicator");
+    await vi.waitFor(() => expect(controller.getSnapshot().result).toEqual(only));
+    expect(execute.mock.calls).toEqual([[{ action: "list" }]]);
+
+    execute.mockResolvedValue({ ...only, team: openedTeam });
+    const stopPage = controller.activate();
+    await vi.waitFor(() => expect(controller.getSnapshot().result?.team).toEqual(openedTeam));
+    expect(execute).toHaveBeenLastCalledWith({ action: "get", teamId: "team" });
+    stopPage();
+    stopIndicator();
+
+    execute.mockClear();
+    execute.mockResolvedValue({ ...empty, teams: [openedTeam, { ...openedTeam, id: "other" }] });
+    const stopSecond = controller.activate();
+    await vi.waitFor(() => expect(controller.getSnapshot().result?.teams).toHaveLength(2));
+    expect(execute.mock.calls).toEqual([[{ action: "list" }]]);
+    stopSecond();
   });
 
   it("refreshes on account checks only when stale and no team is open", async () => {

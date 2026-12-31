@@ -82,12 +82,15 @@ describe("Local team copies", () => {
         const team = yield* memberOfTeam;
         const [copy] = yield* team.source.teams;
         const saved = yield* stopOtherTeam(team);
-        // The real account service rejects at its experiment gate before reading credentials.
+        // The real account service rejects at its Teams gate before reading credentials.
         const pausedAccount = yield* Account.make({
           serviceUrl: "https://accounts.example.test",
         }).pipe(
           Effect.provide(
-            Layer.mergeAll(ServerSettings.layerTest(), Layer.mock(ServerSecretStore)({})),
+            Layer.mergeAll(
+              ServerSettings.layerTest({ experimentalTeamsEnabled: false }),
+              Layer.mock(ServerSecretStore)({}),
+            ),
           ),
         );
         const original = team.account.teams;

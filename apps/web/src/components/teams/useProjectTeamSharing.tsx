@@ -104,6 +104,14 @@ export function useSetThreadTeamSharing() {
 /** What the composer says before a new thread's first message, or null when nothing would be shared. */
 export function draftTeamSharingNotice(sharing: TeamProjectSharing, teamsEnabled = true) {
   if (!teamsEnabled) return null;
+  if (sharing.state === "held")
+    return {
+      variant: "warning" as const,
+      title: `Sharing with ${sharing.teamName} is waiting`,
+      description:
+        sharing.message ?? "Your work here will be added to the team's memory once it can be.",
+      action: null,
+    };
   return {
     variant: "info" as const,
     title: `Will be shared with ${sharing.teamName}`,
@@ -164,7 +172,7 @@ export function threadTeamSharingNotice(
       title: `Not shared with ${sharing.teamName}`,
       description: teamsEnabled
         ? "You chose Don't share this thread, so its work stays out of the team's daily memory."
-        : "You chose Don't share this thread, so its work stays out of the team's daily memory. Teams is off on this environment; enable it in Experimental settings before sharing again.",
+        : "You chose Don't share this thread, so its work stays out of the team's daily memory. Teams is turned off on this environment, so it can't be shared again until Teams is back on.",
       action: teamsEnabled ? "Share this thread" : null,
     };
   if (!teamsEnabled)

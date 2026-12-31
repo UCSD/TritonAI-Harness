@@ -466,7 +466,7 @@ it.layer(NodeServices.layer)("team daily memory", (it) => {
           assert.notInclude(withdrawn, "withdraw later");
           assert.notInclude(withdrawn, "unpublished while paused");
           assert.strictEqual(harness.prompts.length, prompts);
-          assert.include((yield* pass.status(TEAM_A))!.message!, "Experimental Teams is off");
+          assert.include((yield* pass.status(TEAM_A))!.message!, "Teams is off");
 
           yield* settings.updateSettings({ experimentalTeamsEnabled: true });
           assert.deepInclude(yield* pass.status(TEAM_A), { state: "sharing", message: null });

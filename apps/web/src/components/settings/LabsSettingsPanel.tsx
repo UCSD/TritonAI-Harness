@@ -27,6 +27,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { isFeatureAvailable } from "~/features";
 import { ExperimentalFeaturesSection } from "./SettingsPanels";
 import {
   useScopedSettings,
@@ -53,7 +54,7 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
-      <ExperimentalFeaturesSection />
+      {isFeatureAvailable("guidedTour") ? <ExperimentalFeaturesSection /> : null}
     </SettingsPageContainer>
   );
 }

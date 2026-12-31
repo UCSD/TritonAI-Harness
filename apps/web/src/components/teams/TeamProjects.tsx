@@ -12,7 +12,10 @@ import type {
   TeamStorageStatus,
 } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useProjects } from "../../state/entities";
+import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -70,48 +73,91 @@ export function useTeamProjectRequest(environmentId: EnvironmentId) {
   return { run, busy, error };
 }
 
-/** Mounted inside one signed-in account's ready team, so account or team changes discard it. */
-export function TeamProjects({
-  environmentId,
-  teamId,
-  linkProjectId,
-  canWrite,
-  onLinksChange,
-}: {
-  environmentId: EnvironmentId;
-  teamId: string;
-  /** Chosen in the link form when it can still be linked. */
-  linkProjectId: ProjectId | null;
-  canWrite: boolean;
+/** One ready team's linked projects in this environment, shared by the views that show them. */
+export function useTeamProjectLinks(
+  environmentId: EnvironmentId,
+  teamId: string,
   /** Whether any project here is linked, after each load, link, or unlink. */
-  onLinksChange?: (linked: boolean) => void;
-}) {
+  onLinksChange?: (linked: boolean) => void,
+) {
   const { run, busy, error } = useTeamProjectRequest(environmentId);
-  const projects = useProjects();
+  const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const [links, setLinks] = useState<readonly TeamProjectLink[] | null>(null);
-  const [sharingAcknowledged, setSharingAcknowledged] = useState(false);
-  const [preferredChoice, setChoice] = useState<string>(linkProjectId ?? "");
-  const [open, setOpen] = useState<{ projectId: ProjectId; kind: "memory" | "skill" } | null>(null);
-  const [confirmUnlink, setConfirmUnlink] = useState<ProjectId | null>(null);
-  const apply = useStableCallback(async (command: TeamProjectCommand) => {
+  const [making, setMaking] = useState(false);
+  const [makeError, setMakeError] = useState<string | null>(null);
+  const makingNow = useRef(false);
+  const made = useRef<ProjectId | null>(null);
+  const apply = useStableCallback(async (command: TeamProjectCommand): Promise<boolean> => {
     const result = await run(command);
-    if (!result) return;
+    if (!result) return false;
     if ("error" in result) {
       if (!retryable(result.error)) setLinks(null);
-      return;
+      return false;
     }
     setLinks(result.projects);
-    setConfirmUnlink(null);
-    if (command.action === "bind") setSharingAcknowledged(false);
     onLinksChange?.(result.projects.length > 0);
-    setOpen((current) =>
-      result.projects.some((link) => link.projectId === current?.projectId) ? current : null,
-    );
+    return true;
+  });
+  // The project gets a new, empty folder, so linking it shares nothing already on this computer.
+  const makeProject = useStableCallback(async (name: string) => {
+    if (makingNow.current) return;
+    makingNow.current = true;
+    setMaking(true);
+    setMakeError(null);
+    // After a failed link, trying again links the project already made instead of adding another.
+    if (made.current === null) {
+      const response = await createNew({ environmentId, input: { name } });
+      if (response._tag === "Success") made.current = response.value.projectId;
+      else {
+        const cause = squashAtomCommandFailure(response);
+        setMakeError(cause instanceof Error ? cause.message : "The project couldn’t be made.");
+      }
+    }
+    if (made.current !== null && (await apply({ action: "bind", teamId, projectId: made.current })))
+      made.current = null;
+    makingNow.current = false;
+    setMaking(false);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the team's linked projects when its card mounts.
   useEffect(() => {
     void apply({ action: "list", teamId });
   }, [apply, teamId]);
+  return { links, busy: busy || making, making, error: makeError ?? error, apply, makeProject };
+}
+
+export type TeamProjectLinks = ReturnType<typeof useTeamProjectLinks>;
+
+/** Mounted inside one signed-in account's ready team, so account or team changes discard it. */
+export function TeamProjects({
+  environmentId,
+  teamId,
+  teamName,
+  linkProjectId,
+  canWrite,
+  projects: { links, busy, making, error, apply, makeProject },
+}: {
+  environmentId: EnvironmentId;
+  teamId: string;
+  teamName: string;
+  /** Chosen in the link form when it can still be linked. */
+  linkProjectId: ProjectId | null;
+  canWrite: boolean;
+  projects: TeamProjectLinks;
+}) {
+  const projects = useProjects();
+  const startThread = useNewThreadHandler();
+  const [linking, setLinking] = useState(linkProjectId !== null);
+  const [sharingAcknowledged, setSharingAcknowledged] = useState(false);
+  const [preferredChoice, setChoice] = useState<string>(linkProjectId ?? "");
+  const [open, setOpen] = useState<{ projectId: ProjectId; kind: "memory" | "skill" } | null>(null);
+  const [confirmUnlink, setConfirmUnlink] = useState<ProjectId | null>(null);
+  const change = async (command: Extract<TeamProjectCommand, { action: "bind" | "unbind" }>) => {
+    if (!(await apply(command))) return;
+    setConfirmUnlink(null);
+    setSharingAcknowledged(false);
+    if (command.action === "bind") setLinking(false);
+    else setOpen((current) => (current?.projectId === command.projectId ? null : current));
+  };
   const linked = new Set(links?.map((link) => link.projectId));
   const available = projects.filter(
     (project) => project.environmentId === environmentId && !linked.has(project.id),
@@ -127,9 +173,8 @@ export function TeamProjects({
       <div className="space-y-1">
         <h4 className="text-sm font-medium">Team projects</h4>
         <p className="text-xs text-muted-foreground">
-          Link a project in this Harness environment to work with this team’s memory and skills.
-          Linking does not share the project’s files or chats, and other members link their own
-          projects.
+          New work in a linked project is summarized for everyone in this team each day. Its files
+          and full chats stay in this Harness environment, and other members use their own projects.
         </p>
       </div>
       {error ? (
@@ -151,7 +196,14 @@ export function TeamProjects({
             <ul className="divide-y divide-border rounded-lg border border-border px-3">
               {links.map((link) => (
                 <li key={link.projectId} className="flex flex-wrap items-center gap-2 py-2">
-                  <span className="min-w-0 flex-1 truncate text-sm">{link.projectTitle}</span>
+                  <span className="min-w-40 flex-1 truncate text-sm">{link.projectTitle}</span>
+                  <Button
+                    size="sm"
+                    aria-label={`New thread in ${link.projectTitle}`}
+                    onClick={() => void startThread(scopeProjectRef(environmentId, link.projectId))}
+                  >
+                    New thread
+                  </Button>
                   <Button
                     size="sm"
                     variant={isOpen(link.projectId, "memory") ? "secondary" : "outline"}
@@ -174,7 +226,7 @@ export function TeamProjects({
                       variant="destructive"
                       disabled={busy}
                       onClick={() =>
-                        void apply({ action: "unbind", teamId, projectId: link.projectId })
+                        void change({ action: "unbind", teamId, projectId: link.projectId })
                       }
                     >
                       Confirm unlink
@@ -193,16 +245,30 @@ export function TeamProjects({
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-muted-foreground">No projects are linked yet.</p>
+            <p className="text-sm text-muted-foreground">
+              No projects are linked yet. Harness can make one for this team in a new, empty folder.
+            </p>
           )}
-          {available.length ? (
+          <div className="flex flex-wrap gap-2">
+            {links.length === 0 ? (
+              <Button disabled={busy} onClick={() => void makeProject(teamName)}>
+                {making ? "Making the project…" : "Make a team project"}
+              </Button>
+            ) : null}
+            {available.length && !linking ? (
+              <Button variant="outline" disabled={busy} onClick={() => setLinking(true)}>
+                {links.length ? "Link another project" : "Link a project you have"}
+              </Button>
+            ) : null}
+          </div>
+          {available.length && linking ? (
             <form
               className="flex flex-wrap items-end gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 const project = available.find((entry) => entry.id === choice);
                 if (project && sharingAcknowledged)
-                  void apply({ action: "bind", teamId, projectId: project.id });
+                  void change({ action: "bind", teamId, projectId: project.id });
               }}
             >
               <label className="min-w-0 flex-1 space-y-1 text-xs">
@@ -248,11 +314,10 @@ export function TeamProjects({
               <Button type="submit" disabled={busy || !choice || !sharingAcknowledged}>
                 Link and share new summaries
               </Button>
+              <Button variant="ghost" disabled={busy} onClick={() => setLinking(false)}>
+                Cancel
+              </Button>
             </form>
-          ) : links.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              Add a project to Harness first, then link it here.
-            </p>
           ) : null}
         </>
       )}
@@ -436,7 +501,8 @@ function TeamProjectDocuments({
       ) : null}
       {state?.status === "disconnected" || state?.status === "pending" ? (
         <p className="text-sm text-muted-foreground">
-          Connect Microsoft in Shared storage above, then refresh team memory.
+          Connect Microsoft for this team above, then refresh team{" "}
+          {kind === "skill" ? "skills" : "memory"}.
         </p>
       ) : null}
       {state?.status === "not-configured" ? (

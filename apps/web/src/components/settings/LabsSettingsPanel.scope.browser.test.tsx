@@ -127,37 +127,3 @@ it("shows Boring sidebar device preferences read-only while a project is selecte
     expect(screen.getByRole("switch", { name }).element().closest("[inert]")).not.toBeNull();
   }
 });
-
-it.each([
-  { release: "a Nightly", capabilities: { teams: true }, offered: 1 },
-  { release: "a Stable", capabilities: {}, offered: 0 },
-])("offers the Teams opt-in $offered time(s) on $release server", async (server) => {
-  const original = environments[0]!;
-  environments[0] = {
-    ...original,
-    serverConfig: {
-      ...config,
-      environment: {
-        ...config.environment,
-        capabilities: { ...config.environment.capabilities, ...server.capabilities },
-      },
-    },
-  };
-  try {
-    await using screen = await render(
-      <SettingsScopeProvider search={{}} onChange={() => {}}>
-        <LabsSettingsPanel />
-      </SettingsScopeProvider>,
-      { router: "/settings/labs" },
-    );
-    await screen.getByRole("button", { name: "Experimental" }).click();
-    await expect
-      .element(screen.getByRole("switch", { name: "Guided tour (experimental)" }))
-      .toBeVisible();
-    expect(screen.getByRole("switch", { name: "Teams (experimental)" }).elements()).toHaveLength(
-      server.offered,
-    );
-  } finally {
-    environments[0] = original;
-  }
-});

@@ -1,25 +1,38 @@
 # Teams (experimental)
 
-Teams is available in Nightly and development builds; Stable releases do not
-offer it. A Stable environment keeps Teams off even if you turned it on in Nightly.
+Teams is available in Nightly and development builds of the web and desktop
+apps; Stable releases do not offer it. The team storage service must be
+configured by your administrator.
 
-Open **Settings → Labs → Experimental** and turn on **Teams** for the
-Harness environment you want to use. Each environment starts with Teams off;
-changing this requires permission to edit its settings. Then choose **Open Teams**
-or **Teams** in the sidebar and sign in with UC San Diego. The team storage
-service must be configured by your administrator.
-Turning Teams off pauses new Teams operations, background sharing, and team
-skills on that environment. Existing teams, invitations, project links, and the
-team skills you turned on, with their files, are kept, so you can turn it on
-again to continue.
-Teams is available in the web and desktop clients. Once Teams is set up, the
-command palette offers **Open Teams**, **Link project to a team** for the
-current project, and, in a project thread, the share and team skill actions
-described below.
+Choose **Teams** at the bottom of the sidebar and sign in with UC San Diego.
+Give your team a name and choose **Create team**. A setup window then walks
+through the rest:
 
-Create a team, or accept a pending invitation in Teams. Owners invite specific
-UCSD addresses; creating an invitation sends no email and grants no access.
-Enter an address and choose **Check address** first. Harness looks the
+1. **Team project.** Harness makes a new project for the team, named after it,
+   with its own empty folder. New work in it is summarized for the team; your
+   other projects aren't shared.
+2. **Microsoft account.** The team's files, memory, and skills are kept in UC
+   San Diego's SharePoint. Connect with your UCSD account once: you stay
+   connected for every team, until you sign out of Teams.
+3. **Teammates.** Invite people now, or later from the team's page.
+
+Someone who accepts an invitation gets the same window without the last step,
+and their own project for the team. You can close it at any point. Without
+Microsoft, the team and its project still work, but you can't open the team's files, memory,
+or skills, and nothing you do is shared yet: the message box says sharing is
+waiting, and the team's page keeps offering **Finish setup**. Once you connect,
+the work that was waiting is summarized.
+
+Once you're signed in, the command palette offers **Open Teams**, **Link
+project to a team** for the current project, and, in a project thread, the share
+and team skill actions described below.
+
+If your administrator turns Teams off for an environment, new Teams operations,
+background sharing, and team skills pause there. Teams, invitations, project
+links, and the team skills you turned on are kept for when it's back on.
+
+Owners invite specific UCSD addresses; creating an invitation sends no email and
+grants no access. Enter an address and choose **Check address** first. Harness looks the
 address up in the UCSD directory and shows the name of the account that uses
 it, and you can invite only after it's found. Addresses with no account, more
 than one account, or a guest account can't be invited. Lookup uses your
@@ -28,8 +41,9 @@ UCSD account you use for Teams. Where this Harness can't look addresses up, it
 says it hasn't confirmed the address and offers **Create unconfirmed
 invitation**: check the spelling, because whoever signs in as that address
 can accept.
-The recipient must sign in with that account and choose **Accept** before
-joining. You can also paste an invitation code from the team owner.
+The recipient sees the invitation at the top of their own Teams page once they
+sign in with that account, and joins by choosing **Accept**. You can also send
+them the invitation code to paste there.
 Invitations belong to the team, not the owner who created them: they stay
 valid if that person stops being an owner or transfers ownership, and any
 owner can cancel one. If the person who created an invitation leaves the team
@@ -75,9 +89,9 @@ with the team reference, to restore or delete an archived team's files.
 Members still see the team marked **Archived** until they choose **Remove from
 your list**.
 
-Connect the matching UCSD Microsoft account to open shared storage. Besides the
-daily team memory described below, you can publish a work summary, SOP, or
-skill document yourself; all team members can read it.
+**Shared storage** on the team's page opens once Microsoft is connected. Besides
+the daily team memory described below, you can publish a work summary, SOP, or
+skill document there yourself; all team members can read it.
 A skill document needs a short description of what it's for, and can't contain
 hidden or control characters.
 Project labels organize documents within a team. They do not restrict access
@@ -94,13 +108,14 @@ earlier text, copy it into the document and save it. Names come from the
 Microsoft account that saved the version, so they can differ from the member
 name on the document's folder.
 
-To make a Harness project a team workspace, open the team, choose the project
-in this Harness environment under **Team projects**, review who can read the automatic
-summaries, acknowledge the sharing notice, and select **Link and share new summaries**.
-Your new work in it is then shared with the team's daily memory, as
-described below. Then choose **Open team memory** or **Open team
-skills** to read the team's work summaries or skill documents and publish new
-ones labeled with that project. Each project links to one team; unlink it before
+**Team projects** on the team's page lists the projects whose new work is shared
+with the team's daily memory, as described below. Choose **New thread** to start
+working in one, or **Open team memory** or **Open team skills** to read the
+team's work summaries or skill documents and publish new ones labeled with that
+project. To share a project you already have, choose **Link another project**,
+pick one in this Harness environment, review who can read the automatic
+summaries, acknowledge the sharing notice, and select **Link and share new
+summaries**. Each project links to one team; unlink it before
 linking it to a different team. If you leave or lose access to a team, or its
 team needs an administrator check, its projects appear under **Stuck project
 links** on the Teams page. Choose **Remove link** to free a project so you can
@@ -262,7 +277,7 @@ every team's documents, including teams they don't belong to.
 
 Harness keeps a read-only copy of every team you belong to in your memory
 folder, under `teams/<team name>-<code>/`: everyone's daily team memory, shared
-notes, and SOPs. Microsoft must be connected under **Shared storage**. Codex
+notes, and SOPs. Microsoft must be connected. Codex
 agents with Memory on search it through the memory skill, from any project,
 including projects that aren't linked to a team, and cite who did the work and
 when. Team skills are never copied; they reach an agent only after you turn one
