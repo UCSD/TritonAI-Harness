@@ -1022,6 +1022,13 @@ describe("Team skills turned on for a project", () => {
       expect((yield* service.execute("s", { action: "project-links" })).projects).toEqual([
         expect.objectContaining({ projectId, teamId: teamA, teamName: "Team A" }),
       ]);
+      // A reader's work in the project isn't shared, so the link says so.
+      const role = f.roles[teamA]!.alice!;
+      f.roles[teamA]!.alice = "reader";
+      expect((yield* service.execute("s", { action: "project-links" })).projects).toEqual([
+        expect.objectContaining({ projectId, readOnly: true }),
+      ]);
+      f.roles[teamA]!.alice = role;
       const read = yield* service.execute("s", {
         action: "skill-read",
         projectId,

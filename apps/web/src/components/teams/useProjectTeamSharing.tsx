@@ -21,6 +21,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { onUcsdAccountChanged } from "../../hooks/ucsdAccountEvents";
+import { notifyTeamProjectsChanged } from "./useTeamProjects";
 
 /**
  * Whether work in a project reaches its linked team's daily memory, as the server sees it now:
@@ -57,8 +58,12 @@ export function useProjectTeamSharing(
     void request({ environmentId, input: { action: "sharing-status", projectId } }).then(
       (result) => {
         if (!current) return;
-        if (result._tag === "Success")
+        const answer = (teamName: string | null) =>
+          notifyTeamProjectsChanged({ environmentId, project: { id: projectId, teamName } });
+        if (result._tag === "Success") {
+          answer(result.value.sharing?.teamName ?? null);
           return setState({ key, value: result.value.sharing ?? null });
+        }
         const cause = squashAtomCommandFailure(result) as { code?: unknown; message?: unknown };
         // Only a definite answer (unlinked, no access, signed out) clears what is known. A check
         // that failed for this account and project keeps the team, marked as waiting, so the
@@ -67,6 +72,7 @@ export function useProjectTeamSharing(
           cause.code === "not_found" ||
           cause.code === "forbidden" ||
           cause.code === "sign_in_required";
+        if (settled) answer(null);
         setState((previous) =>
           !settled && previous?.key === key && previous.value
             ? {

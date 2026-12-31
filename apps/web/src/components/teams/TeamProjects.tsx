@@ -21,6 +21,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ShareSkillsDialog } from "./ShareSkillsDialog";
 import { TeamDocuments } from "./TeamDocuments";
+import { notifyTeamProjectsChanged } from "./useTeamProjects";
 
 const retryable = (cause: unknown) =>
   cause instanceof Error &&
@@ -98,6 +99,7 @@ export function useTeamProjectLinks(
     // Linked, however it was: a later "make" is a new project, never one unlinked since.
     if (result.projects.some((link) => link.projectId === made.current)) made.current = null;
     onLinksChange?.(result.projects.length > 0);
+    if (command.action !== "list") notifyTeamProjectsChanged({ environmentId });
     return true;
   });
   // The project gets a new, empty folder, so linking it shares nothing already on this computer.

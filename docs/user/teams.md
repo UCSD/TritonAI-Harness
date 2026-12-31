@@ -241,6 +241,9 @@ they sync. You can still choose it while Teams is off. Choose **Share this
 thread** to share it again; work from then on is included. Text an agent
 already read can't be recalled.
 
+In the sidebar, a people icon marks a team's project and each thread in it that
+shares with the team. A thread you kept out has the icon crossed out.
+
 Side chats and tasks an agent hands off on this computer stay out with their
 thread. A fork starts with the same choice and then has its own.
 

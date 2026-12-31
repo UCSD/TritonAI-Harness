@@ -182,6 +182,8 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
+import { TeamProjectBadge } from "./teams/TeamSharingMark";
+import { useTeamProjects } from "./teams/useTeamProjects";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
   buildDraftActionMenuItems,
@@ -956,6 +958,7 @@ function useSidebarLookups() {
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
+  const teamProjectByKey = useTeamProjects(environments);
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -987,6 +990,7 @@ function useSidebarLookups() {
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    teamProjectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems,
@@ -1060,6 +1064,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    teamProjectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems: lookupProjectScopeItems,
@@ -3714,6 +3719,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
+                          teamProject={
+                            teamProjectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                            null
+                          }
                           projectDisplayName={
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,
@@ -3933,6 +3942,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
+                          teamProject={
+                            teamProjectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                            null
+                          }
                           projectDisplayName={
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,
@@ -4071,16 +4084,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                                 dragHandle={handle}
                                                 canReorder={optimisticDrop === null}
                                                 badge={
-                                                  showProjectEnvironments ? (
-                                                    <ProjectEnvironmentBadge
-                                                      group={folder.group}
-                                                      primaryEnvironmentId={primaryEnvironmentId}
-                                                      machineByEnvironmentId={
-                                                        environmentMachineById
-                                                      }
-                                                      className="ml-0 text-sidebar-muted-foreground"
+                                                  <>
+                                                    <TeamProjectBadge
+                                                      links={folder.group.memberProjects.flatMap(
+                                                        (member) =>
+                                                          teamProjectByKey.get(
+                                                            `${member.environmentId}:${member.id}`,
+                                                          ) ?? [],
+                                                      )}
                                                     />
-                                                  ) : null
+                                                    {showProjectEnvironments ? (
+                                                      <ProjectEnvironmentBadge
+                                                        group={folder.group}
+                                                        primaryEnvironmentId={primaryEnvironmentId}
+                                                        machineByEnvironmentId={
+                                                          environmentMachineById
+                                                        }
+                                                        className="ml-0 text-sidebar-muted-foreground"
+                                                      />
+                                                    ) : null}
+                                                  </>
                                                 }
                                                 onToggle={toggleProjectFolder}
                                                 onOpen={handleProjectFolderOpen}

@@ -41,6 +41,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { useTeamProjects } from "./teams/useTeamProjects";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -53,6 +54,7 @@ vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
+vi.mock("./teams/useTeamProjects", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
@@ -285,6 +287,78 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     title: `Thread ${index}`,
   });
 }
+
+describe("sidebar team projects", () => {
+  it.each([true, false])(
+    "marks shared and kept-out threads of a team project, project folders=%s",
+    async (folders) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: folders });
+      const reports = project("reports");
+      const personal = project("personal");
+      vi.mocked(useTeamProjects).mockReturnValue(
+        new Map([
+          [
+            `${reports.environmentId}:${reports.id}`,
+            {
+              projectId: reports.id,
+              projectTitle: reports.title,
+              teamId: "11111111-2222-4333-8444-555555555555",
+              teamName: "Finance",
+              linkedAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        ]),
+      );
+      stack.defer(() => vi.mocked(useTeamProjects).mockRestore());
+      vi.mocked(useProjects).mockReturnValue([reports, personal]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([
+        threadShell(reports.id, 0),
+        { ...threadShell(reports.id, 1), teamSharingOffAt: "2026-01-02T00:00:00.000Z" },
+        threadShell(personal.id, 2),
+      ]);
+      vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: null,
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn(),
+        routeDraftId: null,
+        routeThreadRef: null,
+      });
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const marks = async (title: string) => {
+        const row = screen.getByRole("button", { name: title, exact: false });
+        await expect.element(row).toBeInTheDocument();
+        const icons = [...row.element().querySelectorAll('svg[aria-label*="Finance"]')];
+        return {
+          icons: icons.map((icon) => icon.getAttribute("aria-label")),
+          name: row.element().getAttribute("aria-label"),
+        };
+      };
+      // The row's own name replaces its contents for screen readers, so it says it too.
+      expect(await marks("Thread 0")).toEqual({
+        icons: ["Shares with Finance"],
+        name: "Thread 0, reports, Shares with Finance",
+      });
+      expect(await marks("Thread 1")).toEqual({
+        icons: ["Not shared with Finance"],
+        name: "Thread 1, reports, Not shared with Finance",
+      });
+      expect(await marks("Thread 2")).toEqual({ icons: [], name: "Thread 2, personal" });
+      expect(screen.getByRole("img", { name: "Linked to Finance" }).elements()).toHaveLength(
+        folders ? 1 : 0,
+      );
+    },
+  );
+});
 
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads

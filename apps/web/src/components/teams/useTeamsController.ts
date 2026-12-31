@@ -13,18 +13,31 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useTeamsEnabled } from "./useTeamsEnabled";
 import { accountKey } from "./teamMembershipReview";
+import { notifyTeamProjectsChanged } from "./useTeamProjects";
 
 const teamsControllers = createTeamsControllerCache();
 // Account checks run on focus and renewal; the invitation count rereads teams at most this often.
 const INVITATION_REFRESH_MS = 5 * 60 * 1000;
 const noSubscription = () => () => {};
+/** Commands that can change which team projects the account can open, or a team's name. */
+const TEAM_PROJECT_COMMANDS: ReadonlySet<TeamCommand["action"]> = new Set([
+  "rename",
+  "accept",
+  "accept-pending",
+  "leave",
+  "recheck",
+  "archive",
+]);
 
 /** Sends one Teams command, failing with the service's error. */
 export function useTeamsCommand(environmentId: EnvironmentId) {
   const request = useAtomCommand(serverEnvironment.teams, { reportFailure: false });
   return useStableCallback(async (input: TeamCommand): Promise<TeamsResult> => {
     const response = await request({ environmentId, input });
-    if (response._tag === "Success") return response.value;
+    if (response._tag === "Success") {
+      if (TEAM_PROJECT_COMMANDS.has(input.action)) notifyTeamProjectsChanged({ environmentId });
+      return response.value;
+    }
     const error = squashAtomCommandFailure(response);
     throw error instanceof Error ? error : new Error("Teams could not be reached.");
   });

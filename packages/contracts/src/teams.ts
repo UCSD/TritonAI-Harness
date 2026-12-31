@@ -672,6 +672,8 @@ export const TeamProjectLink = Schema.Struct({
   teamId: Id,
   teamName: Schema.String,
   linkedAt: Schema.String,
+  /** True when the caller can only read the team, so their work in the project isn't shared. */
+  readOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamProjectLink = typeof TeamProjectLink.Type;
 /** A project link whose team the caller can't open (`no-access`) or that isn't ready (`held`). */

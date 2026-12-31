@@ -547,7 +547,7 @@ export const make = Effect.gen(function* () {
     return { ...team, storage: team.storage };
   });
   const listFor = Effect.fn("TeamProjectService.listFor")(function* (
-    team: { id: string; name: string },
+    team: Pick<TeamsResult["teams"][number], "id" | "name" | "role">,
     links: readonly Link[],
   ) {
     const result: TeamProjectLink[] = [];
@@ -561,6 +561,7 @@ export const make = Effect.gen(function* () {
           teamId: link.teamId,
           teamName: team.name,
           linkedAt: link.linkedAt,
+          ...(team.role === "reader" ? { readOnly: true } : {}),
         });
     }
     return result;
