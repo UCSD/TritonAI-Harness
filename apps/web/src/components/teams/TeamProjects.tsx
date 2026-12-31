@@ -95,6 +95,8 @@ export function useTeamProjectLinks(
       return false;
     }
     setLinks(result.projects);
+    // Linked, however it was: a later "make" is a new project, never one unlinked since.
+    if (result.projects.some((link) => link.projectId === made.current)) made.current = null;
     onLinksChange?.(result.projects.length > 0);
     return true;
   });
@@ -113,8 +115,7 @@ export function useTeamProjectLinks(
         setMakeError(cause instanceof Error ? cause.message : "The project couldn’t be made.");
       }
     }
-    if (made.current !== null && (await apply({ action: "bind", teamId, projectId: made.current })))
-      made.current = null;
+    if (made.current !== null) await apply({ action: "bind", teamId, projectId: made.current });
     makingNow.current = false;
     setMaking(false);
   });

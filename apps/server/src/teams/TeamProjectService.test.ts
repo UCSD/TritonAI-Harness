@@ -964,6 +964,25 @@ describe("Team skills turned on for a project", () => {
     }),
   );
 
+  it.effect("doesn't ask for a Microsoft sign-in where storage isn't set up", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      // This environment's Microsoft app belongs to another tenant than the team's folder.
+      f.storage[teamA] = {
+        ...f.storage[teamA]!,
+        tenantId: "99999999-9999-4999-8999-999999999999",
+      };
+      const { service } = yield* f.make;
+      yield* service.execute("s", { action: "bind", teamId: teamA, projectId });
+      expect(
+        (yield* service.execute("s", { action: "sharing-status", projectId })).sharing,
+      ).toMatchObject({
+        state: "held",
+        message: "Microsoft storage is not set up for this environment yet.",
+      });
+    }),
+  );
+
   it.effect("still says which team has a project's work while the experiment is off", () =>
     Effect.gen(function* () {
       const { f, service } = yield* linked;

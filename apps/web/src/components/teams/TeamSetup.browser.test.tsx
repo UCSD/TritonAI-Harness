@@ -34,6 +34,8 @@ vi.mock("../../state/use-atom-command", () => ({
         if (mocks.bindFails) return failure("Teams did not answer.");
         mocks.linked.push(input.projectId);
       }
+      if ("action" in input && input.action === "unbind")
+        mocks.linked = mocks.linked.filter((projectId) => projectId !== input.projectId);
       return {
         _tag: "Success",
         value: {
@@ -54,7 +56,10 @@ vi.mock("../../state/server", () => ({
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { createNew: "create-new" } }));
 vi.mock("../../state/entities", () => ({
-  useProjects: () => [{ id: "mine", environmentId: "env", title: "Grant reports" }],
+  useProjects: () => [
+    { id: "mine", environmentId: "env", title: "Grant reports" },
+    { id: "made", environmentId: "env", title: "Alpha" },
+  ],
 }));
 vi.mock("../../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
 vi.mock("./TeamDocuments", () => ({ TeamDocuments: () => null }));
@@ -153,6 +158,40 @@ it("shares nothing on its own when the team already has a project or one was cho
   await expect.element(page.getByRole("heading", { name: "Alpha is ready" })).toBeVisible();
   expect(made()).toEqual([]);
   expect(bound()).toEqual([{ action: "bind", teamId: team.id, projectId: "mine" }]);
+});
+
+it("offers the chosen project again after its link fails, instead of making another", async () => {
+  setup({ bindFails: true });
+  await using _screen = await render(<Team opened linkProjectId="mine" />);
+  const dialog = page.getByRole("dialog");
+  const link = dialog.getByRole("button", { name: "Link and share new summaries" });
+  await press(link);
+  await expect.element(dialog.getByRole("alert")).toHaveTextContent("Teams did not answer.");
+  mocks.bindFails = false;
+  await press(link);
+  await expect.element(page.getByRole("heading", { name: "Alpha is ready" })).toBeVisible();
+  expect(made()).toEqual([]);
+  expect(mocks.linked).toEqual(["mine"]);
+});
+
+it("makes a new project rather than relink one that was unlinked", async () => {
+  setup({ bindFails: true });
+  await using screen = await render(<Team opened />);
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: "Try again" }))
+    .toBeVisible();
+  await press(page.getByRole("dialog").getByRole("button", { name: "Finish later" }));
+  mocks.bindFails = false;
+  await press(screen.getByRole("button", { name: "Link a project you have" }));
+  await screen.getByRole("combobox", { name: "Harness project to link" }).selectOptions("made");
+  await press(screen.getByRole("checkbox"));
+  await press(screen.getByRole("button", { name: "Link and share new summaries" }));
+  await press(screen.getByRole("button", { name: "Unlink" }));
+  await press(screen.getByRole("button", { name: "Confirm unlink" }));
+  expect(made()).toHaveLength(1);
+  await press(screen.getByRole("button", { name: "Make a team project" }));
+  await expect.element(screen.getByRole("button", { name: "New thread in Alpha" })).toBeVisible();
+  expect(made()).toHaveLength(2);
 });
 
 it("keeps offering setup on the team's page until Microsoft is connected", async () => {

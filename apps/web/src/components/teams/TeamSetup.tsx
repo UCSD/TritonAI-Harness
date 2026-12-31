@@ -276,12 +276,16 @@ function ProjectStep({
         keep any thread out.
       </p>
     );
-  if (error)
+  const failed = error ? (
+    <p role="alert" className="text-destructive">
+      {error}
+    </p>
+  ) : null;
+  // A project they chose to link is offered again below, never swapped for a new one.
+  if (failed && (links === null || !chosen))
     return (
       <>
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
+        {failed}
         <Button
           size="sm"
           variant="outline"
@@ -304,6 +308,7 @@ function ProjectStep({
     );
   return (
     <>
+      {failed}
       <p className="text-muted-foreground">
         Link {chosen.title}, and new work in it is summarized for the team each day. Its files, full
         chats, and earlier work stay in this Harness.

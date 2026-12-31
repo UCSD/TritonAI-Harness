@@ -1585,23 +1585,27 @@ export const make = Effect.gen(function* () {
     const team = yield* readyTeam(sessionId, link.teamId);
     const status = yield* daily.status(team.id);
     // A pass only notices a missing Microsoft connection once there is work to publish.
-    const unconnected =
+    const microsoft =
       status?.state !== "held" && (yield* teamsAccess.enabled)
         ? yield* storage.execute(sessionId, { action: "status", teamId: team.id }).pipe(
-            Effect.map((found) => found.status !== "connected"),
-            Effect.orElseSucceed(() => false),
+            Effect.map((found) => found.status),
+            Effect.orElseSucceed(() => null),
           )
-        : false;
+        : null;
+    const waiting =
+      microsoft === null || microsoft === "connected"
+        ? null
+        : microsoft === "not-configured"
+          ? storageUnavailable(microsoft).message
+          : "Connect Microsoft in Teams to share your work.";
     return {
       projects: [],
       storage: null,
       sharing: {
         teamId: team.id,
         teamName: team.name,
-        state: unconnected ? ("held" as const) : (status?.state ?? ("sharing" as const)),
-        message: unconnected
-          ? "Connect Microsoft in Teams to share your work."
-          : (status?.message ?? null),
+        state: waiting !== null ? ("held" as const) : (status?.state ?? ("sharing" as const)),
+        message: waiting ?? status?.message ?? null,
         lastPublishedAt: status?.lastPublishedAt ?? null,
       },
     };
