@@ -290,7 +290,7 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
 
 describe("sidebar team projects", () => {
   it.each([true, false])(
-    "marks shared and kept-out threads of a team project, project folders=%s",
+    "marks a team project once and each thread kept out of it, project folders=%s",
     async (folders) => {
       using stack = new DisposableStack();
       const previousSettings = getClientSettings();
@@ -345,7 +345,7 @@ describe("sidebar team projects", () => {
       };
       // The row's own name replaces its contents for screen readers, so it says it too.
       expect(await marks("Thread 0")).toEqual({
-        icons: ["Shares with Finance"],
+        icons: folders ? [] : ["Shares with Finance"],
         name: "Thread 0, reports, Shares with Finance",
       });
       expect(await marks("Thread 1")).toEqual({

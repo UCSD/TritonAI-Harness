@@ -1320,13 +1320,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     )
   ) : null;
 
-  const teamSharingIcon = teamSharing ? (
-    <ThreadTeamSharingIcon sharing={teamSharing} className="size-3.5 shrink-0 text-icon-muted" />
-  ) : null;
+  // A folder already says its threads are a team's, so only cards repeat it; others mark exceptions.
+  const teamSharingIcon =
+    teamSharing && (variant === "card" || !teamSharing.shared) ? (
+      <ThreadTeamSharingIcon sharing={teamSharing} className="size-3.5 shrink-0 text-icon-muted" />
+    ) : null;
   const diff = latestRunDiff(thread);
   // Only the trailing icons would remain, so the row moves them to the title line instead.
   const metaLineEmpty =
-    teamSharing === null &&
+    teamSharingIcon === null &&
     props.environmentLabel === null &&
     prBadge === null &&
     issueBadge === null &&
