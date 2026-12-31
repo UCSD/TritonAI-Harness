@@ -191,6 +191,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets({ devUrl: DEV_URL }))),
   );
 
+  it.effect("keeps Teams off while the settings file, which may turn it off, can't be read", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        settingsPath,
+        `{"experimentalTeamsEnabled":false,"usageHistoryRetentionDays":0}`,
+      );
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      assert.isFalse((yield* service.getSettings).experimentalTeamsEnabled);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets({ devUrl: DEV_URL }))),
+  );
+
   it.effect("keeps Teams off in Stable without changing the setting a Nightly shares", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
