@@ -653,7 +653,7 @@ export const layer = Layer.effect(
   AccountService,
   Effect.gen(function* () {
     const serviceUrl = yield* Config.String("TRITONAI_ACCOUNT_SERVICE_URL").pipe(
-      Config.withDefault("https://23ys8aak93.execute-api.us-west-2.amazonaws.com"),
+      Config.withDefault("https://tritonai-accounts.ucsd.edu"),
     );
     const allowInsecureLoopback = yield* Config.String(
       "TRITONAI_ACCOUNT_ALLOW_INSECURE_LOOPBACK",
