@@ -1,8 +1,8 @@
 # UC San Diego account
 
 UC San Diego sign-in is optional. Harness remains usable without it. It connects
-your campus identity to Harness and, when enabled by your administrator, the
-[Teams pilot](teams.md). It does not automatically sync conversations, settings,
+your campus identity to Harness and, in Nightly and development builds, to
+[Teams](teams.md). It does not automatically sync conversations, settings,
 skills, or model API keys, and it does not connect Dot.
 
 Open **Settings → Connections → UC San Diego account** to sign in. Harness includes

@@ -144,7 +144,7 @@ it("tells the sidebar about a link that finished after its view closed", async (
     const { apply } = useTeamProjectLinks(EnvironmentId.make("env"), "team");
     return <button onClick={() => void apply(linkProject)}>Link</button>;
   }
-  const screen = await mount(<Linker />);
+  await using screen = await mount(<Linker />);
   const { promise, resolve } = Promise.withResolvers<void>();
   mocks.held = promise;
   await act(async () => container.querySelector("button")!.click());
