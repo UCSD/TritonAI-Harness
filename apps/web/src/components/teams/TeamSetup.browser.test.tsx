@@ -146,6 +146,7 @@ it("shares nothing on its own when the team already has a project or one was cho
   setup({ linked: ["mine"] });
   await using linked = await render(<Team opened />);
   await expect.element(page.getByRole("heading", { name: "Alpha is ready" })).toBeVisible();
+  expect([...made(), ...bound()]).toEqual([]);
   await linked.unmount();
   setup();
   await using _chosen = await render(<Team opened linkProjectId="mine" />);
