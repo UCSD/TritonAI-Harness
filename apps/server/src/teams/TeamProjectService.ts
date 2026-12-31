@@ -1605,6 +1605,7 @@ export const make = Effect.gen(function* () {
       sharing: {
         teamId: team.id,
         teamName: team.name,
+        ...(team.role === "reader" ? { readOnly: true } : {}),
         state: waiting !== null ? ("held" as const) : (status?.state ?? ("sharing" as const)),
         message: waiting ?? status?.message ?? null,
         lastPublishedAt: status?.lastPublishedAt ?? null,

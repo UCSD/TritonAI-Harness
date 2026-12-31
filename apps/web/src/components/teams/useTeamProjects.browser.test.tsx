@@ -93,9 +93,15 @@ it("asks again only when a composer hears something else about a project", async
   setup("laptop");
   await using screen = await render(<Projects />, { router: false });
   await answer(0, failed("unavailable"));
-  const heard = (environmentId: EnvironmentId, teamName: string | null) =>
+  const heard = (environmentId: EnvironmentId, teamName: string | null, readOnly?: true) =>
     act(async () =>
-      notifyTeamProjectsChanged({ environmentId, project: { id: projectId, teamName } }),
+      notifyTeamProjectsChanged({
+        environmentId,
+        project: {
+          id: projectId,
+          team: teamName === null ? null : { teamName, ...(readOnly && { readOnly }) },
+        },
+      }),
     );
   await heard(laptop, null);
   await heard(remote, "Finance");
@@ -105,4 +111,7 @@ it("asks again only when a composer hears something else about a project", async
   expect(screen.container.textContent).toBe("laptop:project=Finance");
   await heard(laptop, "Finance");
   expect(mocks.requests).toHaveLength(2);
+  // A role change keeps the team's name, but turns "Shares with" into "Not shared with" and back.
+  await heard(laptop, "Finance", true);
+  expect(mocks.requests).toHaveLength(3);
 });

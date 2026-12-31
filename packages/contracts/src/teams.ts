@@ -775,6 +775,8 @@ export type TeamSharedSkill = typeof TeamSharedSkill.Type;
 export const TeamProjectSharing = Schema.Struct({
   teamId: Id,
   teamName: Schema.String,
+  /** As in `TeamProjectLink`. */
+  readOnly: Schema.optionalKey(Schema.Boolean),
   /** `sharing`: summaries are written; `held`: they wait, and `message` says why. */
   state: Schema.Literals(["sharing", "held"]),
   message: Schema.NullOr(Schema.String),

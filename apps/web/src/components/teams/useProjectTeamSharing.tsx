@@ -58,11 +58,12 @@ export function useProjectTeamSharing(
     void request({ environmentId, input: { action: "sharing-status", projectId } }).then(
       (result) => {
         if (!current) return;
-        const answer = (teamName: string | null) =>
-          notifyTeamProjectsChanged({ environmentId, project: { id: projectId, teamName } });
+        const answer = (team: TeamProjectSharing | null) =>
+          notifyTeamProjectsChanged({ environmentId, project: { id: projectId, team } });
         if (result._tag === "Success") {
-          answer(result.value.sharing?.teamName ?? null);
-          return setState({ key, value: result.value.sharing ?? null });
+          const value = result.value.sharing ?? null;
+          answer(value);
+          return setState({ key, value });
         }
         const cause = squashAtomCommandFailure(result) as { code?: unknown; message?: unknown };
         // Only a definite answer (unlinked, no access, signed out) clears what is known. A check

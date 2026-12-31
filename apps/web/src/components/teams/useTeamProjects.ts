@@ -10,7 +10,10 @@ const TEAM_PROJECTS_CHANGED_EVENT = "t3code:team-projects-changed";
 type TeamProjectsChange = {
   readonly environmentId: EnvironmentId;
   /** What the server just said about one project, when that is all that is known. */
-  readonly project?: { readonly id: ProjectId; readonly teamName: string | null };
+  readonly project?: {
+    readonly id: ProjectId;
+    readonly team: Pick<TeamProjectLink, "teamName" | "readOnly"> | null;
+  };
 };
 /** Tells the sidebar that a project was linked or unlinked, or that a team changed. */
 export const notifyTeamProjectsChanged = (change: TeamProjectsChange) =>
@@ -62,7 +65,11 @@ export function useTeamProjects(
       const shown = known.current
         .get(environmentId)
         ?.find((link) => link.projectId === project?.id);
-      if (project === undefined || project.teamName !== (shown?.teamName ?? null))
+      if (
+        project === undefined ||
+        project.team?.teamName !== shown?.teamName ||
+        project.team?.readOnly !== shown?.readOnly
+      )
         void load(environmentId);
     };
     window.addEventListener(TEAM_PROJECTS_CHANGED_EVENT, onChange);
