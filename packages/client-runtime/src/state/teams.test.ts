@@ -523,12 +523,13 @@ describe("pending invitation count", () => {
     await vi.waitFor(() => expect(openId()).toBe("other"));
     stopPage();
     expect(openId()).toBeUndefined();
+    stopIndicator();
+    // Only the primary environment has an indicator; elsewhere the page is the last view to close.
     const stopReturned = controller.activate();
     await vi.waitFor(() => expect(openId()).toBe("other"));
     await controller.run({ action: "leave", teamId: "other", revision: 1 });
     await vi.waitFor(() => expect(openId()).toBe("team"));
     stopReturned();
-    stopIndicator();
   });
 
   it("refreshes on account checks only when stale and no team is open", async () => {

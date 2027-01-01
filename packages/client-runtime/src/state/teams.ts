@@ -209,7 +209,6 @@ export function createTeamsController(
         pendingAction = null;
         cancelCheck?.();
         active = false;
-        openedId = null;
         pendingCreation = null;
         publish({ result: null, busy: false, error: null, creation: null });
       };
