@@ -7,7 +7,7 @@ vi.mock("./TeamProjects", () => ({
   useTeamProjectRequest: () => ({ run: mocks.run, busy: false, error: null }),
 }));
 
-import { TeamMemoryCopyList, useTeamMemoryCopies } from "./TeamMemoryCopies";
+import { TeamMemoryCopyRow, useTeamMemoryCopies } from "./TeamMemoryCopies";
 
 const mirror: TeamMemoryMirror = {
   teamId: "11111111-2222-4333-8444-555555555555",
@@ -19,7 +19,12 @@ const mirror: TeamMemoryMirror = {
 };
 
 function Copies() {
-  return <TeamMemoryCopyList copies={useTeamMemoryCopies(EnvironmentId.make("env"))} />;
+  const copies = useTeamMemoryCopies(EnvironmentId.make("env"));
+  return (
+    <ul>
+      <TeamMemoryCopyRow copies={copies} teamId={mirror.teamId} />
+    </ul>
+  );
 }
 
 it("notices the first copy arriving, then stops looking", async () => {
@@ -28,7 +33,7 @@ it("notices the first copy arriving, then stops looking", async () => {
   mocks.run.mockImplementation(async () => ({ mirrors: [{ ...mirror, lastSyncedAt }] }));
   await using screen = await render(<Copies />, { router: false });
   await act(() => vi.advanceTimersByTimeAsync(0));
-  expect(screen.container.textContent).toContain("Waiting for the first copy.");
+  expect(screen.container.textContent).toContain("Checking for updates…");
   lastSyncedAt = "2026-12-24T22:00:00.000Z";
   await act(() => vi.advanceTimersByTimeAsync(10_000));
   expect(screen.container.textContent).toContain("Updated ");

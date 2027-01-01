@@ -2,6 +2,7 @@ import { act, render as renderComponent, type Screen } from "../../../test/rende
 import { useState } from "react";
 import { EnvironmentId, ProjectId, type TeamProjectCommand } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
   calls: [] as TeamProjectCommand[],
@@ -28,10 +29,8 @@ vi.mock("../../state/entities", () => ({
   ],
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { createNew: "create-new" } }));
-vi.mock("../../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
-vi.mock("./TeamDocuments", () => ({ TeamDocuments: () => null }));
 
-import { TeamProjects, useTeamProjectLinks } from "./TeamProjects";
+import { LinkedProjects, LinkProjectDialog, useTeamProjectLinks } from "./TeamProjects";
 
 let view: Screen | null = null;
 let container: HTMLElement;
@@ -52,30 +51,42 @@ function setup() {
 /** A parent that refreshes its own state whenever links are reported, as the Teams page does. */
 function Parent() {
   const [notices, setNotices] = useState(0);
+  const [linking, setLinking] = useState(false);
   const environmentId = EnvironmentId.make("env");
   const projects = useTeamProjectLinks(environmentId, "team", () =>
     setNotices((count) => count + 1),
   );
   return (
     <div data-notices={notices}>
-      <TeamProjects
-        environmentId={environmentId}
-        teamId="team"
-        teamName="Alpha"
-        linkProjectId={null}
-        canWrite
-        projects={projects}
-      />
+      <LinkedProjects teamId="team" projects={projects} onLink={() => setLinking(true)} />
+      {linking ? (
+        <LinkProjectDialog
+          environmentId={environmentId}
+          teamId="team"
+          teamName="Alpha"
+          initialProjectId={null}
+          projects={projects}
+          onClose={() => setLinking(false)}
+        />
+      ) : null}
     </div>
   );
 }
 
-const openLinkForm = () =>
-  act(async () => {
-    [...container.querySelectorAll("button")]
-      .find((button) => button.textContent === "Link another project")!
-      .click();
-  });
+const dialog = page.getByRole("dialog");
+const acknowledgement = dialog.getByRole("checkbox");
+const submit = dialog.getByRole("button", { name: "Link and share new summaries" });
+/** Test pages have no styles, so the dialog's backdrop covers its controls for a real pointer. */
+const press = (locator: Locator) => act(async () => (locator.element() as HTMLElement).click());
+const openLinkDialog = () => press(page.getByRole("button", { name: "Link another project" }));
+const choose = async (title: string) => {
+  const select = dialog.getByRole("combobox", { name: "Harness project to link" });
+  (select.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(page.getByRole("option", { name: title })).toBeVisible();
+  await userEvent.keyboard(`${title.slice(0, 3)}{Enter}`);
+  await expect.element(select).toHaveTextContent(title);
+};
 
 it("loads a team's projects once, however the parent reacts to the links it reports", async () => {
   setup();
@@ -89,48 +100,35 @@ it("loads a team's projects once, however the parent reacts to the links it repo
 it("requires acknowledgement of automatic sharing before linking a project", async () => {
   setup();
   await using _screen = await mount(<Parent />);
-  await openLinkForm();
-  const select = container.querySelector<HTMLSelectElement>("select")!;
-  await act(async () => {
-    select.value = "p-2";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(container.textContent).toContain("automatic daily summaries of new work");
-  expect(container.textContent).toContain("Everyone in this team can read those summaries");
-  const form = container.querySelector("form")!;
-  const link = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-  expect(link.disabled).toBe(true);
+  await openLinkDialog();
+  await choose("Grant reports");
+  expect(dialog.element().textContent).toContain("summarized each day for everyone in Alpha");
+  await expect.element(submit).toBeDisabled();
   // A direct form submit also cannot skip the acknowledgement.
   await act(async () => {
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    submit
+      .element()
+      .closest("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   expect(mocks.calls.some((command) => command.action === "bind")).toBe(false);
-  const acknowledgement = form.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-  await act(async () => acknowledgement.click());
-  expect(link.disabled).toBe(false);
-  await act(async () => link.click());
+  await press(acknowledgement);
+  await expect.element(submit).toBeEnabled();
+  await press(submit);
   expect(mocks.calls).toContainEqual({ action: "bind", teamId: "team", projectId: "p-2" });
-  expect(container.querySelector("form")).toBeNull();
+  await expect.element(dialog).not.toBeInTheDocument();
 });
 
 it("requires a fresh acknowledgement when the selected project changes", async () => {
   setup();
   await using _screen = await mount(<Parent />);
-  await openLinkForm();
-  const select = container.querySelector<HTMLSelectElement>("select")!;
-  const acknowledgement = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-  await act(async () => {
-    select.value = "p-2";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  await act(async () => acknowledgement.click());
-  expect(acknowledgement.checked).toBe(true);
-  await act(async () => {
-    select.value = "p-3";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(acknowledgement.checked).toBe(false);
-  expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  await openLinkDialog();
+  await choose("Grant reports");
+  await press(acknowledgement);
+  await expect.element(acknowledgement).toBeChecked();
+  await choose("Office procedures");
+  await expect.element(acknowledgement).not.toBeChecked();
+  await expect.element(submit).toBeDisabled();
 });
 
 it("tells the sidebar about a link that finished after its view closed", async () => {

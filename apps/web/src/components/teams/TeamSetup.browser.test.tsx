@@ -9,7 +9,7 @@ import {
 import * as Cause from "effect/Cause";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 
 const mocks = vi.hoisted(() => ({
@@ -56,15 +56,16 @@ vi.mock("../../state/server", () => ({
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { createNew: "create-new" } }));
 vi.mock("../../state/entities", () => ({
-  useProjects: () => [
-    { id: "mine", environmentId: "env", title: "Grant reports" },
-    { id: "made", environmentId: "env", title: "Alpha" },
-  ],
+  useProjects: () => projects,
+  useProject: (ref: { projectId: string } | null) =>
+    projects.find((project) => project.id === ref?.projectId) ?? null,
 }));
 vi.mock("../../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
-vi.mock("./TeamDocuments", () => ({ TeamDocuments: () => null }));
+vi.mock("./TeamDocumentDialog", () => ({ TeamDocumentDialog: () => null }));
+vi.mock("./ThreadTeamDialogs", () => ({ UseTeamSkillDialog: () => null }));
+vi.mock("./ShareSkillsDialog", () => ({ ShareSkillsDialog: () => null }));
 
-import { ReadyTeam } from "./TeamSetup";
+import { ReadyTeam } from "./TeamView";
 
 const team = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -78,6 +79,10 @@ const team = {
   invitations: [],
   storage: null,
 };
+const projects = [
+  { id: "mine", environmentId: "env", title: "Grant reports" },
+  { id: "made", environmentId: "env", title: "Alpha" },
+];
 const storageStatus = (): TeamStorageStatus => ({
   status: mocks.storage,
   account: null,
@@ -113,11 +118,22 @@ function Team({
       environmentId={EnvironmentId.make("env")}
       team={team}
       linkProjectId={linkProjectId === null ? null : ProjectId.make(linkProjectId)}
+      profile={{
+        issuer: "campus",
+        subject: "alice",
+        email: "alice@ucsd.edu",
+        displayName: "Alice",
+      }}
+      copies={{ mirrors: [], busy: false, error: null, apply: async () => {} }}
+      busy={false}
+      error={null}
+      invitationCode={null}
       settingUp={settingUp}
       onSettingUpChange={setSettingUp}
       onAccessChange={() => {}}
-      inviteForm={null}
-      error={null}
+      run={async () => true}
+      onReview={() => {}}
+      onRefresh={() => {}}
     />
   );
 }
@@ -183,15 +199,21 @@ it("makes a new project rather than relink one that was unlinked", async () => {
     .toBeVisible();
   await press(page.getByRole("dialog").getByRole("button", { name: "Finish later" }));
   mocks.bindFails = false;
-  await press(screen.getByRole("button", { name: "Link a project you have" }));
-  await screen.getByRole("combobox", { name: "Harness project to link" }).selectOptions("made");
-  await press(screen.getByRole("checkbox"));
-  await press(screen.getByRole("button", { name: "Link and share new summaries" }));
-  await press(screen.getByRole("button", { name: "Unlink" }));
+  await press(screen.getByRole("tab", { name: "Settings" }));
+  await press(screen.getByRole("button", { name: "Link a project" }));
+  const select = page.getByRole("combobox", { name: "Harness project to link" });
+  (select.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(page.getByRole("option", { name: "Alpha" })).toBeVisible();
+  await userEvent.keyboard("Alp{Enter}");
+  await expect.element(select).toHaveTextContent("Alpha");
+  await press(page.getByRole("checkbox"));
+  await press(page.getByRole("button", { name: "Link and share new summaries" }));
+  await press(screen.getByRole("button", { name: "Unlink Alpha" }));
   await press(screen.getByRole("button", { name: "Confirm unlink" }));
   expect(made()).toHaveLength(1);
   await press(screen.getByRole("button", { name: "Make a team project" }));
-  await expect.element(screen.getByRole("button", { name: "New thread in Alpha" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "New thread" })).toBeVisible();
   expect(made()).toHaveLength(2);
 });
 
@@ -206,7 +228,21 @@ it("keeps offering setup on the team's page until Microsoft is connected", async
   mocks.storage = "connected";
   await press(page.getByRole("dialog").getByRole("button", { name: "Connect Microsoft" }));
   await expect.element(page.getByRole("heading", { name: "Alpha is ready" })).toBeVisible();
-  await press(page.getByRole("dialog").getByRole("button", { name: "Done" }));
+  await press(page.getByRole("dialog").getByRole("button", { name: "Invite later" }));
   await expect.element(screen.getByText("Finish setting up Alpha")).not.toBeInTheDocument();
-  await expect.element(page.getByRole("heading", { name: "Shared storage" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Daily summaries" })).toBeVisible();
+});
+
+it("offers the project someone came to link, already chosen, until they turn it down", async () => {
+  setup({ linked: ["made"] });
+  await using screen = await render(<Team opened={false} linkProjectId="mine" />);
+  await expect.element(screen.getByText("Link Grant reports to Alpha?")).toBeVisible();
+  await press(screen.getByRole("button", { name: "Link project" }));
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByRole("combobox")).toHaveTextContent("Grant reports");
+  await press(dialog.getByRole("button", { name: "Cancel" }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(bound()).toEqual([]);
+  await press(screen.getByRole("button", { name: "Not now" }));
+  await expect.element(screen.getByText("Link Grant reports to Alpha?")).not.toBeInTheDocument();
 });

@@ -2,7 +2,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import { TeamsPage } from "../components/teams/TeamsPage";
 
-/** A project to link, preselected in each team's link form, as opened from the command palette. */
+/** A project to link, offered to the team that opens, as from the command palette. */
 export interface TeamsSearch {
   readonly environmentId?: EnvironmentId;
   readonly projectId?: ProjectId;

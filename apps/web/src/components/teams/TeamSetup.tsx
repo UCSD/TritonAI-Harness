@@ -16,90 +16,10 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
-import { type TeamProjectLinks, TeamProjects, useTeamProjectLinks } from "./TeamProjects";
-import {
-  MicrosoftSignInCode,
-  type TeamStorage,
-  TeamSharedStorage,
-  useTeamStorage,
-} from "./TeamSharedStorage";
+import type { TeamProjectLinks } from "./TeamProjects";
+import { MicrosoftConnection, type TeamStorage } from "./TeamSharedStorage";
 
 type Team = NonNullable<TeamsResult["team"]>;
-
-/**
- * A ready team's storage and projects on this environment, and the window that sets them up.
- * Keyed by team and folder within one signed-in account, so a change of either discards it.
- */
-export function ReadyTeam({
-  environmentId,
-  team,
-  linkProjectId,
-  settingUp,
-  onSettingUpChange,
-  onAccessChange,
-  inviteForm,
-  error,
-}: {
-  environmentId: EnvironmentId;
-  team: Team;
-  linkProjectId: ProjectId | null;
-  settingUp: boolean;
-  onSettingUpChange: (open: boolean) => void;
-  /** Microsoft was connected or a project's link changed, so local copies may have too. */
-  onAccessChange: () => void;
-  /** Owners' form for inviting people; null for members. */
-  inviteForm: ReactNode;
-  /** The last team change that failed, such as an invitation sent from the setup window. */
-  error: string | null;
-}) {
-  const storage = useTeamStorage(environmentId, team.id, onAccessChange);
-  const projects = useTeamProjectLinks(environmentId, team.id, onAccessChange);
-  const canWrite = team.role !== "reader" || team.canManage;
-  const status = storage.state?.status;
-  // Once files have been open here, reconnecting stays beside them so unsaved edits are in view.
-  const needsMicrosoft =
-    !storage.editorState && (status === "disconnected" || status === "pending");
-  return (
-    <>
-      {needsMicrosoft ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 p-4">
-          <div className="min-w-48 flex-1">
-            <p className="text-sm font-medium">Finish setting up {team.name}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {projects.links?.length === 0
-                ? "Connect Microsoft and get a project for this team. Until then, nothing here is shared with it."
-                : "Connect Microsoft to open the team’s files, memory, and skills. Until then, your work in the team’s project waits here and isn’t shared."}
-            </p>
-          </div>
-          <Button onClick={() => onSettingUpChange(true)}>Finish setup</Button>
-        </div>
-      ) : null}
-      <TeamProjects
-        environmentId={environmentId}
-        teamId={team.id}
-        teamName={team.name}
-        linkProjectId={linkProjectId}
-        canWrite={canWrite}
-        projects={projects}
-      />
-      {needsMicrosoft ? null : (
-        <TeamSharedStorage teamId={team.id} canWrite={canWrite} storage={storage} />
-      )}
-      {settingUp ? (
-        <TeamSetupDialog
-          environmentId={environmentId}
-          team={team}
-          linkProjectId={linkProjectId}
-          storage={storage}
-          projects={projects}
-          inviteForm={inviteForm}
-          error={error}
-          onClose={() => onSettingUpChange(false)}
-        />
-      ) : null}
-    </>
-  );
-}
 
 function Step({
   number,
@@ -147,14 +67,13 @@ function Step({
  * asking, Microsoft is one sign-in, and owners can invite people. Each part can wait, and the
  * team's page offers whatever is left. Mount to open.
  */
-function TeamSetupDialog({
+export function TeamSetupDialog({
   environmentId,
   team,
   linkProjectId,
   storage,
   projects,
-  inviteForm,
-  error,
+  invite,
   onClose,
 }: {
   environmentId: EnvironmentId;
@@ -162,8 +81,8 @@ function TeamSetupDialog({
   linkProjectId: ProjectId | null;
   storage: TeamStorage;
   projects: TeamProjectLinks;
-  inviteForm: ReactNode;
-  error: string | null;
+  /** Owners' form for inviting people; null for members. */
+  invite: ReactNode;
   onClose: () => void;
 }) {
   const { links, makeProject } = projects;
@@ -176,13 +95,13 @@ function TeamSetupDialog({
   const makeNow = needsProject && !chosen;
   const linked = links?.[0] ?? null;
   const connected = storage.state?.status === "connected";
-  const invited = team.invitations.map((invitation) => invitation.email);
+  const invited = team.invitations.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Creating or joining a team includes its project; make it once the server says there is none.
   useEffect(() => {
     if (makeNow) void makeProject(team.name);
   }, [makeNow, makeProject, team.name]);
   const ready = linked !== null && connected;
-  const needsPeople = inviteForm !== null && invited.length === 0;
+  const needsPeople = invite !== null && !invited;
   const startThread = useNewThreadHandler();
   // The steps fill in after opening; focusing them keeps the cursor out of the invitation field.
   const steps = useRef<HTMLOListElement>(null);
@@ -217,22 +136,21 @@ function TeamSetupDialog({
               />
             </Step>
             <Step number={2} title="Microsoft account" state={connected ? "done" : "todo"}>
-              <MicrosoftStep teamId={team.id} storage={storage} />
+              {connected ? (
+                <p className="text-muted-foreground">
+                  Connected{storage.state?.account ? ` as ${storage.state.account}` : ""}. You stay
+                  connected, for this team and any other.
+                </p>
+              ) : null}
+              <MicrosoftConnection
+                teamId={team.id}
+                purpose="The team’s files, memory, and skills are kept in UC San Diego’s SharePoint. Connect once and it covers every team you join."
+                storage={storage}
+              />
             </Step>
-            {inviteForm ? (
-              <Step number={3} title="Teammates" state={invited.length ? "done" : "todo"}>
-                {invited.length ? (
-                  <p className="text-muted-foreground">
-                    Invited {invited.join(", ")}. Harness doesn’t send an email, so let them know:
-                    the invitation is on their Teams page once they sign in.
-                  </p>
-                ) : null}
-                {inviteForm}
-                {error ? (
-                  <p role="alert" className="text-destructive">
-                    {error}
-                  </p>
-                ) : null}
+            {invite ? (
+              <Step number={3} title="Teammates" state={invited ? "done" : "todo"}>
+                {invite}
               </Step>
             ) : null}
           </ol>
@@ -330,66 +248,6 @@ function ProjectStep({
           Make a new project instead
         </Button>
       </div>
-    </>
-  );
-}
-
-function MicrosoftStep({
-  teamId,
-  storage: { state, busy, error, run },
-}: {
-  teamId: string;
-  storage: TeamStorage;
-}) {
-  return (
-    <>
-      {state?.status === "connected" ? (
-        <p className="text-muted-foreground">
-          Connected{state.account ? ` as ${state.account}` : ""}. You stay connected, for this team
-          and any other.
-        </p>
-      ) : state?.status === "not-configured" ? (
-        <p className="text-muted-foreground">
-          Your administrator needs to finish the Microsoft storage connection for this environment.
-        </p>
-      ) : state?.status === "pending" ? (
-        <>
-          <MicrosoftSignInCode state={state} />
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => void run({ action: "disconnect", teamId })}
-          >
-            Cancel
-          </Button>
-        </>
-      ) : state?.status === "disconnected" ? (
-        <>
-          <p className="text-muted-foreground">
-            The team’s files, memory, and skills are kept in UC San Diego’s SharePoint. Connect once
-            and it covers every team you join.
-          </p>
-          <Button size="sm" disabled={busy} onClick={() => void run({ action: "connect", teamId })}>
-            Connect Microsoft
-          </Button>
-        </>
-      ) : null}
-      {error ? (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      ) : null}
-      {state ? null : (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void run({ action: "status", teamId })}
-        >
-          {busy ? "Checking…" : "Try again"}
-        </Button>
-      )}
     </>
   );
 }

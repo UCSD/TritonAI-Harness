@@ -1,9 +1,4 @@
-import type {
-  TeamCommand,
-  TeamsResult,
-  TeamStorageCommand,
-  TeamStorageStatus,
-} from "@t3tools/contracts";
+import type { TeamCommand, TeamsResult, TeamStorageStatus } from "@t3tools/contracts";
 
 export interface TeamsState {
   readonly result: TeamsResult | null;
@@ -20,6 +15,9 @@ const INVITATION_ACTIONS: ReadonlySet<TeamCommand["action"]> = new Set([
   "accept-pending",
   "decline",
 ]);
+
+/** Commands answered with the account's teams and none of them open. */
+const LISTS: ReadonlySet<TeamCommand["action"]> = new Set(["list", "decline", "leave"]);
 
 /**
  * Owned by one account/environment and shared by the views that show it. Closing or changing
@@ -118,11 +116,12 @@ export function createTeamsController(
     }
     return false;
   };
-  /** With one team there is nothing to choose, so the workspace shows it straight away. */
-  const openOnlyTeam = () => {
+  /** The workspace always shows a team: the one that was open while it is there, or the first. */
+  const openTeam = (previous: string | null = null) => {
     if (workspaces === 0 || !state.result || state.result.team) return;
-    const [only, another] = state.result.teams;
-    if (only?.state === "ready" && !another) void run({ action: "get", teamId: only.id });
+    const ready = state.result.teams.filter((team) => team.state === "ready");
+    const next = ready.find((team) => team.id === previous) ?? ready[0];
+    if (next) void run({ action: "get", teamId: next.id });
   };
   const run = async (command: TeamCommand): Promise<boolean> => {
     if (!active || state.busy) return false;
@@ -144,13 +143,14 @@ export function createTeamsController(
       return checkCreation(request);
     }
     if (command.action === "list") listedAt = now();
+    const opened = state.result?.team?.id ?? null;
     publish({ busy: true, error: null });
     try {
       const result = await execute(command);
       if (!active || generation !== request) return false;
       pendingAction = null;
       publish({ result, busy: false });
-      if (command.action === "list") openOnlyTeam();
+      if (LISTS.has(command.action)) openTeam(opened);
       return true;
     } catch (error) {
       if (active && generation === request) failed(error);
@@ -177,7 +177,7 @@ export function createTeamsController(
         (view === "workspace" && state.creation?.phase === "unconfirmed")
       )
         void run({ action: "list" });
-      else if (view === "workspace") openOnlyTeam();
+      else if (view === "workspace") openTeam();
       let stopped = false;
       return () => {
         if (stopped) return;
@@ -243,48 +243,19 @@ export function createTeamsControllerCache() {
   };
 }
 
-/** Polls and file-list refreshes must not replace an open document and discard its draft. */
+/** Only the first answer of a Microsoft sign-in carries its code and page; keep them while it waits. */
 export function mergeTeamStorageResult(
   previous: TeamStorageStatus | null,
   next: TeamStorageStatus,
-  command: TeamStorageCommand,
 ): TeamStorageStatus {
-  if (
-    next.status === "pending" &&
+  return next.status === "pending" &&
     previous?.status === "pending" &&
     next.flowId === previous.flowId
-  ) {
-    return {
-      ...next,
-      verificationUri: next.verificationUri ?? previous.verificationUri,
-      userCode: next.userCode ?? previous.userCode,
-      expiresAt: next.expiresAt ?? previous.expiresAt,
-    };
-  }
-  if (next.status !== "connected" || previous?.status !== "connected") return next;
-  if (
-    command.action === "list-files" ||
-    command.action === "status" ||
-    command.action === "connect" ||
-    command.action === "poll"
-  ) {
-    return {
-      ...next,
-      document: previous.document,
-      files: command.action === "list-files" ? next.files : previous.files,
-    };
-  }
-  // A history read leaves the open document and the list as they were.
-  if (command.action === "list-versions" || command.action === "read-version")
-    return { ...next, document: previous.document, files: previous.files };
-  if (["publish", "read-file", "update-file", "delete-file"].includes(command.action)) {
-    return {
-      ...next,
-      files:
-        command.action === "delete-file"
-          ? previous.files.filter((file) => file.path !== command.path)
-          : previous.files,
-    };
-  }
-  return next;
+    ? {
+        ...next,
+        verificationUri: next.verificationUri ?? previous.verificationUri,
+        userCode: next.userCode ?? previous.userCode,
+        expiresAt: next.expiresAt ?? previous.expiresAt,
+      }
+    : next;
 }

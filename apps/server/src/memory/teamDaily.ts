@@ -7,6 +7,7 @@
  */
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
+import { cutTeamText, hasHiddenTeamText, type TeamDocumentSummary } from "@t3tools/contracts";
 
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const dailyPath = new RegExp(
@@ -359,6 +360,13 @@ export function renderTeamDailySection(input: {
     clip(singleLine(input.summary), 1_000) || "No summary recorded.",
     ...(items.length > 0 ? ["", ...items] : []),
   ].join("\n");
+}
+
+/** What a list shows for a daily file: the threads it covers, which are its only headings. */
+export function summarizeTeamDaily(text: string): TeamDocumentSummary {
+  const threads = [...text.matchAll(/^## (.+)$/gmu)].map((match) => match[1]!.trim()).join(" · ");
+  const hidden = hasHiddenTeamText(threads);
+  return { title: "", description: hidden ? "" : cutTeamText(threads, 200), hidden };
 }
 
 export const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");

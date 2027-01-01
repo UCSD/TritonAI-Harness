@@ -3,6 +3,7 @@ export {
   mergeTeamStorageResult,
   pendingTeamInvitationCount,
   type TeamsController,
+  type TeamsState,
 } from "./teams.ts";
 import {
   errorI18nMessage,

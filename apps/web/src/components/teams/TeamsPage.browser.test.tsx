@@ -3,16 +3,19 @@ import * as Cause from "effect/Cause";
 import {
   EnvironmentId,
   type TeamCommand,
+  type TeamProjectCommand,
   TeamsError,
   type TeamsResult,
   type TeamMemberRole,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 type Reply = TeamsResult | TeamsError | Promise<TeamsResult | TeamsError>;
 const mocks = vi.hoisted(() => ({
   calls: [] as TeamCommand[],
   copyCommands: [] as unknown[],
+  removed: null as TeamsError | null,
   permission: "allowed" as "allowed" | "pending" | "refused",
   teamsEnabled: true,
   serverConfigs: new Map<string, unknown>(),
@@ -24,14 +27,32 @@ vi.mock("../../state/use-atom-command", async () => {
   const Schema = await import("effect/Schema");
   const { TeamsError } = await import("@t3tools/contracts");
   const isTeamsError = Schema.is(TeamsError);
-  const request = async ({ input }: { input: TeamCommand }) => {
+  const teams = async ({ input }: { input: TeamCommand }) => {
     mocks.calls.push(input);
     const value = await mocks.reply(input);
     return isTeamsError(value)
       ? { _tag: "Failure", cause: Cause.fail(value) }
       : { _tag: "Success", value };
   };
-  return { useAtomCommand: () => request };
+  const projects = async ({ input }: { input: TeamProjectCommand }) =>
+    mocks.removed
+      ? { _tag: "Failure", cause: Cause.fail(mocks.removed) }
+      : {
+          _tag: "Success",
+          value: {
+            projects:
+              input.action === "bind"
+                ? [{ projectId: input.projectId, projectTitle: "Alpha", teamId: input.teamId }]
+                : [],
+          },
+        };
+  const answers: Record<string, unknown> = {
+    teams,
+    projects,
+    storage: async () => ({ _tag: "Success", value: { status: "disconnected", files: [] } }),
+    "create-new": async () => ({ _tag: "Success", value: { projectId: "made" } }),
+  };
+  return { useAtomCommand: (tag: string) => answers[tag] };
 });
 vi.mock("./useTeamsPermission", () => ({
   useTeamsPermission: () => mocks.permission === "allowed",
@@ -43,16 +64,19 @@ vi.mock("../../state/entities", () => ({
   useProjects: () => [],
   useServerConfigs: () => mocks.serverConfigs,
 }));
-vi.mock("../../state/server", () => ({ serverEnvironment: { teams: "teams" } }));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: { teams: "teams", teamStorage: "storage", teamProjects: "projects" },
+}));
+vi.mock("../../state/projects", () => ({ projectEnvironment: { createNew: "create-new" } }));
+vi.mock("../../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ environments: [] }),
   usePrimaryEnvironmentId: () => null,
 }));
 vi.mock("../../hooks/useUcsdAccount", () => ({ useUcsdAccount: vi.fn() }));
-vi.mock("./TeamSetup", () => ({
-  ReadyTeam: ({ settingUp }: { settingUp: boolean }) => (settingUp ? "Setup is open" : null),
-}));
-vi.mock("./TeamProjects", () => ({ StuckProjectLinks: () => null }));
+vi.mock("./TeamDocumentDialog", () => ({ TeamDocumentDialog: () => null }));
+vi.mock("./ThreadTeamDialogs", () => ({ UseTeamSkillDialog: () => null }));
+vi.mock("./ShareSkillsDialog", () => ({ ShareSkillsDialog: () => null }));
 vi.mock("./TeamMemoryCopies", () => ({
   useTeamMemoryCopies: () => ({
     mirrors: [],
@@ -60,11 +84,12 @@ vi.mock("./TeamMemoryCopies", () => ({
     error: null,
     apply: async (command: unknown) => void mocks.copyCommands.push(command),
   }),
-  TeamMemoryCopyList: () => null,
-  TeamMemoryCopyControl: () => null,
+  LeftoverTeamCopies: () => null,
+  TeamMemoryCopyRow: () => null,
 }));
 
-import { TeamAccount, TeamWorkspace } from "./TeamsPage";
+import { TeamAccount } from "./TeamsPage";
+import { TeamWorkspace } from "./TeamWorkspace";
 
 const TEAM_ID = "11111111-2222-4333-8444-555555555555";
 const INVITE_ID = "66666666-7777-4888-8999-aaaaaaaaaaaa";
@@ -135,6 +160,7 @@ function setup() {
   view = null;
   mocks.calls = [];
   mocks.copyCommands = [];
+  mocks.removed = null;
   mocks.reply = () => teamResult(3);
 }
 
@@ -144,6 +170,7 @@ async function renderWorkspace() {
   );
   expect(mocks.calls).toEqual([{ action: "list" }]);
   mocks.calls = [];
+  mocks.copyCommands = [];
   return screen;
 }
 const byLabel = (label: string) => {
@@ -151,6 +178,21 @@ const byLabel = (label: string) => {
   if (!element) throw new Error(`Missing ${label}`);
   return element;
 };
+const tab = async (name: "People" | "Settings") => {
+  await page.getByRole("tab", { name: new RegExp(`^${name}`, "u") }).click();
+};
+const more = async (who: string, action: string) => {
+  await page.getByRole("button", { name: new RegExp(`^More for ${who} `, "u") }).click();
+  await page.getByRole("menuitem", { name: action }).click();
+};
+const chooseRole = async (who: string, role: string) => {
+  await page.getByRole("combobox", { name: `Role for ${who}` }).click();
+  await page.getByRole("option", { name: role }).click();
+};
+const byText = (within: Locator, text: string) =>
+  within.getByText(text, { exact: true }).element() as HTMLElement;
+const pageText = () => document.body.textContent;
+const pageButton = (name: string) => page.getByRole("button", { name, exact: true });
 const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
 /** A button inside the open review, never the page action that opened it. */
 const buttonNamed = (text: string) =>
@@ -160,20 +202,17 @@ const buttonNamed = (text: string) =>
 const press = (element: HTMLElement | undefined) => act(async () => element!.click());
 
 const createTeam = async (name: string) => {
-  const input = document.querySelector<HTMLInputElement>(
-    'input[placeholder="e.g. Finance Operations"]',
-  )!;
+  await press(pageButton("New team").first().element() as HTMLElement);
+  const input = page.getByLabelText("Team name").element() as HTMLInputElement;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, name);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => {
-    input.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  });
+  await press(pageButton("Create team").element() as HTMLElement);
   return input;
 };
 
-it("keeps creation visible through a timeout and shows the ready team without a manual refresh", async () => {
+it("keeps creation visible through a timeout and opens setup without a manual refresh", async () => {
   setup();
   using _timers = fakeTimers();
   mocks.reply = () => ({ teams: [], invitations: [], team: null, invitationCode: null });
@@ -195,26 +234,23 @@ it("keeps creation visible through a timeout and shows the ready team without a 
   };
   const input = await createTeam("Alpha");
   expect(input.disabled).toBe(true);
-  expect(container.textContent).toContain("Creating “Alpha”…");
-  expect(container.textContent).not.toContain("You haven’t joined a team yet");
+  expect(pageText()).toContain("Creating “Alpha”…");
+  expect(container.textContent).not.toContain("Work together on a project");
   expect(mocks.calls).toHaveLength(1);
   await act(async () => finish(new TeamsError({ code: "unavailable", message: "Timed out" })));
-  expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(container.textContent).toContain("Setting up “Alpha”…");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(pageText()).toContain("Setting up “Alpha”…");
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(container.textContent).toContain("Your team’s private folder is being set up.");
   expect(container.textContent).not.toContain("permissions need to be verified");
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
-  expect(container.textContent).toContain("The private team folder is ready.");
-  expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(input.value).toBe("");
-  expect(input.disabled).toBe(false);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(mocks.calls[1]).toEqual(mocks.calls[0]);
   expect(mocks.calls[2]).toEqual({ action: "get", teamId: TEAM_ID });
-  expect(container.textContent).toContain("Setup is open");
+  expect(pageText()).toContain("Set up Alpha");
 });
 
-it("offers an explicit status check without an empty-state or failure message when creation stays unconfirmed", async () => {
+it("offers an explicit status check when creation stays unconfirmed, in its window and after closing it", async () => {
   setup();
   using _timers = fakeTimers();
   mocks.reply = () => ({ teams: [], invitations: [], team: null, invitationCode: null });
@@ -222,38 +258,25 @@ it("offers an explicit status check without an empty-state or failure message wh
   mocks.reply = () => new TeamsError({ code: "unavailable", message: "Timed out" });
   const input = await createTeam("Alpha");
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
-  expect(container.textContent).toContain("We haven’t confirmed that “Alpha” is ready yet.");
-  expect(container.textContent).not.toContain("You haven’t joined a team yet");
-  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(pageText()).toContain("We haven’t confirmed that “Alpha” is ready yet.");
+  expect(container.textContent).not.toContain("Work together on a project");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(input.disabled).toBe(true);
-  const check = [...container.querySelectorAll("button")].find(
-    (button) => button.textContent === "Check creation status",
-  );
-  expect(check?.disabled).toBe(false);
+  expect(pageButton("Check creation status").element()).toBeEnabled();
+  await press(page.getByRole("dialog").getByText("Close").first().element() as HTMLElement);
+  expect(container.textContent).toContain("We haven’t confirmed that “Alpha” is ready yet.");
   mocks.reply = () => teamResult(3);
-  await press(check);
-  expect(container.textContent).toContain("The private team folder is ready.");
-  expect(input.value).toBe("");
-  expect(input.disabled).toBe(false);
+  await press(pageButton("Check creation status").first().element() as HTMLElement);
+  expect(container.textContent).not.toContain("We haven’t confirmed");
+  expect(pageText()).toContain("Set up Alpha");
   expect(mocks.calls.at(-1)).toEqual(mocks.calls[0]);
-});
-
-it("marks your own row, gives each action its target, and routes your removal through Leave", async () => {
-  setup();
-  await using _screen = await renderWorkspace();
-  const ownRow = byLabel("Role for Alice (you)").closest("li")!;
-  expect(ownRow.textContent).toContain("You");
-  expect(ownRow.querySelector('[aria-label^="Remove"]')).toBeNull();
-  expect(byLabel("Remove Bob (bob@ucsd.edu) from Alpha").textContent).toBe("Remove");
-  expect(byLabel("Remove Carol (carol@ucsd.edu) from Alpha").textContent).toBe("Remove");
-  expect(byLabel("Cancel invitation for dan@ucsd.edu").textContent).toBe("Cancel invitation");
-  expect(byLabel("Leave team Alpha").textContent).toBe("Leave team");
 });
 
 it("removes a member only after confirmation, with the reviewed revision and target, once", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  await press(byLabel("Remove Carol (carol@ucsd.edu) from Alpha"));
+  await tab("People");
+  await more("Carol", "Remove from team");
   expect(mocks.calls).toEqual([]);
   expect(dialog()?.textContent).toContain("Remove Carol from Alpha?");
   expect(dialog()?.textContent).toContain("carol@ucsd.edu");
@@ -266,7 +289,7 @@ it("removes a member only after confirmation, with the reviewed revision and tar
 
   let finish: (value: TeamsResult) => void = () => {};
   mocks.reply = () => new Promise((resolve) => (finish = resolve));
-  await press(byLabel("Remove Carol (carol@ucsd.edu) from Alpha"));
+  await more("Carol", "Remove from team");
   await press(buttonNamed("Remove member"));
   const working = buttonNamed("Removing…")!;
   expect(working.disabled).toBe(true);
@@ -278,33 +301,24 @@ it("removes a member only after confirmation, with the reviewed revision and tar
     finish(teamResult(4, [member("Alice", "a", "owner"), member("Bob", "b", "owner")])),
   );
   await expect.poll(dialog).toBeNull();
-  expect(document.querySelector('[aria-label^="Remove Carol"]')).toBeNull();
+  expect(container.textContent).not.toContain("carol@ucsd.edu");
 });
 
-it("stages a role choice and sends it only from the confirmed review", async () => {
+it("sends a chosen role only from the confirmed review", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  const select = byLabel("Role for Carol") as HTMLSelectElement;
-  await act(async () => {
-    select.value = "owner";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await tab("People");
+  await chooseRole("Carol", "Owner");
   expect(mocks.calls).toEqual([]);
-  expect(select.value).toBe("owner");
-
-  await press(byLabel("Review change for Carol"));
   expect(dialog()?.textContent).toContain("Change Carol's role to Owner?");
   expect(dialog()?.textContent).toContain("Carol will be able to manage members");
   await press(buttonNamed("Cancel"));
+  await expect.poll(dialog).toBeNull();
   expect(mocks.calls).toEqual([]);
-  expect((byLabel("Role for Carol") as HTMLSelectElement).value).toBe("member");
+  expect(byLabel("Role for Carol").textContent).toBe("Member");
 
-  await act(async () => {
-    select.value = "owner";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
   mocks.reply = () => teamResult(4);
-  await press(byLabel("Review change for Carol"));
+  await chooseRole("Carol", "Owner");
   await press(buttonNamed("Change role"));
   expect(mocks.calls).toEqual([
     { action: "set-role", teamId: TEAM_ID, identityId: id("c"), role: "owner", revision: 3 },
@@ -315,12 +329,10 @@ it("stages a role choice and sends it only from the confirmed review", async () 
 it("warns before you lower your own role and keeps the review open on a refusal", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  const select = byLabel("Role for Alice (you)") as HTMLSelectElement;
-  await act(async () => {
-    select.value = "member";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  await press(byLabel("Review change for Alice (you)"));
+  await tab("People");
+  // Your own way out is Leave, never a menu on your row.
+  expect(document.querySelector('[aria-label^="More for Alice"]')).toBeNull();
+  await chooseRole("Alice (you)", "Member");
   expect(dialog()?.textContent).toContain("Change your role in Alpha to Member?");
   expect(dialog()?.textContent).toContain("Only another owner can make you an owner again.");
 
@@ -340,6 +352,7 @@ it("warns before you lower your own role and keeps the review open on a refusal"
 it("leaves only after confirmation and offers a refresh, not a retry, after a transient failure", async () => {
   setup();
   await using _screen = await renderWorkspace();
+  await tab("Settings");
   await press(byLabel("Leave team Alpha"));
   expect(mocks.calls).toEqual([]);
   expect(dialog()?.textContent).toContain("Leave Alpha?");
@@ -365,10 +378,13 @@ it("leaves only after confirmation and offers a refresh, not a retry, after a tr
 it("transfers ownership to a named member in one confirmed change", async () => {
   setup();
   await using _screen = await renderWorkspace();
+  await tab("People");
   // Only members who aren't owners yet can receive ownership.
-  expect(document.querySelector('[aria-label^="Transfer ownership of Alpha to Bob"]')).toBeNull();
-  expect(document.querySelector('[aria-label^="Transfer ownership of Alpha to Alice"]')).toBeNull();
-  await press(byLabel("Transfer ownership of Alpha to Carol (carol@ucsd.edu)"));
+  await page.getByRole("button", { name: /^More for Bob /u }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Transfer ownership" }).query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await more("Carol", "Transfer ownership");
   expect(mocks.calls).toEqual([]);
   expect(dialog()?.textContent).toContain("Transfer ownership of Alpha to Carol?");
   expect(dialog()?.textContent).toContain("carol@ucsd.edu");
@@ -395,17 +411,18 @@ it("asks the only owner to transfer ownership before leaving", async () => {
   mocks.reply = () =>
     teamResult(3, [member("Alice", "a", "owner"), member("Carol", "c", "member")]);
   await using _screen = await renderWorkspace();
+  await tab("Settings");
   const leave = byLabel("Leave team Alpha") as HTMLButtonElement;
   expect(leave.disabled).toBe(true);
-  expect(leave.parentElement?.textContent).toContain(
+  expect(leave.closest("li")?.textContent).toContain(
     "Transfer ownership to another member before you leave, or archive the team.",
   );
-  expect(byLabel("Transfer ownership of Alpha to Carol (carol@ucsd.edu)")).not.toBeNull();
 });
 
 it("cancels an invitation only after confirmation", async () => {
   setup();
   await using _screen = await renderWorkspace();
+  await tab("People");
   await press(byLabel("Cancel invitation for dan@ucsd.edu"));
   expect(dialog()?.textContent).toContain("Cancel the invitation for dan@ucsd.edu?");
   await press(buttonNamed("Keep invitation"));
@@ -422,14 +439,12 @@ it("cancels an invitation only after confirmation", async () => {
 it("closes a review when the team changes underneath it, so it can't be confirmed", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  await press(byLabel("Remove Carol (carol@ucsd.edu) from Alpha"));
+  await tab("People");
+  await more("Carol", "Remove from team");
   expect(dialog()).not.toBeNull();
   // Another owner's change arrives through a refresh while the review is open.
   mocks.reply = () => teamResult(4);
-  const refresh = [...container.querySelectorAll("button")].find(
-    (entry) => entry.textContent === "Refresh teams",
-  );
-  await press(refresh);
+  await press(byLabel("Refresh team"));
   await expect.poll(dialog).toBeNull();
   expect(mocks.calls).toEqual([{ action: "get", teamId: TEAM_ID }]);
 });
@@ -437,13 +452,14 @@ it("closes a review when the team changes underneath it, so it can't be confirme
 it("clears the review when access is refused", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  await press(byLabel("Remove Bob (bob@ucsd.edu) from Alpha"));
+  await tab("People");
+  await more("Bob", "Remove from team");
   mocks.reply = () =>
     new TeamsError({ code: "forbidden", message: "Only team owners can do this." });
   await press(buttonNamed("Remove member"));
   await expect.poll(dialog).toBeNull();
-  expect(document.querySelector('[aria-label^="Remove"]')).toBeNull();
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+  expect(document.querySelector('[role="tab"]')).toBeNull();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
     "Only team owners can do this.",
   );
 });
@@ -457,13 +473,12 @@ const heldTeam = {
   state: "needs-attention" as const,
   revision: 7,
 };
-const pageButton = (text: string) =>
-  [...container.querySelectorAll("button")].find((entry) => entry.textContent === text);
+const openHeld = () => press(byText(page.getByRole("navigation"), "Needs attention"));
 
 it("shows held teams only to administrators", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  expect(container.textContent).not.toContain("Teams needing attention");
+  expect(container.textContent).not.toContain("Needs attention");
   expect(mocks.calls).toEqual([]);
 });
 
@@ -477,16 +492,19 @@ it("rechecks a held team only after confirmation, at its listed revision", async
     <TeamWorkspace environmentId={EnvironmentId.make("env")} profile={profile} />,
   );
   expect(mocks.calls).toEqual([{ action: "list" }, { action: "admin-list" }]);
-  expect(container.textContent).toContain("TEAM-HELD · Needs attention");
   mocks.calls = [];
+  await openHeld();
+  expect(pageText()).toContain("TEAM-HELD · Needs attention");
 
   await press(byLabel("Check Held again"));
   expect(mocks.calls).toEqual([]);
   expect(dialog()?.textContent).toContain("Check Held again?");
   expect(dialog()?.textContent).toContain("isn’t applied");
   await press(buttonNamed("Cancel"));
+  await expect.poll(dialog).toBeNull();
   expect(mocks.calls).toEqual([]);
 
+  await openHeld();
   await press(byLabel("Check Held again"));
   await press(buttonNamed("Check again"));
   // The list reloads once the team is ready.
@@ -509,6 +527,7 @@ it("offers a refresh, not a second check, when a recheck isn't confirmed", async
     <TeamWorkspace environmentId={EnvironmentId.make("env")} profile={profile} />,
   );
   mocks.calls = [];
+  await openHeld();
   await press(byLabel("Check Held again"));
   await press(buttonNamed("Check again"));
   expect(dialog()?.textContent).toContain("Teams did not confirm this change.");
@@ -517,15 +536,15 @@ it("offers a refresh, not a second check, when a recheck isn't confirmed", async
   await expect.poll(dialog).toBeNull();
   expect(mocks.calls).toEqual([
     { action: "recheck", teamId: heldTeam.id, revision: 7 },
-    { action: "get", teamId: heldTeam.id },
     { action: "admin-list" },
+    { action: "get", teamId: heldTeam.id },
   ]);
-  expect(pageButton("Refresh list")).toBeDefined();
 });
 
 it("archives only after a confirmation naming the team, then offers only removal from your list", async () => {
   setup();
   await using _screen = await renderWorkspace();
+  await tab("Settings");
   await press(byLabel("Archive team Alpha"));
   expect(mocks.calls).toEqual([]);
   expect(dialog()?.textContent).toContain("Archive Alpha?");
@@ -548,16 +567,11 @@ it("archives only after a confirmation naming the team, then offers only removal
   // The server deleted its local copy with the team, so the page asks what is left.
   expect(mocks.copyCommands).toEqual([{ action: "mirror-list" }]);
   // Nothing about the team can be managed any more, and there is no second archive.
-  for (const label of ["Remove", "Role for", "Cancel invitation", "Leave team", "Archive team"])
-    expect(document.querySelector(`[aria-label^="${label}"]`)).toBeNull();
+  expect(document.querySelector('[role="tab"]')).toBeNull();
 
   mocks.calls = [];
   mocks.reply = () => ({ ...archived(5), teams: [], team: null });
-  await press(
-    [...container.querySelectorAll("button")].find(
-      (entry) => entry.textContent === "Remove from your list",
-    ),
-  );
+  await press(pageButton("Remove from your list").element() as HTMLElement);
   expect(mocks.calls).toEqual([{ action: "leave", teamId: TEAM_ID, revision: 4 }]);
   expect(container.textContent).not.toContain("This team is archived.");
 });
@@ -565,12 +579,10 @@ it("archives only after a confirmation naming the team, then offers only removal
 it("looks at the local copies again when a refresh finds this account was removed", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  mocks.reply = () => new TeamsError({ code: "not_found", message: "Not available." });
-  await press(
-    [...container.querySelectorAll("button")].find(
-      (entry) => entry.textContent === "Refresh teams",
-    ),
-  );
+  const removed = new TeamsError({ code: "not_found", message: "Not available." });
+  mocks.removed = removed;
+  mocks.reply = () => removed;
+  await press(byLabel("Refresh team"));
   expect(mocks.calls).toEqual([{ action: "get", teamId: TEAM_ID }]);
   await expect.poll(() => mocks.copyCommands).toEqual([{ action: "mirror-list" }]);
 });
@@ -580,14 +592,40 @@ it("shows a reader recorded before owners and members as read-only and offers on
   mocks.reply = () =>
     teamResult(3, [member("Alice", "a", "owner"), member("Carol", "c", "reader")]);
   await using _screen = await renderWorkspace();
-  const select = byLabel("Role for Carol") as HTMLSelectElement;
-  expect(select.value).toBe("reader");
-  const options = [...select.options].map((option) => [option.value, option.disabled]);
-  expect(options).toEqual([
-    ["reader", true],
-    ["member", false],
-    ["owner", false],
-  ]);
+  await tab("People");
+  expect(byLabel("Role for Carol").textContent).toBe("Reader (read-only)");
+  await page.getByRole("combobox", { name: "Role for Carol" }).click();
+  await expect
+    .element(page.getByRole("option", { name: "Reader (read-only)" }))
+    .toHaveAttribute("aria-disabled", "true");
+  for (const name of ["Member", "Owner"])
+    await expect
+      .element(page.getByRole("option", { name, exact: true }))
+      .not.toHaveAttribute("aria-disabled", "true");
+});
+
+it("keeps the page and each open team in step with the team chosen from the list", async () => {
+  setup();
+  const beta = { ...teamResult(3).teams[0]!, id: INVITE_ID, name: "Beta" };
+  const both = (team: TeamsResult["team"]): TeamsResult => ({
+    ...teamResult(3),
+    teams: [...teamResult(3).teams, beta],
+    team,
+  });
+  mocks.reply = () => both(teamResult(3).team);
+  await using _screen = await renderWorkspace();
+  let finish: (value: TeamsResult) => void = () => {};
+  mocks.reply = () => new Promise((resolve) => (finish = resolve));
+  const row = () => byText(page.getByRole("navigation"), "Beta");
+  await press(row());
+  // The choice shows at once, and never another team's work under its name.
+  expect(row().closest("button")?.getAttribute("aria-current")).toBe("true");
+  expect(container.textContent).toContain("Opening…");
+  expect(document.querySelector('[role="tab"]')).toBeNull();
+  await press(row());
+  expect(mocks.calls).toEqual([{ action: "get", teamId: INVITE_ID }]);
+  await act(async () => finish(both({ ...teamResult(3).team!, ...beta })));
+  await expect.element(page.getByRole("heading", { name: "Beta" })).toBeVisible();
 });
 
 it("says whether Teams is missing from the release or turned off on the environment", async () => {

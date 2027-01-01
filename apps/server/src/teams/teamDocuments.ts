@@ -17,7 +17,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { isTeamDailyPath, teamDailyAuthor, teamDailyMarkerAuthor } from "../memory/teamDaily.ts";
+import {
+  isTeamDailyPath,
+  summarizeTeamDaily,
+  teamDailyAuthor,
+  teamDailyMarkerAuthor,
+} from "../memory/teamDaily.ts";
 import { MAX_SKILL_BUNDLE_BYTES } from "./teamSkillFiles.ts";
 import {
   FetchHttpClient,
@@ -44,6 +49,8 @@ export const isTeamSkillFilesPath = (path: string) =>
   documentPath.test(path.replace(skillFilesName, ".md"));
 /** Whether a path is one of the Harness documents under `Memory`, `SOPs`, or `Skills`. */
 export const isTeamDocumentPath = (path: string) => documentPath.test(path);
+/** Whether a list can say what a file is about: a Harness document or a daily memory file. */
+export const isSummarizedPath = (path: string) => isTeamDocumentPath(path) || isTeamDailyPath(path);
 const Modifier = Schema.Struct({
   displayName: Schema.optionalKey(Schema.String),
   email: Schema.optionalKey(Schema.String),
@@ -746,27 +753,25 @@ export const executeDocument = Effect.fn("teamDocuments.executeDocument")(
 
 /** Enough of a document's start for the header `formatTeamNote` writes, whose fields are capped. */
 const SUMMARY_BYTES = 4096;
+/** A daily file is named by its threads, which are headings spread through it. */
+const DAILY_SUMMARY_BYTES = 16 * 1024;
 
 /**
  * Reads the start of one document a list just found, for its title and description. Runs inside
- * the list's own authorized storage call: the item is resolved again from the team root and must
- * still be the listed item, version, and folder. Access failures from `send` fail the list; any
- * other problem leaves this document without a summary, so it can still be opened in full.
+ * the list's own authorized storage call: the item was resolved again from the team root and must
+ * still be the listed item, version, and folder. Any problem here leaves this document without a
+ * summary, so it can still be opened in full.
  */
 export const summarizeDocument = Effect.fn("teamDocuments.summarizeDocument")(function* (input: {
   storage: TeamStorage;
   file: { id: string; path: string; etag: string; parentId: string };
-  send: Send;
+  /** The item at the file's path, read again through the list's own access check. */
+  response: HttpClientResponse.HttpClientResponse;
 }) {
-  const { storage, file } = input;
-  if (!documentPath.test(file.path)) return null;
+  const { storage, file, response } = input;
+  const daily = isTeamDailyPath(file.path);
+  const limit = daily ? DAILY_SUMMARY_BYTES : SUMMARY_BYTES;
   const http = yield* HttpClient.HttpClient;
-  const root = `https://graph.microsoft.com/v1.0/drives/${encodeURIComponent(storage.driveId)}/items/`;
-  const response = yield* input.send(
-    HttpClientRequest.get(
-      `${root}${encodeURIComponent(storage.folderId)}:/${file.path.split("/").map(encodeURIComponent).join("/")}`,
-    ),
-  );
   const read = Effect.gen(function* () {
     if (response.status !== 200) return null;
     const item = yield* readText(response).pipe(Effect.flatMap(decodeItem));
@@ -782,7 +787,7 @@ export const summarizeDocument = Effect.fn("teamDocuments.summarizeDocument")(fu
     const url = yield* downloadUrl(item, storage);
     const download = yield* http.execute(
       HttpClientRequest.get(url.href).pipe(
-        HttpClientRequest.setHeader("range", `bytes=0-${SUMMARY_BYTES - 1}`),
+        HttpClientRequest.setHeader("range", `bytes=0-${limit - 1}`),
       ),
     );
     // A host that ignores the range answers 200 with the whole file; only its start is read.
@@ -794,7 +799,7 @@ export const summarizeDocument = Effect.fn("teamDocuments.summarizeDocument")(fu
         Effect.sync(() => {
           chunks.push(chunk);
           size += chunk.byteLength;
-          return size < SUMMARY_BYTES;
+          return size < limit;
         }),
       ),
     );
@@ -804,10 +809,11 @@ export const summarizeDocument = Effect.fn("teamDocuments.summarizeDocument")(fu
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    const text = new TextDecoder().decode(bytes.subarray(0, SUMMARY_BYTES));
+    const start = new TextDecoder().decode(bytes.subarray(0, limit));
     // A cut-off final line could hold half a title or a broken character.
-    return summarizeTeamNote(
-      size >= SUMMARY_BYTES ? text.slice(0, Math.max(0, text.lastIndexOf("\n"))) : text,
+    const text = size >= limit ? start.slice(0, Math.max(0, start.lastIndexOf("\n"))) : start;
+    return (
+      daily ? summarizeTeamDaily(text) : summarizeTeamNote(text)
     ) satisfies TeamDocumentSummary;
   });
   return yield* read.pipe(

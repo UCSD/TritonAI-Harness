@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { TeamsError, type TeamsResult, type TeamStorageStatus } from "@t3tools/contracts";
+import {
+  type TeamCommand,
+  TeamsError,
+  type TeamsResult,
+  type TeamStorageStatus,
+} from "@t3tools/contracts";
 import {
   createTeamsController,
   createTeamsControllerCache,
@@ -270,7 +275,8 @@ describe("team account lifecycle", () => {
     expect(controller.getSnapshot().result).toBeNull();
   });
   it("keeps the account's teams when an invitation is refused", async () => {
-    const listed: TeamsResult = { ...empty, teams: [openedTeam, { ...openedTeam, id: "other" }] };
+    const held = { ...openedTeam, state: "needs-attention" as const };
+    const listed: TeamsResult = { ...empty, teams: [held] };
     const execute = vi
       .fn()
       .mockResolvedValueOnce(listed)
@@ -494,27 +500,31 @@ describe("pending invitation count", () => {
     stopSidebar();
   });
 
-  it("opens the account's only team on its page, and never picks between several", async () => {
-    const only = { ...empty, teams: [openedTeam] };
-    const execute = vi.fn().mockResolvedValue(only);
+  it("opens the first ready team on its page, and returns to the open one while it is listed", async () => {
+    const held = { ...openedTeam, id: "held", state: "needs-attention" as const };
+    const other = { ...openedTeam, id: "other" };
+    let teams = [held, openedTeam, other];
+    const execute = vi.fn(async (command: TeamCommand): Promise<TeamsResult> => {
+      if (command.action === "leave") teams = teams.filter((team) => team.id !== command.teamId);
+      const team =
+        command.action === "get" ? teams.find((entry) => entry.id === command.teamId) : undefined;
+      return { ...empty, teams, team: team ?? null };
+    });
+    const openId = () => controller.getSnapshot().result?.team?.id;
     const controller = createTeamsController(execute);
     const stopIndicator = controller.activate("indicator");
-    await vi.waitFor(() => expect(controller.getSnapshot().result).toEqual(only));
+    await vi.waitFor(() => expect(controller.getSnapshot().result).not.toBeNull());
     expect(execute.mock.calls).toEqual([[{ action: "list" }]]);
 
-    execute.mockResolvedValue({ ...only, team: openedTeam });
     const stopPage = controller.activate();
-    await vi.waitFor(() => expect(controller.getSnapshot().result?.team).toEqual(openedTeam));
-    expect(execute).toHaveBeenLastCalledWith({ action: "get", teamId: "team" });
+    await vi.waitFor(() => expect(openId()).toBe("team"));
+    await controller.run({ action: "get", teamId: "other" });
+    await controller.run({ action: "list" });
+    await vi.waitFor(() => expect(openId()).toBe("other"));
+    await controller.run({ action: "leave", teamId: "other", revision: 1 });
+    await vi.waitFor(() => expect(openId()).toBe("team"));
     stopPage();
     stopIndicator();
-
-    execute.mockClear();
-    execute.mockResolvedValue({ ...empty, teams: [openedTeam, { ...openedTeam, id: "other" }] });
-    const stopSecond = controller.activate();
-    await vi.waitFor(() => expect(controller.getSnapshot().result?.teams).toHaveLength(2));
-    expect(execute.mock.calls).toEqual([[{ action: "list" }]]);
-    stopSecond();
   });
 
   it("refreshes on account checks only when stale and no team is open", async () => {
@@ -539,44 +549,22 @@ describe("pending invitation count", () => {
   });
 });
 
-it("preserves the open document and its draft identity through list and status refreshes", () => {
-  const opened: TeamStorageStatus = {
-    status: "connected",
-    account: "synthetic",
-    flowId: null,
-    userCode: null,
-    verificationUri: null,
-    expiresAt: null,
-    retryAfterSeconds: null,
-    document: { path: "SOPs/example.md", etag: "v1", text: "Saved text" },
-    files: [{ id: "old", path: "SOPs/example.md", etag: "v1", size: 10 }],
+it("keeps a Microsoft sign-in's code and page while that sign-in waits", () => {
+  const waiting: TeamStorageStatus = {
+    status: "pending",
+    account: null,
+    flowId: "flow",
+    userCode: "ABCD",
+    verificationUri: "https://example.edu/device",
+    expiresAt: "2026-12-31T12:00:00.000Z",
+    retryAfterSeconds: 5,
+    document: null,
+    files: [],
   };
-  const refreshed = mergeTeamStorageResult(
-    opened,
-    { ...opened, document: null, files: [] },
-    { action: "list-files", teamId: "team" },
-  );
-  expect(refreshed.document).toBe(opened.document);
-  expect(refreshed.files).toEqual([]);
-  const status = mergeTeamStorageResult(
-    opened,
-    { ...opened, document: null, files: [] },
-    { action: "status", teamId: "team" },
-  );
-  expect(status.document).toBe(opened.document);
-  expect(status.files).toBe(opened.files);
-  const history = mergeTeamStorageResult(
-    opened,
-    { ...opened, document: null, files: [], history: { path: "SOPs/example.md", versions: [] } },
-    { action: "list-versions", teamId: "team", path: "SOPs/example.md" },
-  );
-  expect(history.document).toBe(opened.document);
-  expect(history.files).toBe(opened.files);
-  expect(history.history?.versions).toEqual([]);
-  const disconnected = mergeTeamStorageResult(
-    opened,
-    { ...opened, status: "disconnected", document: null, files: [] },
-    { action: "disconnect", teamId: "team" },
-  );
-  expect(disconnected.document).toBeNull();
+  const poll = { ...waiting, userCode: null, verificationUri: null, expiresAt: null };
+  expect(mergeTeamStorageResult(waiting, poll)).toEqual(waiting);
+  const another = { ...poll, flowId: "another" };
+  expect(mergeTeamStorageResult(waiting, another)).toBe(another);
+  const connected = { ...poll, status: "connected" as const, flowId: null };
+  expect(mergeTeamStorageResult(waiting, connected)).toBe(connected);
 });

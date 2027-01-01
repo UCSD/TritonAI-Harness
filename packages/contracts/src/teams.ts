@@ -468,7 +468,11 @@ export const TeamStorageStatus = Schema.Struct({
       path: Schema.String,
       etag: Schema.String,
       size: Schema.Int,
-      /** Present for the documents a linked project's memory or skill list summarized. */
+      modifiedAt: Schema.optionalKey(Schema.String),
+      /**
+       * Present for the documents the list read the start of. A daily memory file has no title;
+       * its description names the threads it covers.
+       */
       summary: Schema.optionalKey(TeamDocumentSummary),
     }),
   ),

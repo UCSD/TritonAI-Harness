@@ -1,4 +1,5 @@
 // @effect-diagnostics cryptoRandomUUID:off - Browser-generated record IDs; this component does not run in an Effect runtime.
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   formatTeamContext,
@@ -19,10 +20,12 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useUcsdAccount } from "../../hooks/useUcsdAccount";
 import { useTeamsEnabled } from "./useTeamsEnabled";
-import { MAX_DRAFT_TEAM_MEMORY } from "./teamMemoryDrafts";
+import { addDraftTeamMemory, MAX_DRAFT_TEAM_MEMORY } from "./teamMemoryDrafts";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -38,7 +41,7 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { teamDocumentDeviceId } from "./TeamDocuments";
+import { teamDocumentDeviceId } from "./teamDocumentDevice";
 import { shareLimitProblem } from "./teamShareLimits";
 import { useTeamProjectRequest } from "./TeamProjects";
 import { SkillFiles } from "./TeamSkillReview";
@@ -235,7 +238,7 @@ function ShareForm({
     toastManager.add({
       type: "success",
       title: `Shared to ${team.name}`,
-      description: "Find or remove it under Teams → Team projects or shared storage.",
+      description: "Find or remove it in Teams → your team → Documents & skills.",
     });
     onDone();
   };
@@ -372,13 +375,14 @@ function ShareForm({
   );
 }
 
+type TeamSkillInsert = "added" | "full" | "not-inserted";
+
 const copy = {
   title: "Use a team skill",
   description:
     "Choose one skill document from this project’s team and review its instructions. They are added to this message only. Harness doesn’t install the skill or add it to the project, other threads, or your providers. Your team access is checked again when you send, and the skill is removed from the draft if you sign out or switch accounts.",
   loading: "Loading team skills…",
-  empty:
-    "This team has no skill documents yet. Members can publish one from Teams → your team → Team projects → Open team skills.",
+  empty: "This team has no skills yet. Members can share one from Teams → your team → Add content.",
   changed: "This skill changed since you opened it. Review the current instructions below.",
   exact: "Exactly this will be added to your message, and the agent may act on it:",
   after:
@@ -403,7 +407,7 @@ export function TeamContextDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Inserts the server-issued block unless the composer can't take it or can't track another. */
-  onInsert: (reference: TeamMemoryReference, identity: string) => "added" | "full" | "not-inserted";
+  onInsert: (reference: TeamMemoryReference, identity: string) => TeamSkillInsert;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -431,14 +435,80 @@ export function TeamContextDialog({
   );
 }
 
+/** Starts a thread in a linked project with one team skill in its message. Mount to open. */
+export function UseTeamSkillDialog({
+  environmentId,
+  projectId,
+  path,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  path: string;
+  onClose: () => void;
+}) {
+  const startThread = useNewThreadHandler();
+  const insert = async (
+    reference: TeamMemoryReference,
+    identity: string,
+  ): Promise<TeamSkillInsert> => {
+    const draft = await startThread(scopeProjectRef(environmentId, projectId));
+    if (!draft) return "not-inserted";
+    const result = addDraftTeamMemory(
+      { ...reference, thread: draft.draftId, environmentId, identity },
+      () => {
+        const composer = useComposerDraftStore.getState();
+        const typed = composer.getComposerDraft(draft.draftId)?.prompt;
+        composer.setPrompt(draft.draftId, `${typed ? `${typed}\n\n` : ""}${reference.block}\n\n`);
+        return true;
+      },
+    );
+    // The thread is open by now and this window with its notices is gone.
+    if (result === "full")
+      toastManager.add({
+        type: "warning",
+        title: "The skill wasn’t added",
+        description: `Harness keeps up to ${MAX_DRAFT_TEAM_MEMORY} team notes and skills in unsent messages. Send or remove one, then try again.`,
+      });
+    return result;
+  };
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Use this skill in a new thread</DialogTitle>
+          <DialogDescription>
+            Its instructions are added to your first message only. You write the rest before
+            anything is sent.
+          </DialogDescription>
+        </DialogHeader>
+        <SignedIn environmentId={environmentId}>
+          {(identity) => (
+            <ContextPicker
+              key={`${identity}:${projectId}:${path}`}
+              environmentId={environmentId}
+              projectId={projectId}
+              path={path}
+              onInsert={(reference) => insert(reference, identity)}
+            />
+          )}
+        </SignedIn>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 function ContextPicker({
   environmentId,
   projectId,
   onInsert,
+  path: only = null,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
-  onInsert: (reference: TeamMemoryReference) => "added" | "full" | "not-inserted";
+  onInsert: (reference: TeamMemoryReference) => TeamSkillInsert | Promise<TeamSkillInsert>;
+  /** Reviews this skill alone, without the list to choose another from. */
+  path?: string | null;
 }) {
   const { run, busy, error } = useTeamProjectRequest(environmentId);
   const [link, setLink] = useState<TeamProjectLink | null | "unlinked">(null);
@@ -450,6 +520,29 @@ function ContextPicker({
   const [notice, setNotice] = useState<string | null>(null);
   // A changed document's issued block, shown for review and inserted as-is if the user confirms.
   const [issued, setIssued] = useState<TeamMemoryReference | null>(null);
+  // A document's row shows what was last read from it, including documents the list didn't summarize.
+  const remember = (document: TeamDocument) =>
+    setFiles(
+      (current) =>
+        current?.map((file) =>
+          file.path === document.path
+            ? { ...file, summary: summarizeTeamNote(document.text) }
+            : file,
+        ) ?? current,
+    );
+  const read = async (path: string) => {
+    setNotice(null);
+    const result = await run({ action: "skill-read", projectId, path });
+    if (!result || "error" in result) return null;
+    const document = result.storage?.document ?? null;
+    if (!document) setNotice(storageProblem(result) ?? "This document could not be opened.");
+    else {
+      remember(document);
+      setSkillFiles(result.skillFiles);
+    }
+    if (result.authors) setAuthors(result.authors);
+    return document;
+  };
   const load = useStableCallback(async () => {
     setNote(null);
     setIssued(null);
@@ -464,6 +557,11 @@ function ContextPicker({
     const current = found.projects[0];
     if (!current) return setLink("unlinked");
     setLink(current);
+    if (only !== null) {
+      const document = await read(only);
+      if (document) setNote(document);
+      return;
+    }
     const listed = await run({ action: "skill-list", projectId });
     if (!listed || "error" in listed) return;
     const problem = storageProblem(listed);
@@ -471,34 +569,11 @@ function ContextPicker({
     setAuthors(listed.authors);
     setFiles((listed.storage?.files ?? []).map(({ path, summary }) => ({ path, summary })));
   });
-  // A document's row shows what was last read from it, including documents the list didn't summarize.
-  const remember = (document: TeamDocument) =>
-    setFiles(
-      (current) =>
-        current?.map((file) =>
-          file.path === document.path
-            ? { ...file, summary: summarizeTeamNote(document.text) }
-            : file,
-        ) ?? current,
-    );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the project's team skills when the skill dialog opens.
   useEffect(() => {
     // The dialog remounts for another account or project; drafts stay while it is open.
     void load();
   }, [load]);
-  const read = async (path: string) => {
-    setNotice(null);
-    const result = await run({ action: "skill-read", projectId, path });
-    if (!result || "error" in result) return null;
-    const document = result.storage?.document ?? null;
-    if (!document) setNotice(storageProblem(result) ?? "This document could not be opened.");
-    else {
-      remember(document);
-      setSkillFiles(result.skillFiles);
-    }
-    if (result.authors) setAuthors(result.authors);
-    return document;
-  };
   const shown =
     issued?.block ??
     (note && typeof link === "object" && link
@@ -541,7 +616,7 @@ function ContextPicker({
         return;
       }
     }
-    const result = onInsert(reference);
+    const result = await onInsert(reference);
     if (result === "full")
       setNotice(
         `There is no room for another team note or skill. Harness keeps up to ${MAX_DRAFT_TEAM_MEMORY} manually added notes and skills across unsent drafts, and one message can carry ${MAX_TEAM_MESSAGE_REFERENCES} references including its original queued context. Send or remove an unsent note. For a full queued message, cancel it and compose a new message without team context; for a recovered draft, clear its message text.`,
@@ -561,7 +636,7 @@ function ContextPicker({
           <Link to="/teams" className="underline">
             Teams
           </Link>{" "}
-          → your team → Team projects.
+          → your team → Settings.
         </p>
       </DialogPanel>
     );
@@ -646,7 +721,9 @@ function ContextPicker({
             </>
           ) : files === null ? (
             error || notice ? null : (
-              <p className="text-sm text-muted-foreground">{copy.loading}</p>
+              <p className="text-sm text-muted-foreground">
+                {only === null ? copy.loading : "Opening the skill…"}
+              </p>
             )
           ) : files.length === 0 ? (
             <p className="text-sm text-muted-foreground">{copy.empty}</p>
@@ -687,18 +764,20 @@ function ContextPicker({
       </DialogPanel>
       {note ? (
         <DialogFooter>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setNote(null);
-              setIssued(null);
-            }}
-          >
-            Back
-          </Button>
+          {only === null ? (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setNote(null);
+                setIssued(null);
+              }}
+            >
+              Back
+            </Button>
+          ) : null}
           <Button disabled={busy} onClick={() => void add()}>
-            {copy.add(title)}
+            {only === null ? copy.add(title) : "Use in a new thread"}
           </Button>
         </DialogFooter>
       ) : null}
