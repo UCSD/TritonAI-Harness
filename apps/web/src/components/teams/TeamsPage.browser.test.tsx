@@ -473,10 +473,11 @@ it("offers a message to someone just invited, addressed by their Microsoft name"
   const link = (name: string) =>
     new URL(page.getByRole("link", { name }).element().getAttribute("href")!);
   await expect.element(page.getByRole("link", { name: "Email" })).toBeInTheDocument();
-  expect(decodeURIComponent(link("Email").pathname)).toBe("dan@ucsd.edu");
+  expect(link("Email").pathname).toBe("dan@ucsd.edu");
+  expect(page.getByRole("link", { name: "Email" }).element().getAttribute("target")).toBe("_blank");
   const teams = link("Message in Microsoft Teams");
   expect(teams.searchParams.get("users")).toBe("dsmith@ucsd.edu");
-  expect(teams.searchParams.get("message")).toContain("the Alpha team");
+  expect(teams.searchParams.get("message")).toContain("invited you to Alpha,");
 });
 
 it("closes a review when the team changes underneath it, so it can't be confirmed", async () => {

@@ -9,8 +9,10 @@ import type {
 } from "@t3tools/contracts";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
+import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -23,6 +25,7 @@ import {
 } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { toastManager } from "../ui/toast";
 import { TeamCard } from "./TeamCard";
 import { TeamInviteForm } from "./TeamInviteForm";
 import { inviteMessageLinks } from "./teamInviteMessage";
@@ -339,7 +342,26 @@ export function TeamInvite({
             >
               Message in Microsoft Teams
             </Button>
-            <Button size="sm" variant="outline" render={<a href={links.mail} />}>
+            <Button
+              size="sm"
+              variant="outline"
+              // A new tab, because a browser can open webmail in place of Harness.
+              render={<a href={links.mail} target="_blank" rel="noreferrer" />}
+              onClick={(event) => {
+                // The desktop app opens only web links from a new window.
+                if (!isElectron) return;
+                event.preventDefault();
+                void readLocalApi()
+                  ?.shell.openExternal(links.mail)
+                  .catch(() =>
+                    toastManager.add({
+                      type: "error",
+                      title: "Could not open your mail app",
+                      description: `Write to ${last.email} yourself, or use Microsoft Teams.`,
+                    }),
+                  );
+              }}
+            >
               Email
             </Button>
           </div>

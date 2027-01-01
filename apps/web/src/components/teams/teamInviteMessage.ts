@@ -1,6 +1,14 @@
 const NIGHTLY_RELEASES_URL =
   "https://github.com/UCSD/TritonAI-Harness/releases?q=nightly&expanded=true";
 
+/** Leaves no quotes or brackets, which the desktop app refuses in a mail link. */
+const encode = (text: string) =>
+  // URLSearchParams would write spaces as "+", which mail apps show as a plus sign.
+  encodeURIComponent(text).replace(
+    /[!'()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+
 /**
  * Links that open a filled-in message about an invitation, for the owner to check and send. They
  * leave out the invitation code: the invitee accepts by signing in, and messages get forwarded.
@@ -17,17 +25,18 @@ export function inviteMessageLinks({
   userPrincipalName: string;
 }) {
   const message = [
-    `I've invited you to the ${teamName} team in TritonAI Harness. To join:`,
+    `I've invited you to ${teamName}, a team in TritonAI Harness. To join:`,
     "",
     `1. Install TritonAI Harness Nightly: ${NIGHTLY_RELEASES_URL}`,
     `2. In Harness, choose Teams at the bottom of the sidebar and sign in with ${email}.`,
     "3. Choose Accept on the invitation.",
   ].join("\r\n");
-  // URLSearchParams writes spaces as "+", which mail apps show as a plus sign.
-  const text = encodeURIComponent(message);
-  const subject = encodeURIComponent(`Join the ${teamName} team in TritonAI Harness`);
+  const text = encode(message);
+  const subject = encode(`Join ${teamName} in TritonAI Harness`);
+  // Some mail apps leave the recipient blank unless the "@" is written as is.
+  const address = encode(email).replace("%40", "@").replaceAll("%2B", "+");
   return {
-    teams: `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(userPrincipalName)}&message=${text}`,
-    mail: `mailto:${encodeURIComponent(email)}?subject=${subject}&body=${text}`,
+    teams: `https://teams.microsoft.com/l/chat/0/0?users=${encode(userPrincipalName)}&message=${text}`,
+    mail: `mailto:${address}?subject=${subject}&body=${text}`,
   };
 }
