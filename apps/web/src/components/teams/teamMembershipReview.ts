@@ -7,7 +7,7 @@ import type {
   TeamsResult,
 } from "@t3tools/contracts";
 
-type TeamDetail = NonNullable<TeamsResult["team"]>;
+export type TeamDetail = NonNullable<TeamsResult["team"]>;
 type TeamInvitation = TeamDetail["invitations"][number];
 
 /**
@@ -74,8 +74,10 @@ export function isCurrentReview(
 }
 
 /** The caller's own row; absent for a system administrator managing a team they aren't in. */
-export const ownMember = (team: TeamDetail, profile: Pick<AccountProfile, "email">) =>
-  team.members.find((entry) => isOwnMember(entry, profile));
+export const ownMember = (
+  team: Pick<TeamDetail, "members">,
+  profile: Pick<AccountProfile, "email">,
+) => team.members.find((entry) => isOwnMember(entry, profile));
 
 /** Only a member who is an owner can hand ownership to another member who isn't one yet. */
 export const canTransferOwnership = (

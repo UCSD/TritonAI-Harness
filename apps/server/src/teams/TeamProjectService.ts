@@ -188,6 +188,8 @@ const teamContextHeader = (block: string) => block.split("\n", 1)[0]?.replace(/\
 const folders = { memory: "Memory", skill: "Skills" } as const;
 /** Documents a project's memory or skill list titles; the rest show their titles once previewed. */
 const LIST_SUMMARIES = 20;
+/** The same for a team's whole folder, whose page shows recent daily memory too. */
+const TEAM_LIST_SUMMARIES = 40;
 /** The one top-level team folder a project command may touch; the contract pins its path too. */
 const folderOf = (
   command: Extract<TeamProjectCommand, { projectId: ProjectId }>,
@@ -206,7 +208,7 @@ const hiddenSkillText = () =>
   new TeamsError({
     code: "invalid_request",
     message:
-      "This skill contains hidden or control characters, so Harness won't use it. Ask its author to remove them in Teams → Shared storage.",
+      "This skill contains hidden or control characters, so Harness won't use it. Ask its author to remove them in Teams → Documents & skills.",
   });
 type Issued = TeamMessageGate.Reference;
 /** An enabled skill as checked for one request, with the team's text when it can be used. */
@@ -1955,7 +1957,22 @@ export const make = Effect.gen(function* () {
     sessionId: string,
     command: TeamStorageCommand,
   ) {
-    const status = yield* storage.execute(sessionId, command);
+    const since = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { months: 1 })).slice(
+      0,
+      7,
+    );
+    const status = yield* storage.execute(
+      sessionId,
+      command,
+      command.action === "list-files"
+        ? {
+            storage: null,
+            summaries: TEAM_LIST_SUMMARIES,
+            // Everyone has a folder for each month, so the team's page opens only the recent ones.
+            descend: (path) => (/^Daily\/[^/]+\/(\d{4}-\d{2})$/u.exec(path)?.[1] ?? since) >= since,
+          }
+        : undefined,
+    );
     if (
       (command.action === "connect" || command.action === "poll") &&
       status.status === "connected"

@@ -136,7 +136,7 @@ function LinkedProjects({
             <Link to="/teams" className="underline">
               Teams
             </Link>{" "}
-            → your team → Team projects.
+            → your team → Settings.
           </>
         }
       />
@@ -341,7 +341,7 @@ function ProjectTeamSkills({
             <Link to="/teams" className="underline">
               Teams
             </Link>{" "}
-            → your team → Team projects to use its team’s skills here.
+            → your team → Settings to use its team’s skills here.
           </>
         }
       />
@@ -406,7 +406,7 @@ function ProjectTeamSkills({
       ) : rows.length === 0 && files !== null && !notice ? (
         <SettingsRow
           title="No team skills yet"
-          description={`Share your skills with ${teamName} above, or write one in Teams → ${teamName} → Team projects → Open team skills.`}
+          description={`Share your skills with ${teamName} above, or write one in Teams → ${teamName} → Add content.`}
         />
       ) : (
         rows.map((row) => {

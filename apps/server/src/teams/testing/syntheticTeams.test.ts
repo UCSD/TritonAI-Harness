@@ -12,7 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
+import { teamDailyPath } from "../../memory/teamDaily.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
@@ -503,6 +505,85 @@ describe("Team document list summaries", () => {
       expect(files).toHaveLength(24);
       expect(files.filter((file) => file.summary)).toHaveLength(20);
       expect(world.trace.filter((entry) => entry.kind === "download")).toHaveLength(20);
+    }),
+  );
+
+  it.effect("lists a team's folder with recent days and re-reads only what changed", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-31T12:00:00.000Z"));
+      const { world, storage, project } = yield* linkedAlpha();
+      const team = (yield* world.account.teams("s", { action: "get", teamId: alpha })).team!;
+      const me = team.members.find(
+        ({ email }) => email === "synthetic-member@ucsd.edu",
+      )!.identityId;
+      const day = (date: string) => teamDailyPath(me, date, "dddddddd-0000-4000-a000-000000000001");
+      for (const date of ["2026-10-30", "2026-11-30", "2026-12-31"])
+        yield* storage.writeDaily(
+          "s",
+          {
+            action: "daily-write",
+            teamId: alpha,
+            path: day(date),
+            text: `# ${date}: Me\n\n## Audit prep\n\nDone.\n\n## Cutoff\n\nDecided.`,
+            etag: null,
+            guard: Effect.void,
+          },
+          { storage: team.storage },
+        );
+      const list = project.executeStorage("s", { action: "list-files", teamId: alpha });
+      const downloads = () => world.trace.filter((entry) => entry.kind === "download").length;
+      const { files } = yield* list;
+      // Older months stay in SharePoint; their folders are never opened.
+      expect(files.map((file) => file.path).filter((path) => path.startsWith("Daily/"))).toEqual([
+        day("2026-11-30"),
+        day("2026-12-31"),
+      ]);
+      expect(summaries(files)).toMatchObject({
+        [day("2026-12-31")]: { title: "", description: "Audit prep · Cutoff", hidden: false },
+        [ownerNote]: { title: "SYNTHETIC grant report checklist" },
+      });
+      expect(files.every((file) => file.modifiedAt && file.summary)).toBe(true);
+      world.trace.length = 0;
+      expect((yield* list).files).toEqual(files);
+      expect(downloads()).toBe(0);
+      world.editDocument("alpha", ownerNote, "# SYNTHETIC renamed checklist\n\nNew.");
+      expect(summaries((yield* list).files)[ownerNote]).toMatchObject({
+        title: "SYNTHETIC renamed checklist",
+      });
+      expect(downloads()).toBe(1);
+    }),
+  );
+
+  it.effect("titles a team's documents before its days when there are too many to read", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-31T12:00:00.000Z"));
+      const { world, storage, project } = yield* linkedAlpha();
+      const team = (yield* world.account.teams("s", { action: "get", teamId: alpha })).team!;
+      const me = team.members.find(
+        ({ email }) => email === "synthetic-member@ucsd.edu",
+      )!.identityId;
+      for (let index = 0; index < 41; index++)
+        yield* storage.writeDaily(
+          "s",
+          {
+            action: "daily-write",
+            teamId: alpha,
+            path: teamDailyPath(
+              me,
+              "2026-12-31",
+              `dddddddd-0000-4000-a000-${String(index).padStart(12, "0")}`,
+            ),
+            text: "# 2026-12-31: Me\n\n## Audit prep\n\nDone.",
+            etag: null,
+            guard: Effect.void,
+          },
+          { storage: team.storage },
+        );
+      const { files } = yield* project.executeStorage("s", { action: "list-files", teamId: alpha });
+      const documents = files.filter((file) => !file.path.startsWith("Daily/"));
+      expect(documents).not.toEqual([]);
+      expect(documents.every((file) => file.summary)).toBe(true);
+      expect(files.filter((file) => file.summary)).toHaveLength(40);
     }),
   );
 

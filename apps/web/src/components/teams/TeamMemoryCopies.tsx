@@ -2,6 +2,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import type { EnvironmentId, TeamMemoryMirror, TeamProjectCommand } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/button";
+import { TeamCard } from "./TeamCard";
 import { useTeamProjectRequest } from "./TeamProjects";
 
 export interface TeamMemoryCopies {
@@ -47,122 +48,98 @@ function describeTeamCopy(mirror: TeamMemoryMirror): string {
     return "Off. You stopped this copy, so agents here don't see this team's memory.";
   const when = mirror.lastSyncedAt
     ? `Updated ${new Date(mirror.lastSyncedAt).toLocaleString()}.`
-    : "Waiting for the first copy.";
+    : "Checking for updates…";
   return mirror.message ? `${when} ${mirror.message}` : when;
 }
 
 /**
- * Every local copy, including teams this account can no longer open, so a detached copy stays
- * visible after the team itself disappears from the list.
+ * Local copies of teams that can't be opened now, each with a way to remove it. A ready team's own
+ * page has its copy.
  */
-export function TeamMemoryCopyList({ copies }: { copies: TeamMemoryCopies }) {
-  const { mirrors, busy, error, apply } = copies;
-  if (!mirrors?.length && !error) return null;
+export function LeftoverTeamCopies({
+  copies: { mirrors, busy, error, apply },
+  readyTeamIds,
+}: {
+  copies: TeamMemoryCopies;
+  readyTeamIds: ReadonlySet<string>;
+}) {
+  const leftover = mirrors?.filter(
+    (mirror) =>
+      mirror.state === "detached" ||
+      (mirror.state === "mirrored" && !readyTeamIds.has(mirror.teamId)),
+  );
+  if (!leftover?.length) return null;
   return (
-    <section className="space-y-3 rounded-xl border border-border p-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h3 className="font-medium">Local copies in memory</h3>
-          <p className="text-xs text-muted-foreground">
-            Read-only copies of each of your teams’ daily memory, notes, and SOPs in this
-            environment’s memory folder, so agents in any project can look through them. Skills are
-            never copied.
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() => void apply({ action: "mirror-list" })}
-        >
-          Check again
-        </Button>
-      </div>
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <ul className="divide-y divide-border">
-        {mirrors?.map((mirror) => (
-          <li key={mirror.teamId} className="flex flex-wrap items-center gap-2 py-2">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm">
-                {mirror.teamName}
-                {mirror.state === "detached"
-                  ? " · Detached"
-                  : mirror.state === "off"
-                    ? " · Off"
-                    : ""}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                <code>{mirror.folder}</code> · {describeTeamCopy(mirror)}
-              </p>
-            </div>
+    <TeamCard.Root>
+      <TeamCard.Header title="Copies from teams you can’t open" />
+      {error ? <TeamCard.Problem>{error}</TeamCard.Problem> : null}
+      <TeamCard.List>
+        {leftover.map((mirror) => (
+          <TeamCard.Row
+            key={mirror.teamId}
+            title={mirror.teamName}
+            detail={
+              mirror.state === "detached" ? (
+                describeTeamCopy(mirror)
+              ) : (
+                <>
+                  {describeTeamCopy(mirror)} <code>{mirror.folder}</code>
+                </>
+              )
+            }
+          >
             <Button
               size="sm"
               variant="ghost"
               disabled={busy}
-              onClick={() =>
-                void apply({
-                  action: mirror.state === "off" ? "mirror-on" : "mirror-off",
-                  teamId: mirror.teamId,
-                })
-              }
+              aria-label={`${mirror.state === "detached" ? "Dismiss" : "Stop"} the copy of ${mirror.teamName}`}
+              onClick={() => void apply({ action: "mirror-off", teamId: mirror.teamId })}
             >
-              {mirror.state === "detached"
-                ? "Dismiss"
-                : mirror.state === "off"
-                  ? "Keep a local copy"
-                  : "Stop local copy"}
+              {mirror.state === "detached" ? "Dismiss" : "Stop local copy"}
             </Button>
-          </li>
+          </TeamCard.Row>
         ))}
-      </ul>
-    </section>
+      </TeamCard.List>
+    </TeamCard.Root>
   );
 }
 
-/** The way out of a team's automatic local copy, and back in, beside its project links. */
-export function TeamMemoryCopyControl({
-  copies,
+/** The way out of a team's automatic local copy, and back in. */
+export function TeamMemoryCopyRow({
+  copies: { mirrors, busy, error, apply },
   teamId,
 }: {
   copies: TeamMemoryCopies;
   teamId: string;
 }) {
-  const { mirrors, busy, apply } = copies;
   const mirror = mirrors?.find((entry) => entry.teamId === teamId);
   const on = mirror?.state === "mirrored";
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm">Local copy in memory</p>
-        <p className="text-xs text-muted-foreground">
-          {mirror
-            ? describeTeamCopy(mirror)
-            : "Harness keeps a read-only copy of this team’s daily memory, notes, and SOPs in your memory folder, starting with the next sync."}
-        </p>
-      </div>
-      {on ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void apply({ action: "mirror-off", teamId })}
-        >
-          Stop local copy
-        </Button>
-      ) : (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || mirrors === null || mirror?.state === "detached"}
-          onClick={() => void apply({ action: "mirror-on", teamId })}
-        >
-          Keep a local copy
-        </Button>
-      )}
-    </div>
+    <TeamCard.Row
+      title="Local copy"
+      detail={
+        <>
+          A read-only copy of the team’s summaries, notes, and SOPs, so your agents can look things
+          up in any project.{" "}
+          {mirror ? (
+            <>
+              {describeTeamCopy(mirror)} <code>{mirror.folder}</code>
+            </>
+          ) : (
+            "It starts with the next sync."
+          )}
+        </>
+      }
+      warning={error}
+    >
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy || (!on && (mirrors === null || mirror?.state === "detached"))}
+        onClick={() => void apply({ action: on ? "mirror-off" : "mirror-on", teamId })}
+      >
+        {on ? "Stop local copy" : "Keep a local copy"}
+      </Button>
+    </TeamCard.Row>
   );
 }

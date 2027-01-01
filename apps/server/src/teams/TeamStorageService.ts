@@ -2,6 +2,7 @@
 import * as ExperimentalTeams from "./experimentalTeams.ts";
 import * as NodeCrypto from "node:crypto";
 import {
+  type TeamDocumentSummary,
   type TeamInviteeLookup,
   type TeamStorage,
   type TeamStorageCommand,
@@ -12,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -26,9 +28,11 @@ import {
 import { AccountService } from "../auth/AccountService.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as Microsoft from "../memory/sync/microsoftSignIn.ts";
+import { isTeamDailyPath } from "../memory/teamDaily.ts";
 import {
   executeDocument,
   isTeamSkillFilesPath,
+  isSummarizedPath,
   summarizeDocument,
   type TeamDailyWriteCommand,
   type TeamSkillFilesCommand,
@@ -49,6 +53,7 @@ const Item = Schema.Struct({
   folder: Schema.optionalKey(Schema.Unknown),
   file: Schema.optionalKey(Schema.Unknown),
   remoteItem: Schema.optionalKey(Schema.Unknown),
+  lastModifiedDateTime: Schema.optionalKey(Schema.String),
 });
 const Page = Schema.Struct({
   value: Schema.Array(Item),
@@ -84,8 +89,11 @@ const DEVICE_SIGN_IN_PAGES = new Set([
 const READ_BATCH = 8;
 /** Narrows a storage command for callers that hold their own server-side team binding. */
 export interface TeamStorageScope {
-  /** The exact root recorded at binding time; any other root for the team is refused. */
-  readonly storage: TeamStorage;
+  /**
+   * The exact root recorded at binding time; any other root for the team is refused. Null only for
+   * the team's own page, which has no binding and uses the team's current root.
+   */
+  readonly storage: TeamStorage | null;
   /** Lists only this top-level folder instead of the whole team folder. */
   readonly listRoot?: "Memory" | "SOPs" | "Skills" | "Daily";
   /**
@@ -95,11 +103,14 @@ export interface TeamStorageScope {
   readonly descend?: (path: string) => boolean;
   readonly skipped?: string[];
   /**
-   * Also reads the start of this many listed documents, in path order, for their titles and
-   * descriptions. Each costs one Graph lookup and one partial download.
+   * Also reads the start of this many listed documents, newest first, for their titles and
+   * descriptions. Each costs one Graph lookup and one partial download; a version already read
+   * here costs nothing and isn't counted.
    */
   readonly summaries?: number;
 }
+/** How many document versions' titles are kept, so listing again reads only what changed. */
+const MAX_KEPT_SUMMARIES = 2_000;
 const ConnectionIndex = Schema.fromJsonString(
   Schema.Array(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))).check(
     Schema.isMaxLength(64),
@@ -159,6 +170,10 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
   const secrets = yield* ServerSecretStore;
   const connections = new Map<string, Connection>();
   const lanes = new Map<string, Semaphore.Semaphore>();
+  // A version's text never changes, and only versions a caller's own listing found are looked up.
+  const summaries = new Map<string, TeamDocumentSummary>();
+  const summaryKey = (driveId: string, file: { readonly id: string; readonly etag: string }) =>
+    JSON.stringify([driveId, file.id, file.etag]);
   const credentialIndex = (sessionId: string) =>
     `team-microsoft-index-${NodeCrypto.createHash("sha256").update(sessionId).digest("hex")}`;
   const readIndex = (sessionId: string) =>
@@ -606,18 +621,21 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
               return yield* failure("A shared folder moved. Refresh the team before continuing.");
             queue[0] = { id: item.id, path: scope.listRoot, depth: 1 };
           }
+          /** Confirms listed folders are still where they were found, reading `alongside` as well. */
           const verifyFolders = Effect.fn("TeamStorageService.verifyFolders")(function* (
             batch: typeof queue,
+            alongside: readonly string[] = [],
           ) {
             const nested = batch.filter((folder) => folder.path);
-            if (!nested.length) return;
-            const responses = yield* sendReads(
-              nested.map(
+            if (!nested.length && !alongside.length) return [];
+            const responses = yield* sendReads([
+              ...nested.map(
                 ({ path }) =>
                   `${folderEndpoint(path)}?$select=id,name,parentReference,folder,remoteItem`,
               ),
-            );
-            for (const [index, response] of responses.entries()) {
+              ...alongside,
+            ]);
+            for (const [index, response] of responses.slice(0, nested.length).entries()) {
               if (response.status !== 200)
                 return yield* failure("A shared folder moved. Refresh the team before continuing.");
               const item = yield* response.json.pipe(
@@ -631,22 +649,24 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
               )
                 return yield* failure("A shared folder moved. Refresh the team before continuing.");
             }
+            return responses.slice(nested.length);
           });
           const childrenEndpoint = (path: string) =>
             `${folderEndpoint(path)}${path ? ":" : ""}/children`;
           for (let cursor = 0; cursor < queue.length;) {
-            const batch = queue.slice(cursor, cursor + READ_BATCH);
+            // Each folder is checked and listed together: two reads under one access check.
+            const batch = queue.slice(cursor, cursor + READ_BATCH / 2);
             cursor += batch.length;
             for (const parent of batch) {
               if (visited.has(parent.id) || parent.depth > 8 || visited.size > 1000)
                 return yield* failure("This team's shared folder is too large to list safely.");
               visited.add(parent.id);
             }
-            yield* verifyFolders(batch);
-            const firstPages = yield* sendReads(
+            const firstPages = yield* verifyFolders(
+              batch,
               batch.map(
                 ({ path }) =>
-                  `${childrenEndpoint(path)}?$select=id,name,eTag,size,folder,file,parentReference,remoteItem&$top=200`,
+                  `${childrenEndpoint(path)}?$select=id,name,eTag,size,folder,file,parentReference,remoteItem,lastModifiedDateTime&$top=200`,
               ),
             );
             for (const [index, parent] of batch.entries()) {
@@ -676,7 +696,14 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
                     if (scope?.descend && !scope.descend(path)) scope.skipped?.push(path);
                     else queue.push({ id: item.id, path, depth: parent.depth + 1 });
                   } else if (item.file !== undefined && item.eTag && !isTeamSkillFilesPath(path)) {
-                    files.push({ id: item.id, path, etag: item.eTag, size: item.size ?? 0 });
+                    const at = DateTime.make(item.lastModifiedDateTime ?? "");
+                    files.push({
+                      id: item.id,
+                      path,
+                      etag: item.eTag,
+                      size: item.size ?? 0,
+                      ...(Option.isSome(at) ? { modifiedAt: DateTime.formatIso(at.value) } : {}),
+                    });
                     parents.set(path, parent.id);
                   }
                   if (files.length + queue.length > 4000)
@@ -702,26 +729,46 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
           }
           for (let cursor = 0; cursor < queue.length; cursor += READ_BATCH)
             yield* verifyFolders(queue.slice(cursor, cursor + READ_BATCH));
-          const summarized = files
-            .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-            .slice(0, scope?.summaries ?? 0);
-          const summaries = new Map(
-            yield* Effect.forEach(
-              summarized,
+          const unread = files
+            .filter(
               (file) =>
+                isSummarizedPath(file.path) && !summaries.has(summaryKey(storage.driveId, file)),
+            )
+            .toSorted(
+              (a, b) =>
+                // A day reads fine without its threads; a document without its title is an id.
+                Number(isTeamDailyPath(a.path)) - Number(isTeamDailyPath(b.path)) ||
+                (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "") ||
+                (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+            )
+            .slice(0, scope?.summaries ?? 0);
+          for (let cursor = 0; cursor < unread.length; cursor += READ_BATCH) {
+            const batch = unread.slice(cursor, cursor + READ_BATCH);
+            const items = yield* sendReads(batch.map(({ path }) => folderEndpoint(path)));
+            const read = yield* Effect.forEach(
+              batch,
+              (file, index) =>
                 summarizeDocument({
                   storage,
                   file: { ...file, parentId: parents.get(file.path)! },
-                  send,
-                }).pipe(Effect.map((summary) => [file.path, summary] as const)),
-              { concurrency: 4 },
-            ).pipe(Effect.provideService(HttpClient.HttpClient, http)),
-          );
-          yield* verifyCurrent;
+                  response: items[index]!,
+                }),
+              { concurrency: READ_BATCH },
+            ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+            for (const [index, file] of batch.entries())
+              if (read[index]) summaries.set(summaryKey(storage.driveId, file), read[index]);
+          }
+          for (const key of summaries.keys()) {
+            if (summaries.size <= MAX_KEPT_SUMMARIES) break;
+            summaries.delete(key);
+          }
+          // Access is checked once more on `action` below, before any of this is returned.
           return {
             ...connected,
             files: files.map((file) => {
-              const summary = summaries.get(file.path);
+              const summary = scope?.summaries
+                ? summaries.get(summaryKey(storage.driveId, file))
+                : undefined;
               return summary ? { ...file, summary } : file;
             }),
           };

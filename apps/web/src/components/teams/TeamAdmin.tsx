@@ -1,25 +1,25 @@
-import { useStableCallback } from "../../hooks/useStableCallback";
 import type { TeamCommand, TeamsResult } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { TeamCard } from "./TeamCard";
 
 export type HeldTeam = TeamsResult["teams"][number];
 
-/**
- * Teams that aren't ready, for a Teams administrator. Opening one uses the page's own team view;
- * a recheck goes through the page so its result and confirmation live with the other changes.
- */
-export function HeldTeams({
-  execute,
-  disabled,
-  onOpen,
-  onRecheck,
-}: {
-  execute: (command: TeamCommand) => Promise<TeamsResult>;
-  disabled: boolean;
-  onOpen: (teamId: string) => void;
-  onRecheck: (team: HeldTeam) => void;
-}) {
+/** Teams that aren't ready, for a Teams administrator; nothing is asked for anyone else. */
+export function useHeldTeams(
+  execute: (command: TeamCommand) => Promise<TeamsResult>,
+  administrator: boolean,
+) {
   const [teams, setTeams] = useState<readonly HeldTeam[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,63 +42,91 @@ export function HeldTeams({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the administrators' team list for the mounted environment and drop a late answer on unmount.
   useEffect(() => {
+    if (!administrator) return;
     void load();
     return () => {
       generation.current++;
     };
-  }, [load]);
+  }, [administrator, load]);
+  return { teams, busy, error, load };
+}
+
+/**
+ * Opening a team uses the page's own team view; a recheck goes through the page so its result and
+ * confirmation live with the other changes. Mount to open.
+ */
+export function HeldTeamsDialog({
+  held: { teams, busy, error, load },
+  disabled,
+  onOpen,
+  onRecheck,
+  onClose,
+}: {
+  held: ReturnType<typeof useHeldTeams>;
+  disabled: boolean;
+  onOpen: (teamId: string) => void;
+  onRecheck: (team: HeldTeam) => void;
+  onClose: () => void;
+}) {
   return (
-    <section className="space-y-3 rounded-xl border border-border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-medium">Teams needing attention</h3>
-        <Button variant="outline" disabled={busy} onClick={() => void load()}>
-          {busy ? "Loading…" : "Refresh list"}
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Only Teams administrators see this. Check again verifies a team folder’s SharePoint
-        permissions against the team’s recorded members, and makes the team ready if they match.
-      </p>
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      {teams === null ? null : teams.length ? (
-        <ul className="divide-y divide-border rounded-lg border border-border px-3">
-          {teams.map((team) => (
-            <li key={team.id} className="flex flex-wrap items-center gap-2 py-2">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm">{team.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  {team.reference} ·{" "}
-                  {team.state === "provisioning" ? "Stuck setting up" : "Needs attention"}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled}
-                aria-label={`Open ${team.name}`}
-                onClick={() => onOpen(team.id)}
-              >
-                Open
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled}
-                aria-label={`Check ${team.name} again`}
-                onClick={() => onRecheck(team)}
-              >
-                Check again
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">No teams need attention.</p>
-      )}
-    </section>
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Stuck teams</DialogTitle>
+          <DialogDescription>
+            Only Teams administrators see this. Nobody can use these teams, because setup didn’t
+            finish or Teams couldn’t confirm who can open the team’s SharePoint folder. Check again
+            compares the folder’s permissions with the team’s members, and makes the team ready if
+            they match.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+          {teams?.length ? (
+            <TeamCard.Root>
+              <TeamCard.List>
+                {teams.map((team) => (
+                  <TeamCard.Row
+                    key={team.id}
+                    title={team.name}
+                    detail={`${team.reference} · ${team.state === "provisioning" ? "Stuck setting up" : "Needs attention"}`}
+                  >
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled}
+                      aria-label={`Open ${team.name}`}
+                      onClick={() => onOpen(team.id)}
+                    >
+                      Open
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled}
+                      aria-label={`Check ${team.name} again`}
+                      onClick={() => onRecheck(team)}
+                    >
+                      Check again
+                    </Button>
+                  </TeamCard.Row>
+                ))}
+              </TeamCard.List>
+            </TeamCard.Root>
+          ) : teams && !busy ? (
+            <p className="text-sm text-muted-foreground">No teams are stuck.</p>
+          ) : null}
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => void load()}>
+            {busy ? "Loading…" : "Refresh list"}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
   );
 }
