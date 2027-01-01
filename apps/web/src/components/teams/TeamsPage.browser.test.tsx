@@ -491,7 +491,7 @@ it("never asks for stuck teams unless the account is an administrator", async ()
   expect(mocks.calls).toEqual([]);
 });
 
-it("leaves out Stuck teams when an administrator has none", async () => {
+it("offers Stuck teams to an administrator once there are some", async () => {
   setup();
   mocks.reply = (command) =>
     command.action === "admin-list"
@@ -503,6 +503,27 @@ it("leaves out Stuck teams when an administrator has none", async () => {
   expect(mocks.calls).toEqual([{ action: "list" }, { action: "admin-list" }]);
   expect(container.textContent).toContain("Join with code");
   expect(container.textContent).not.toContain("Stuck teams");
+
+  mocks.reply = (command) =>
+    command.action === "admin-list"
+      ? { ...teamResult(3), teams: [heldTeam], team: null }
+      : { ...teamResult(3), administrator: true };
+  await press(byLabel("Refresh team"));
+  await openHeld();
+  expect(pageText()).toContain("TEAM-HELD · Needs attention");
+});
+
+it("lists an administrator's own team that got stuck after the list was loaded", async () => {
+  setup();
+  let teams: TeamsResult["teams"] = [];
+  const own = { ...teamResult(3), administrator: true, teams: [heldTeam], team: null };
+  mocks.reply = (command) => (command.action === "admin-list" ? { ...own, teams } : own);
+  await using _screen = await mount(
+    <TeamWorkspace environmentId={EnvironmentId.make("env")} profile={profile} />,
+  );
+  teams = [heldTeam];
+  await openHeld();
+  await expect.element(page.getByRole("button", { name: "Check Held again" })).toBeVisible();
 });
 
 it("rechecks a held team only after confirmation, at its listed revision", async () => {

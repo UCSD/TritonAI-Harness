@@ -402,10 +402,17 @@ export function TeamWorkspace({
     void run({ action: "create", ...request.current });
   };
   const checkCreation = () => void run({ action: "list" });
-  const refresh = () =>
+  const refresh = () => {
+    if (administrator) void held.load();
     void run(team && !creation ? { action: "get", teamId: team.id } : { action: "list" }).then(
       refreshCopies,
     );
+  };
+  const openDialog = (next: OpenDialog) => {
+    setDialog(next);
+    // A team of the administrator's own can get stuck after this list was loaded.
+    if (next === "held" && !held.teams?.length) void held.load();
+  };
   const account = accountKey(profile);
   const [review, setReview] = useState<MembershipReview | null>(null);
   const [reviewFailed, setReviewFailed] = useState(false);
@@ -629,7 +636,7 @@ export function TeamWorkspace({
                 <button
                   type="button"
                   className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                  onClick={() => setDialog(open)}
+                  onClick={() => openDialog(open)}
                 >
                   <Icon aria-hidden className="size-4 text-muted-foreground" />
                   <span className="flex-1">{label}</span>
@@ -661,7 +668,7 @@ export function TeamWorkspace({
                 </MenuRadioGroup>
                 {teams.length ? <MenuSeparator /> : null}
                 {actions.map(({ label, icon: Icon, count, open }) => (
-                  <MenuItem key={open} onClick={() => setDialog(open)}>
+                  <MenuItem key={open} onClick={() => openDialog(open)}>
                     <Icon />
                     {count === null ? label : `${label} (${count})`}
                   </MenuItem>

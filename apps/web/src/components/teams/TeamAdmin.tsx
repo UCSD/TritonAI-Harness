@@ -117,7 +117,7 @@ export function HeldTeamsDialog({
                 ))}
               </TeamCard.List>
             </TeamCard.Root>
-          ) : teams ? (
+          ) : teams && !busy ? (
             <p className="text-sm text-muted-foreground">No teams are stuck.</p>
           ) : null}
         </DialogPanel>
