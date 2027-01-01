@@ -95,10 +95,10 @@ The team's files open once Microsoft is connected. Besides the daily team
 memory described below, you can write a note, SOP, or skill yourself with **Add
 content** → **Write a document**; everyone in the team can read and edit it. A
 skill needs a short description of what it's for, and can't contain hidden or
-control characters. Choose a document to read, edit, or remove it. If someone
-edits it before you save, keep your draft and open the latest version before
-retrying. Files people add to the team's SharePoint folder themselves are listed
-under **Other files**.
+control characters. Choose a document to read, edit, or remove it; only its
+author or a team owner can remove a note. If someone edits it before you save,
+keep your draft and open the latest version before retrying. Files people add to
+the team's SharePoint folder themselves are listed under **Other files**.
 
 Every open document and preview shows who last changed it and when. Choose
 **History** on an open document to list the versions shared storage kept,

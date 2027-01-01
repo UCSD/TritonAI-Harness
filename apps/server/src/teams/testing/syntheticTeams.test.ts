@@ -554,6 +554,39 @@ describe("Team document list summaries", () => {
     }),
   );
 
+  it.effect("titles a team's documents before its days when there are too many to read", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-31T12:00:00.000Z"));
+      const { world, storage, project } = yield* linkedAlpha();
+      const team = (yield* world.account.teams("s", { action: "get", teamId: alpha })).team!;
+      const me = team.members.find(
+        ({ email }) => email === "synthetic-member@ucsd.edu",
+      )!.identityId;
+      for (let index = 0; index < 41; index++)
+        yield* storage.writeDaily(
+          "s",
+          {
+            action: "daily-write",
+            teamId: alpha,
+            path: teamDailyPath(
+              me,
+              "2026-12-31",
+              `dddddddd-0000-4000-a000-${String(index).padStart(12, "0")}`,
+            ),
+            text: "# 2026-12-31: Me\n\n## Audit prep\n\nDone.",
+            etag: null,
+            guard: Effect.void,
+          },
+          { storage: team.storage },
+        );
+      const { files } = yield* project.executeStorage("s", { action: "list-files", teamId: alpha });
+      const documents = files.filter((file) => !file.path.startsWith("Daily/"));
+      expect(documents).not.toEqual([]);
+      expect(documents.every((file) => file.summary)).toBe(true);
+      expect(files.filter((file) => file.summary)).toHaveLength(40);
+    }),
+  );
+
   it.effect("leaves a document untitled when its summary can't be read safely", () =>
     Effect.gen(function* () {
       const { world, project } = yield* linkedAlpha();

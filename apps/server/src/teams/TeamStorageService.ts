@@ -28,6 +28,7 @@ import {
 import { AccountService } from "../auth/AccountService.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as Microsoft from "../memory/sync/microsoftSignIn.ts";
+import { isTeamDailyPath } from "../memory/teamDaily.ts";
 import {
   executeDocument,
   isTeamSkillFilesPath,
@@ -735,6 +736,8 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
             )
             .toSorted(
               (a, b) =>
+                // A day reads fine without its threads; a document without its title is an id.
+                Number(isTeamDailyPath(a.path)) - Number(isTeamDailyPath(b.path)) ||
                 (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "") ||
                 (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
             )

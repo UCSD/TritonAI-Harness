@@ -70,6 +70,7 @@ export function TeamDocumentDialog({
   teamId,
   opened: { path, title: listedTitle, kind, author },
   canWrite,
+  canRemove,
   storage,
   skillAction,
   onClose,
@@ -78,6 +79,7 @@ export function TeamDocumentDialog({
   teamId: string;
   opened: OpenTeamDocument;
   canWrite: boolean;
+  canRemove: boolean;
   storage: TeamStorage;
   /** Starts a thread with this skill; null where there is nothing to use it in. */
   skillAction: ReactNode;
@@ -297,7 +299,7 @@ export function TeamDocumentDialog({
           </DialogFooter>
         ) : (
           <DialogFooter>
-            {canWrite && !history ? (
+            {canRemove && !history ? (
               <div className="sm:mr-auto">
                 {confirmRemoval ? (
                   <Button variant="destructive" disabled={blocked} onClick={() => void remove()}>

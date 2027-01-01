@@ -81,11 +81,13 @@ const onConnected = vi.fn();
 function View({
   opened = note,
   canWrite = true,
+  canRemove = canWrite,
   adding = false,
   onClose = () => {},
 }: {
   opened?: OpenTeamDocument;
   canWrite?: boolean;
+  canRemove?: boolean;
   adding?: boolean;
   onClose?: () => void;
 }) {
@@ -107,6 +109,7 @@ function View({
         teamId={teamId}
         opened={opened}
         canWrite={canWrite}
+        canRemove={canRemove}
         storage={storage}
         skillAction={null}
         onClose={onClose}

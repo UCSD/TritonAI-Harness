@@ -1,8 +1,15 @@
 import { formatTeamNote, type TeamMember, type TeamStorageStatus } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { teamDailyBody, teamDayLabel, teamDocumentBody, teamLibrary } from "./teamLibrary";
+import {
+  canRemoveTeamDocument,
+  teamDailyBody,
+  teamDayLabel,
+  teamDocumentBody,
+  teamLibrary,
+} from "./teamLibrary";
 
 type TeamFile = TeamStorageStatus["files"][number];
+const device = "dddddddd-0000-4000-a000-000000000001";
 const folder = (letter: string) => letter.repeat(43);
 const member = (letter: string, displayName: string): TeamMember => ({
   identityId: folder(letter),
@@ -22,22 +29,25 @@ const named = (title: string, hidden = false) => ({ title, description: "", hidd
 it("sorts a folder into days, documents, skills, and files it can't open", () => {
   const library = teamLibrary(
     [
-      file(`Memory/${folder("a")}/device/11111111-old.md`, {
+      file(`Memory/${folder("a")}/${device}/11111111-0000-4000-a000-000000000001.md`, {
         modifiedAt: "2026-12-01T00:00:00Z",
         summary: named("Old note"),
       }),
-      file(`SOPs/${folder("z")}/device/22222222-new.md`, {
+      file(`SOPs/${folder("z")}/${device}/22222222-0000-4000-a000-000000000001.md`, {
         modifiedAt: "2026-12-30T00:00:00Z",
         summary: named("New SOP"),
       }),
-      file(`Skills/${folder("b")}/device/33333333-skill.md`, { summary: named("Hidden", true) }),
-      file(`Memory/${folder("b")}/device/44444444-unread.md`),
+      file(`Skills/${folder("b")}/${device}/33333333-0000-4000-a000-000000000001.md`, {
+        summary: named("Hidden", true),
+      }),
+      file(`Memory/${folder("b")}/${device}/44444444-0000-4000-a000-000000000001.md`),
       file(`Daily/${folder("b")}/2026-12/2026-12-30 device.md`, {
         summary: { title: "", description: "Audit prep", hidden: false },
       }),
       file(`Daily/${folder("a")}/2026-12/2026-12-31 device.md`),
       file(`Daily/${folder("a")}/device.changes.json`),
       file("Daily/readme.md"),
+      file(`SOPs/${folder("a")}/Added in SharePoint.md`),
       file("Budget.xlsx"),
     ],
     [member("a", "Alice"), member("b", "Bob")],
@@ -58,7 +68,32 @@ it("sorts a folder into days, documents, skills, and files it can't open", () =>
   expect(library.skills).toEqual([
     expect.objectContaining({ author: "Bob", warning: expect.stringContaining("won’t use it") }),
   ]);
-  expect(library.others.map((other) => other.path)).toEqual(["Budget.xlsx", "Daily/readme.md"]);
+  expect(library.others.map((other) => other.path)).toEqual([
+    "Budget.xlsx",
+    "Daily/readme.md",
+    `SOPs/${folder("a")}/Added in SharePoint.md`,
+  ]);
+});
+
+it("offers to remove a teammate's note only to an owner", () => {
+  const members = [member("a", "Alice"), member("b", "Bob")];
+  const note = (author: string) =>
+    ({ kind: "memory", path: `Memory/${folder(author)}/d/n.md` }) as const;
+  const sop = { kind: "sop", path: `SOPs/${folder("b")}/d/s.md` } as const;
+  const can = (
+    role: "owner" | "member" | "reader",
+    document: typeof sop | ReturnType<typeof note>,
+  ) =>
+    canRemoveTeamDocument(
+      { role, canManage: role === "owner", members },
+      { email: "ALICE@ucsd.edu" },
+      document,
+    );
+  expect(can("member", note("a"))).toBe(true);
+  expect(can("member", note("b"))).toBe(false);
+  expect(can("member", sop)).toBe(true);
+  expect(can("owner", note("b"))).toBe(true);
+  expect(can("reader", note("a"))).toBe(false);
 });
 
 it("names days by the reader's calendar, across a month and a year", () => {

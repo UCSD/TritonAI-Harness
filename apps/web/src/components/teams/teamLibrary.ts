@@ -1,14 +1,21 @@
 import {
+  type AccountProfile,
   teamNoteHeader,
   type TeamDocumentSummary,
   type TeamMember,
   type TeamStorageStatus,
 } from "@t3tools/contracts";
+import { ownMember, type TeamDetail } from "./teamMembershipReview";
 
 type TeamFile = TeamStorageStatus["files"][number];
 export type TeamDocumentKind = "memory" | "sop" | "skill";
 
-const documentPath = /^(Memory|SOPs|Skills)\/([^/]+)\/.+\.md$/u;
+const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
+/** The server opens only these; any other file under the folders was put there by hand. */
+const documentPath = new RegExp(
+  `^(Memory|SOPs|Skills)/([A-Za-z0-9_-]{43})/${uuid}/${uuid}\\.md$`,
+  "u",
+);
 const dailyPath = /^Daily\/([^/]+)\/\d{4}-\d{2}\/(\d{4}-\d{2}-\d{2}) [^/]+\.md$/u;
 const dailyRecordPath = /^Daily\/[^/]+\/[^/]+\.changes\.json$/u;
 const kinds: Readonly<Record<string, TeamDocumentKind>> = {
@@ -125,6 +132,16 @@ export function teamLibrary(
     others: others.toSorted((a, b) => a.path.localeCompare(b.path)),
   };
 }
+
+/** Anyone who writes to the team can remove an SOP or skill; a note only its author or an owner. */
+export const canRemoveTeamDocument = (
+  team: Pick<TeamDetail, "role" | "canManage" | "members">,
+  profile: Pick<AccountProfile, "email">,
+  { kind, path }: { kind: TeamDocumentKind | "daily"; path: string },
+) =>
+  team.canManage ||
+  (team.role !== "reader" &&
+    (kind !== "memory" || path.startsWith(`Memory/${ownMember(team, profile)?.identityId}/`)));
 
 const dayKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;

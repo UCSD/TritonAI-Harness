@@ -19,7 +19,7 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { AddTeamDocumentDialog } from "./AddTeamDocumentDialog";
 import { ShareSkillsDialog } from "./ShareSkillsDialog";
 import { type OpenTeamDocument, TeamDocumentDialog } from "./TeamDocumentDialog";
-import { teamLibrary, type TeamLibraryDocument } from "./teamLibrary";
+import { canRemoveTeamDocument, teamLibrary, type TeamLibraryDocument } from "./teamLibrary";
 import { OtherTeamFiles, TeamDays, TeamDocumentList, TeamSkillList } from "./TeamLibraryCards";
 import type { MembershipReviewTarget } from "./teamMembershipReview";
 import type { TeamMemoryCopies } from "./TeamMemoryCopies";
@@ -510,6 +510,7 @@ export function ReadyTeam({
           teamId={team.id}
           opened={dialog.document}
           canWrite={canWrite}
+          canRemove={canRemoveTeamDocument(team, profile, dialog.document)}
           storage={storage}
           skillAction={
             dialog.document.kind === "skill" ? (
