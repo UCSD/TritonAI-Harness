@@ -3,7 +3,7 @@ import { inviteMessageLinks } from "./teamInviteMessage";
 
 it("fills in both messages, whatever the team is called", () => {
   const links = inviteMessageLinks({
-    teamName: 'R&D, "Ops"? (1)',
+    teamName: 'R&D,\t"Ops"? (1)',
     email: "dan.o'neil+work@ucsd.edu",
     userPrincipalName: "dsmith@ucsd.edu",
   });

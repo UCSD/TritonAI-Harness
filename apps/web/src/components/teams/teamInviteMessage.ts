@@ -24,15 +24,17 @@ export function inviteMessageLinks({
   /** Microsoft Teams finds people by this name, which can differ from their address. */
   userPrincipalName: string;
 }) {
+  // A pasted tab or line break would make the desktop app refuse the mail link.
+  const team = teamName.replace(/[\p{Cc}\s]+/gu, " ");
   const message = [
-    `I've invited you to ${teamName}, a team in TritonAI Harness. To join:`,
+    `I've invited you to ${team}, a team in TritonAI Harness. To join:`,
     "",
     `1. Install TritonAI Harness Nightly: ${NIGHTLY_RELEASES_URL}`,
     `2. In Harness, choose Teams at the bottom of the sidebar and sign in with ${email}.`,
     "3. Choose Accept on the invitation.",
   ].join("\r\n");
   const text = encode(message);
-  const subject = encode(`Join ${teamName} in TritonAI Harness`);
+  const subject = encode(`Join ${team} in TritonAI Harness`);
   // Some mail apps leave the recipient blank unless the "@" is written as is.
   const address = encode(email).replace("%40", "@").replaceAll("%2B", "+");
   return {
