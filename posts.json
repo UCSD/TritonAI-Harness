@@ -52,6 +52,10 @@
       "http": 202,
       "id": 502110333,
       "status": "accepted"
+    },
+    "v0.4.5-nightly.20270101.200": {
+      "id": 506289729,
+      "status": "unconfirmed"
     }
   },
   "since": "2026-12-17T20:13:59Z"
