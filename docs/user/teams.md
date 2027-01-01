@@ -73,12 +73,12 @@ change may still be in progress, so the dialog offers **Refresh team** instead
 of a second try. Renaming preserves the team reference and its files. If a
 membership change reports that permissions need checking, contact your
 administrator; access is not confirmed until the check succeeds. Teams
-administrators see **Needs attention** under the list of teams and can choose
-**Check again**, which verifies the team folder's permissions against the team's
-recorded members and makes the team ready if they match. A join, role promotion,
-or ownership transfer that didn't finish isn't applied: the person accepts the
-invitation again, or an owner repeats the change. A team that was being archived
-finishes archiving instead, and no one regains access.
+administrators see **Stuck teams** under the list of teams when there are any,
+and can choose **Check again**, which verifies the team folder's permissions
+against the team's recorded members and makes the team ready if they match. A
+join, role promotion, or ownership transfer that didn't finish isn't applied:
+the person accepts the invitation again, or an owner repeats the change. A team
+that was being archived finishes archiving instead, and no one regains access.
 
 When a team's work is done, an owner can choose **Archive team** under
 **Settings** and confirm. Everyone, including owners, loses access to its shared

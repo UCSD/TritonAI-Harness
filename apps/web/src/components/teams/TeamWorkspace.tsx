@@ -308,7 +308,7 @@ function UnavailableTeam({
             : team.state === "provisioning"
               ? "Your team’s private folder is being set up."
               : administrator
-                ? "This team’s storage permissions need to be verified before it can be used. Use Check again under Needs attention."
+                ? "This team’s storage permissions need to be verified before it can be used. Use Check again under Stuck teams."
                 : "This team’s storage permissions need to be verified before it can be used. Give an administrator the team reference below."
         }
       >
@@ -477,13 +477,18 @@ export function TeamWorkspace({
         destructive: false,
       }
     : null;
+  const showHeld =
+    administrator &&
+    (held.error !== null ||
+      Boolean(held.teams?.length) ||
+      teams.some((entry) => entry.state === "needs-attention"));
   const actions = [
     { label: "New team", icon: PlusIcon, count: null, open: "create" },
     { label: "Join with code", icon: LogInIcon, count: null, open: "join" },
-    ...(administrator
+    ...(showHeld
       ? ([
           {
-            label: "Needs attention",
+            label: "Stuck teams",
             icon: ShieldAlertIcon,
             count: held.teams?.length || null,
             open: "held",
@@ -588,7 +593,7 @@ export function TeamWorkspace({
         </EmptyContent>
       </Empty>
     );
-  const hasList = teams.length > 0 || administrator;
+  const hasList = teams.length > 0 || showHeld;
   return (
     <div className="@container flex min-h-0 flex-1">
       {hasList ? (

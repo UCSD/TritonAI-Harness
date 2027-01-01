@@ -72,10 +72,12 @@ export function HeldTeamsDialog({
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Teams needing attention</DialogTitle>
+          <DialogTitle>Stuck teams</DialogTitle>
           <DialogDescription>
-            Only Teams administrators see this. Check again compares a team folder’s SharePoint
-            permissions with the team’s members, and makes the team ready if they match.
+            Only Teams administrators see this. Nobody can use these teams, because setup didn’t
+            finish or Teams couldn’t confirm who can open the team’s SharePoint folder. Check again
+            compares the folder’s permissions with the team’s members, and makes the team ready if
+            they match.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -116,7 +118,7 @@ export function HeldTeamsDialog({
               </TeamCard.List>
             </TeamCard.Root>
           ) : teams ? (
-            <p className="text-sm text-muted-foreground">No teams need attention.</p>
+            <p className="text-sm text-muted-foreground">No teams are stuck.</p>
           ) : null}
         </DialogPanel>
         <DialogFooter>

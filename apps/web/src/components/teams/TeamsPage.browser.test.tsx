@@ -482,13 +482,27 @@ const heldTeam = {
   state: "needs-attention" as const,
   revision: 7,
 };
-const openHeld = () => press(byText(page.getByRole("navigation"), "Needs attention"));
+const openHeld = () => press(byText(page.getByRole("navigation"), "Stuck teams"));
 
-it("shows held teams only to administrators", async () => {
+it("never asks for stuck teams unless the account is an administrator", async () => {
   setup();
   await using _screen = await renderWorkspace();
-  expect(container.textContent).not.toContain("Needs attention");
+  expect(container.textContent).not.toContain("Stuck teams");
   expect(mocks.calls).toEqual([]);
+});
+
+it("leaves out Stuck teams when an administrator has none", async () => {
+  setup();
+  mocks.reply = (command) =>
+    command.action === "admin-list"
+      ? { ...teamResult(3), teams: [], team: null }
+      : { ...teamResult(3), administrator: true };
+  await using _screen = await mount(
+    <TeamWorkspace environmentId={EnvironmentId.make("env")} profile={profile} />,
+  );
+  expect(mocks.calls).toEqual([{ action: "list" }, { action: "admin-list" }]);
+  expect(container.textContent).toContain("Join with code");
+  expect(container.textContent).not.toContain("Stuck teams");
 });
 
 it("rechecks a held team only after confirmation, at its listed revision", async () => {
