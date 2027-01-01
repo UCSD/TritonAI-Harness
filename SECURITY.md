@@ -124,6 +124,14 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   content or an agent below full access, which write inside a workspace without
   holding the OS account.
 
+## Signed-in Chrome
+
+Enabling the desktop Chrome bridge allows Chrome-capable threads to discover non-private tab titles and URLs, including query strings, before a site decision. That metadata may reach the selected model provider. Claiming a tab or reading or changing a page requires website access. Debugging requires a separate grant.
+
+The server and the native pairing helper verify the desktop on the same loopback connection before sending credentials, browser commands or pairing requests. The HTTP credential changes on every bridge start. The persistent manual pairing code cannot authorize HTTP requests.
+
+Only the locally paired Harness desktop submits decisions. The [Chrome approval boundary](docs/internals/04_environment-auth.md#chrome-website-decisions) describes how the desktop, server and extension enforce this restriction.
+
 ## Where enforcement lives
 
 - Session issuance, pairing, token exchange: [`auth/http.ts`](apps/server/src/auth/http.ts), [`auth/EnvironmentAuth.ts`](apps/server/src/auth/EnvironmentAuth.ts), [`auth/dpop.ts`](apps/server/src/auth/dpop.ts)

@@ -60,6 +60,7 @@ vi.mock("electron", async () => {
   return {
     app: {
       getPath: () => "/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code",
+      getFileIcon: async () => ({ toDataURL: () => "data:image/png;base64,abc" }),
     },
     nativeImage: { createFromPath: mocks.createFromPath },
     BrowserWindow: class extends MockWindow {},
@@ -122,4 +123,46 @@ it("does not reopen a superseded helper when its initial probe completes", async
   await first;
   expect(windows).toHaveLength(1);
   expect(windows[0]!.destroyed).toBe(false);
+});
+
+it("keeps the Chrome drop target below the toolbar, trusts only its own frame, and closes on pairing", async () => {
+  const electron = await import("electron");
+  const owner = Object.assign(new (await import("node:events")).EventEmitter(), {
+    isDestroyed: () => false,
+  });
+  let done = false;
+  await helper.showChromeExtension(
+    "/bundle/mac-permission-preload.cjs",
+    owner as unknown as import("electron").BrowserWindow,
+    "/qa/chrome-extension",
+    async () => done,
+  );
+  const panel = windows[0]!;
+  const html = decodeURIComponent(mocks.loadURL.mock.calls[0]![0]);
+  expect(html).toContain("Turn on Developer mode");
+  expect(html).not.toContain("/qa/");
+  const bounds = { x: 10, y: 20, width: 1000, height: 740, frontmost: true };
+  mocks.settingsChanged!(bounds);
+  expect(panel.setBounds).toHaveBeenCalledWith({ x: 290, y: 596, width: 440, height: 144 }, false);
+  expect(panel.showInactive).toHaveBeenCalledOnce();
+  const sender = panel.webContents;
+  const { MAC_PERMISSION_HELPER_CHANNEL } = await import("../ipc/channels.ts");
+  const send = (event: unknown) =>
+    electron.ipcMain.emit(MAC_PERMISSION_HELPER_CHANNEL, event, "drag");
+  send({ sender, senderFrame: {} });
+  send({ sender: {}, senderFrame: sender.mainFrame });
+  expect(mocks.startDrag).not.toHaveBeenCalled();
+  send({ sender, senderFrame: sender.mainFrame });
+  expect(mocks.startDrag).toHaveBeenCalledWith({
+    file: "/qa/chrome-extension",
+    icon: expect.objectContaining({ toDataURL: expect.any(Function) }),
+  });
+  mocks.settingsChanged!({ ...bounds, frontmost: false });
+  expect(panel.hide).toHaveBeenCalledOnce();
+  done = true;
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(panel.destroyed).toBe(true);
+  expect(mocks.stopTracking).toHaveBeenCalledOnce();
+  send({ sender, senderFrame: sender.mainFrame });
+  expect(mocks.startDrag).toHaveBeenCalledOnce();
 });

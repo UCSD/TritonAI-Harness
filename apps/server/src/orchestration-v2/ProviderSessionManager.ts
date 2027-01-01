@@ -54,6 +54,7 @@ import {
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ChromeBrowserService from "../chromeBrowser/ChromeBrowserService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
@@ -331,12 +332,26 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
+/**
+ * Settings that decide which MCP tools a provider lists. Providers list tools once per load, so a
+ * change needs a reload. Chrome is a TritonAI addition to upstream's Linked environments.
+ */
+interface ToolListSettings {
+  /** null marks an unknown catalog. */
+  readonly linkedEnvironments: boolean | null;
+  readonly chrome: boolean;
+}
+
+const toolListChanged = (loadedWith: ToolListSettings, now: ToolListSettings) =>
+  now.chrome !== loadedWith.chrome ||
+  (now.linkedEnvironments !== null && now.linkedEnvironments !== loadedWith.linkedEnvironments);
+
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
-  /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
-  readonly openedWithLinkedEnvironments: boolean | null | undefined;
-  readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, boolean | null>;
+  /** undefined means MCP refresh is not configured. */
+  readonly openedWithLinkedEnvironments: ToolListSettings | undefined;
+  readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, ToolListSettings>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -485,6 +500,33 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const chromeBrowser = yield* Effect.serviceOption(ChromeBrowserService.ChromeBrowserService);
+      // A scheduled delivery retains its author's identity even when no one is at the keyboard.
+      const resumeChromeOnUserInput = (
+        threadId: ThreadId,
+        message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+      ) =>
+        Option.isSome(chromeBrowser) &&
+        message.createdBy === "user" &&
+        message.scheduledTaskId === undefined &&
+        message.senderThreadId === undefined &&
+        (message.creationSource === "web" || message.creationSource === "mobile")
+          ? chromeBrowser.value.clearUserStop(
+              threadId,
+              // Read the persisted submission time only when a new Stop needs acknowledgement.
+              projectionStore
+                .getThreadRecords(threadId, ["messages"], {
+                  messageIds: [message.messageId],
+                })
+                .pipe(
+                  Effect.map(({ messages }) => {
+                    const original = messages.find((entry) => entry.id === message.messageId);
+                    return original ? DateTime.toEpochMillis(original.createdAt) : undefined;
+                  }),
+                  Effect.orElseSucceed(() => undefined),
+                ),
+            )
+          : Effect.void;
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -551,12 +593,16 @@ export const layerWithOptions = (
           );
         },
       );
+      const chromeConfigured = Option.isSome(chromeBrowser)
+        ? chromeBrowser.value.isConfigured.pipe(Effect.orElseSucceed(() => false))
+        : Effect.succeed(false);
       const readLinkedEnvironments = Effect.gen(function* () {
         if (options.configureMcp === false || Option.isNone(serverSettings)) return undefined;
-        return yield* serverSettings.value.getSettings.pipe(
+        const linkedEnvironments = yield* serverSettings.value.getSettings.pipe(
           Effect.map((settings) => settings.linkedEnvironmentsEnabled),
           Effect.orElseSucceed(() => null),
         );
+        return { linkedEnvironments, chrome: yield* chromeConfigured } satisfies ToolListSettings;
       });
       const layerScope = yield* Effect.scope;
       // Group signals stop providers before restart capture; drop post-signal events so recovery owns that state.
@@ -634,10 +680,12 @@ export const layerWithOptions = (
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
                 const { browser: browserToolsAvailable, device: deviceToolsAvailable } =
                   yield* agentAccessSettings(threadId);
+                const chromeToolsAvailable = browserToolsAvailable && (yield* chromeConfigured);
                 const capabilities = new Set(
                   McpSessionRegistry.providerSessionCapabilities({
                     browser: browserToolsAvailable,
                     device: deviceToolsAvailable,
+                    chrome: chromeToolsAvailable,
                   }),
                 );
                 capabilities.add("issues");
@@ -680,6 +728,7 @@ export const layerWithOptions = (
                     resolved.capabilities.has("integrations.invoke") &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("chrome") === chromeToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
@@ -1910,7 +1959,7 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
-        readonly linkedEnvironments: boolean | null | undefined;
+        readonly linkedEnvironments: ToolListSettings | undefined;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
@@ -1943,6 +1992,60 @@ export const layerWithOptions = (
           ),
         );
 
+      const recordMcpCredential = (
+        input: { readonly providerSessionId: ProviderSessionId; readonly threadId: ThreadId },
+        mcpCredentialId: string | undefined,
+      ) =>
+        mcpCredentialId === undefined
+          ? Effect.void
+          : Ref.update(sessions, (current) => {
+              const key = sessionKey(input.providerSessionId);
+              const entry = current.get(key);
+              if (entry === undefined) return current;
+              const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
+              mcpCredentialIdByThread.set(input.threadId, mcpCredentialId);
+              return new Map(current).set(key, { ...entry, mcpCredentialIdByThread });
+            });
+
+      /**
+       * An attached thread keeps its credential, so one about to load again needs its scope checked.
+       * A thread that may still be loaded is left alone: its client could not follow a new credential.
+       */
+      const refreshMcpCredential = (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly threadId: ThreadId;
+        readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      }) =>
+        Effect.suspend(() => {
+          if (options.configureMcp === false) return Effect.void;
+          let reserved: string | undefined;
+          const refresh = Effect.gen(function* () {
+            const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+            if (
+              entry?.runtime !== input.runtime ||
+              !entry.supportsMultipleProviderThreads ||
+              !entry.attachedThreadIds.has(input.threadId) ||
+              entry.linkedEnvironmentsByThread.has(input.threadId)
+            ) {
+              return;
+            }
+            const { mcpCredentialId } = yield* prepareMcpSession(
+              input.threadId,
+              input.runtime.instanceId,
+              input.runtime.driver,
+            );
+            reserved = mcpCredentialId;
+            yield* recordMcpCredential(input, mcpCredentialId);
+          });
+          return threadAttachment.withLock(threadAttachmentKey(input), refresh).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (reserved !== undefined) dropMcpCredentialReservation(input.threadId, reserved);
+              }),
+            ),
+          );
+        });
+
       const ensureThreadAttached = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
@@ -1972,19 +2075,7 @@ export const layerWithOptions = (
                 attached.driver,
               );
               preparedForCleanup = prepared;
-              if (prepared.mcpCredentialId !== undefined) {
-                const mcpCredentialId = prepared.mcpCredentialId;
-                yield* Ref.update(sessions, (current) => {
-                  const key = sessionKey(input.providerSessionId);
-                  const entry = current.get(key);
-                  if (entry === undefined) return current;
-                  const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
-                  mcpCredentialIdByThread.set(input.threadId, mcpCredentialId);
-                  const updated = new Map(current);
-                  updated.set(key, { ...entry, mcpCredentialIdByThread });
-                  return updated;
-                });
-              }
+              yield* recordMcpCredential(input, prepared.mcpCredentialId);
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry !== undefined) {
                 yield* withActivityError(
@@ -2361,7 +2452,9 @@ export const layerWithOptions = (
           return;
         }
         const linkedEnvironments = yield* readLinkedEnvironments;
-        if (typeof linkedEnvironments !== "boolean" || linkedEnvironments === loadedWith) return;
+        if (linkedEnvironments === undefined || !toolListChanged(loadedWith, linkedEnvironments)) {
+          return;
+        }
         yield* threadAttachment.withLock(
           threadAttachmentKey(input),
           Effect.gen(function* () {
@@ -2433,8 +2526,8 @@ export const layerWithOptions = (
         }
         const linkedEnvironments = yield* readLinkedEnvironments;
         if (
-          typeof linkedEnvironments !== "boolean" ||
-          linkedEnvironments === entry.openedWithLinkedEnvironments
+          linkedEnvironments === undefined ||
+          !toolListChanged(entry.openedWithLinkedEnvironments, linkedEnvironments)
         ) {
           return;
         }
@@ -2474,7 +2567,7 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail: "Available tools changed; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
@@ -2711,9 +2804,10 @@ export const layerWithOptions = (
                       loaded: input.providerThread,
                       linkedEnvironments: undefined,
                     })
-                  : mcpSessionRegistry
-                      .touch(threadId)
-                      .pipe(Effect.andThen(loadNatively(runtime.resumeThread(input)))),
+                  : refreshMcpCredential({ providerSessionId, threadId, runtime }).pipe(
+                      Effect.andThen(mcpSessionRegistry.touch(threadId)),
+                      Effect.andThen(loadNatively(runtime.resumeThread(input))),
+                    ),
               ),
               Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                 markProviderThreadLoaded({
@@ -2766,7 +2860,11 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              agentFeedbackMode.pipe(
+              (input.restartContinuationOfRunId === undefined && !input.resume
+                ? resumeChromeOnUserInput(input.threadId, input.message)
+                : Effect.void
+              ).pipe(
+                Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
                 turnMetrics("send", input.modelSelection.model),
               ),
@@ -2776,6 +2874,7 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
+                    // A resume can reuse the original user message without fresh input.
                     runtime.resumeTurn!(input).pipe(
                       turnMetrics("resume", input.modelSelection.model),
                     ),
@@ -2793,6 +2892,7 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(resumeChromeOnUserInput(input.threadId, input.message)),
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.

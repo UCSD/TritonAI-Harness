@@ -21,10 +21,12 @@ const SETTINGS_WINDOW_SCRIPT = `
 ObjC.import("CoreGraphics");
 ObjC.import("AppKit");
 ObjC.import("unistd");
-function run() {
+function run(argv = []) {
   let previous = "";
   while ($.getppid() !== 1) {
-    const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.systempreferences");
+    const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(
+      argv[0] === "chrome" ? "com.google.Chrome" : "com.apple.systempreferences"
+    );
     let result = null;
     if (apps.count > 0) {
       const pid = apps.objectAtIndex(0).processIdentifier;
@@ -71,10 +73,11 @@ export function settingsHelperBounds(settings: NonNullable<SettingsWindow>): Ele
 export function watchMacSettingsWindow(
   onChange: (window: SettingsWindow) => void,
   onUnavailable: () => void,
+  target: "settings" | "chrome" = "settings",
 ): () => void {
   const child = NodeChildProcess.spawn(
     "/usr/bin/osascript",
-    ["-l", "JavaScript", "-e", SETTINGS_WINDOW_SCRIPT],
+    ["-l", "JavaScript", "-e", SETTINGS_WINDOW_SCRIPT, target],
     {
       stdio: ["ignore", "pipe", "ignore"],
     },

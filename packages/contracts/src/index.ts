@@ -12,6 +12,7 @@ export * from "./help.ts";
 export * from "./environmentHttp.ts";
 export * from "./relayClient.ts";
 export * from "./desktopBootstrap.ts";
+export * from "./chromeBrowser.ts";
 export * from "./computerUse.ts";
 export * from "./desktopBrowser.ts";
 export * from "./desktopAppActivation.ts";

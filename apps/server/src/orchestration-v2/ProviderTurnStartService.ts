@@ -2358,7 +2358,11 @@ export const layer: Layer.Layer<
           });
           const operation =
             turnInput.resume && !prompted
-              ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
+              ? (session.resumeTurn?.({
+                  ...resumeInput,
+                  messageId: resumeMessage.messageId,
+                  createdBy: resumeMessage.createdBy,
+                }) ??
                 Effect.fail(
                   new ProviderAdapter.ProviderResumeUnsupportedError({
                     driver: session.driver,

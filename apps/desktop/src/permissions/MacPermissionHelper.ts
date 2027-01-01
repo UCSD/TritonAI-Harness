@@ -42,8 +42,27 @@ const escapeHtml = (value: string) =>
     }
   });
 
-function helperHtml(permission: MacPermission, icon: string) {
-  const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
+type DragTarget = MacPermission | "chrome-extension";
+
+function helperTitle(target: DragTarget) {
+  return target === "chrome-extension"
+    ? "TritonAI Browser"
+    : m(MAC_PERMISSION_SETUP_TITLES[target]);
+}
+
+function helperHtml(target: DragTarget, icon: string) {
+  const title = escapeHtml(helperTitle(target));
+  const chrome = target === "chrome-extension";
+  const instruction = chrome
+    ? m(msg("Turn on Developer mode, then drag this folder onto the Extensions page."))
+    : m(msg("↑ Drag {product} into the list above", { product: TRITONAI_APP_BASE_NAME }));
+  const dragLabel = chrome
+    ? m(msg("Drag the extension folder to Chrome, or click to show it in Finder"))
+    : m(
+        msg("Drag {product} to System Settings, or click to reveal in Finder", {
+          product: TRITONAI_APP_BASE_NAME,
+        }),
+      );
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <title>${title}</title><style>
@@ -61,10 +80,15 @@ button:focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
 #app { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; margin-top: 20px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--row); cursor: grab; text-align: left; font-size: 16px; font-weight: 600; }
 #app:active { cursor: grabbing; }
 img { width: 32px; height: 32px; pointer-events: none; }
-</style></head><body><main id="panel">
-<button id="close" aria-label="${escapeHtml(m(msg("Close permission helper")))}">×</button>
-<header>${escapeHtml(m(msg("↑ Drag {product} into the list above", { product: TRITONAI_APP_BASE_NAME })))}</header>
-<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag {product} to System Settings, or click to reveal in Finder", { product: TRITONAI_APP_BASE_NAME })))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">${escapeHtml(TRITONAI_APP_BASE_NAME)}</button>
+#panel.chrome { height: calc(100vh - 4px); display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 14px 18px; border-radius: 16px; }
+.chrome header { white-space: normal; padding-right: 20px; font-size: 14px; line-height: 19px; }
+.chrome #close { opacity: 1; }
+.chrome #app { margin: 0; border: 1px dashed #6195bf; background: rgba(0, 112, 181, .08); font-size: 14px; }
+.chrome #app::after { content: "⠿"; margin-left: auto; font-size: 22px; color: #6195bf; }
+</style></head><body><main id="panel" class="${chrome ? "chrome" : ""}">
+<button id="close" aria-label="${escapeHtml(chrome ? m(msg("Close setup")) : m(msg("Close permission helper")))}">×</button>
+<header>${escapeHtml(instruction)}</header>
+<button id="app" draggable="true" aria-label="${escapeHtml(dragLabel)}"><img src="${escapeHtml(icon)}" alt="" draggable="false">${chrome ? "chrome-extension" : escapeHtml(TRITONAI_APP_BASE_NAME)}</button>
 </main></body></html>`;
 }
 
@@ -98,6 +122,31 @@ export class MacPermissionHelper {
       .find((image) => !image.isEmpty());
     if (!appIcon) throw new Error(`The packaged ${TRITONAI_APP_BASE_NAME} icon is missing.`);
     const icon = appIcon.resize({ width: 64, height: 64 });
+    await this.openWindow(permission, preload, owner, bundle, icon, isGranted);
+  }
+
+  async showChromeExtension(
+    preload: string,
+    owner: Electron.BrowserWindow,
+    folder: string,
+    isComplete: () => Promise<boolean>,
+  ) {
+    this.close();
+    const generation = this.generation;
+    const icon = await Electron.app.getFileIcon(folder, { size: "normal" });
+    if ((await isComplete()) || owner.isDestroyed() || generation !== this.generation) return;
+    await this.openWindow("chrome-extension", preload, owner, folder, icon, isComplete);
+  }
+
+  private async openWindow(
+    target: DragTarget,
+    preload: string,
+    owner: Electron.BrowserWindow | null,
+    file: string,
+    icon: Electron.NativeImage,
+    isComplete: () => boolean | Promise<boolean>,
+  ) {
+    const chrome = target === "chrome-extension";
     const window = new Electron.BrowserWindow({
       width: 560,
       height: 140,
@@ -113,13 +162,14 @@ export class MacPermissionHelper {
       fullscreenable: false,
       alwaysOnTop: true,
       skipTaskbar: true,
-      title: m(MAC_PERMISSION_SETUP_TITLES[permission]),
+      acceptFirstMouse: chrome,
+      title: helperTitle(target),
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     this.window = window;
     const finish = () => {
       window.close();
-      if (owner && !owner.isDestroyed()) {
+      if (!chrome && owner && !owner.isDestroyed()) {
         owner.show();
         owner.focus();
       }
@@ -129,7 +179,7 @@ export class MacPermissionHelper {
       if (checking || window.isDestroyed()) return;
       checking = true;
       try {
-        if ((await isGranted()) && !window.isDestroyed()) finish();
+        if ((await isComplete()) && !window.isDestroyed()) finish();
       } catch {
       } finally {
         checking = false;
@@ -140,12 +190,12 @@ export class MacPermissionHelper {
         return;
       if (action === "drag") {
         try {
-          window.webContents.startDrag({ file: bundle, icon });
+          window.webContents.startDrag({ file, icon });
         } catch {
-          Electron.shell.showItemInFolder(bundle);
+          Electron.shell.showItemInFolder(file);
         }
       } else if (action === "finder") {
-        Electron.shell.showItemInFolder(bundle);
+        Electron.shell.showItemInFolder(file);
       } else if (action === "close") {
         finish();
       }
@@ -167,7 +217,14 @@ export class MacPermissionHelper {
         window.hide();
         return;
       }
-      const bounds = settingsHelperBounds(settingsWindow);
+      const bounds = chrome
+        ? {
+            x: Math.round(settingsWindow.x + (settingsWindow.width - 440) / 2),
+            y: Math.round(settingsWindow.y + settingsWindow.height - 164),
+            width: 440,
+            height: 144,
+          }
+        : settingsHelperBounds(settingsWindow);
       const current = window.getBounds();
       if (
         current.x !== bounds.x ||
@@ -184,9 +241,11 @@ export class MacPermissionHelper {
     const onOwnerClosed = () => window.destroy();
     Electron.ipcMain.on(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
     const timer = setInterval(check, 1_000);
+    const expiry = chrome ? setTimeout(finish, 120_000) : undefined;
     owner?.once("closed", onOwnerClosed);
     window.once("closed", () => {
       clearInterval(timer);
+      clearTimeout(expiry);
       stopTracking();
       Electron.ipcMain.removeListener(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
       owner?.removeListener("closed", onOwnerClosed);
@@ -196,7 +255,7 @@ export class MacPermissionHelper {
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     try {
       await window.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL()))}`,
+        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(target, icon.toDataURL()))}`,
       );
       if (!window.isDestroyed()) {
         stopTracking = watchMacSettingsWindow(
@@ -207,9 +266,15 @@ export class MacPermissionHelper {
             syncPosition();
           },
           () => {
+            if (chrome && !window.isDestroyed()) {
+              finish();
+              Electron.shell.showItemInFolder(file);
+              return;
+            }
             trackingAvailable = false;
             syncPosition();
           },
+          chrome ? "chrome" : "settings",
         );
       }
     } catch (error) {
