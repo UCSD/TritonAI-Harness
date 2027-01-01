@@ -24,7 +24,7 @@ export function TeamInviteForm({
   account: string;
   teamId: string;
   ready: boolean;
-  invite: (email: string) => Promise<boolean>;
+  invite: (email: string, userPrincipalName: string) => Promise<boolean>;
   /** The role picker, shown beside the address. */
   children: ReactNode;
 }) {
@@ -74,7 +74,8 @@ export function TeamInviteForm({
             void lookUp();
             return;
           }
-          void invite(email.trim()).then((ok) => {
+          const address = email.trim();
+          void invite(address, gate.person?.userPrincipalName ?? address).then((ok) => {
             if (!ok) return;
             setEmail("");
             setCheck(null);

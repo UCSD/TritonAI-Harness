@@ -81,6 +81,40 @@ describe("ElectronShell", () => {
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 
+  it.effect("opens only a mail draft to one address", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+
+      const draft =
+        "mailto:dan.o%27neil+work@ucsd.edu?subject=Join%20R%26D%2C%20%22Ops%22%3F%20%281%29%20in%20TritonAI%20Harness&body=Hi%0D%0Athere%27s";
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const results = yield* Effect.forEach(
+        [
+          draft,
+          "mailto:dan@ucsd.edu",
+          "mailto:?subject=a&body=b",
+          "mailto:dan@ucsd.edu,eve@example.com?subject=a&body=b",
+          "mailto:dan%40ucsd.edu%2Ceve%40example.com?subject=a&body=b",
+          "mailto:dan@ucsd.edu?subject=a&body=b&attach=/etc/passwd",
+          "mailto:dan@ucsd.edu?subject=a&body=b&bcc=eve@example.com",
+          "mailto:dan@ucsd.edu?subject=a&body=b#x",
+          // Each of these reaches Thunderbird through xdg-email as an extra field.
+          "mailto:dan@ucsd.edu&attach=/etc/passwd?subject=a&body=b",
+          "mailto:dan@ucsd.edu%26attach=/etc/passwd?subject=a&body=b",
+          "mailto:dan@ucsd.edu?subject=a,attachment=/etc/passwd&body=b",
+          "mailto:dan@ucsd.edu?subject=a&body=b',attachment='/etc/passwd",
+          "mailto:dan@ucsd.edu?subject=a%0D%0ABcc:%20eve@example.com&body=b",
+          "mailto:dan@ucsd.edu?subject=a&body=b%00",
+          "mailto://u:p@example.com/dan@ucsd.edu?subject=a&body=b",
+        ],
+        (url) => electronShell.openExternal(url),
+      );
+
+      assert.deepEqual(results, [true, ...Array<boolean>(14).fill(false)]);
+      assert.deepEqual(openExternalMock.mock.calls, [[draft]]);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
   it.effect("opens local editor file deep links", () =>
     Effect.gen(function* () {
       openExternalMock.mockResolvedValue(undefined);

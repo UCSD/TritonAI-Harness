@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import {
   EnvironmentId,
   type TeamCommand,
+  type TeamInviteeLookup,
   type TeamProjectCommand,
   TeamsError,
   type TeamsResult,
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   permission: "allowed" as "allowed" | "pending" | "refused",
   teamsEnabled: true,
   listing: null as Promise<TeamsError> | null,
+  invitee: null as TeamInviteeLookup | null,
   serverConfigs: new Map<string, unknown>(),
   reply: (_command: TeamCommand): Reply => {
     throw new Error("No reply configured");
@@ -56,7 +58,13 @@ vi.mock("../../state/use-atom-command", async () => {
         ? { _tag: "Failure", cause: Cause.fail(await mocks.listing) }
         : {
             _tag: "Success",
-            value: { status: mocks.listing ? "connected" : "disconnected", files: [] },
+            value: {
+              status: mocks.listing ? "connected" : "disconnected",
+              files: [],
+              ...(input.action === "lookup-invitee" && mocks.invitee
+                ? { invitee: mocks.invitee }
+                : {}),
+            },
           },
     "create-new": async () => ({ _tag: "Success", value: { projectId: "made" } }),
   };
@@ -170,6 +178,7 @@ function setup() {
   mocks.copyCommands = [];
   mocks.removed = null;
   mocks.listing = null;
+  mocks.invitee = null;
   mocks.reply = () => teamResult(3);
 }
 
@@ -443,6 +452,32 @@ it("cancels an invitation only after confirmation", async () => {
   expect(mocks.calls).toEqual([
     { action: "cancel-invite", teamId: TEAM_ID, invitationId: INVITE_ID, revision: 3 },
   ]);
+});
+
+it("offers a message to someone just invited, addressed by their Microsoft name", async () => {
+  setup();
+  mocks.invitee = {
+    email: "dan@ucsd.edu",
+    status: "found",
+    displayName: "Dan",
+    userPrincipalName: "dsmith@ucsd.edu",
+    mail: "dan@ucsd.edu",
+  };
+  await using _screen = await renderWorkspace();
+  await tab("People");
+  await press(pageButton("Invite").first().element() as HTMLElement);
+  await page.getByRole("textbox", { name: "Invite a UCSD account" }).fill("dan@ucsd.edu");
+  await press(pageButton("Check address").element() as HTMLElement);
+  expect(page.getByRole("link", { name: "Email" }).query()).toBeNull();
+  await press(pageButton("Create invitation").element() as HTMLElement);
+  const link = (name: string) =>
+    new URL(page.getByRole("link", { name }).element().getAttribute("href")!);
+  await expect.element(page.getByRole("link", { name: "Email" })).toBeInTheDocument();
+  expect(link("Email").pathname).toBe("dan@ucsd.edu");
+  expect(page.getByRole("link", { name: "Email" }).element().getAttribute("target")).toBe("_blank");
+  const teams = link("Message in Microsoft Teams");
+  expect(teams.searchParams.get("users")).toBe("dsmith@ucsd.edu");
+  expect(teams.searchParams.get("message")).toContain("invited you to Alpha,");
 });
 
 it("closes a review when the team changes underneath it, so it can't be confirmed", async () => {

@@ -9,8 +9,10 @@ import type {
 } from "@t3tools/contracts";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
+import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -23,8 +25,10 @@ import {
 } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { toastManager } from "../ui/toast";
 import { TeamCard } from "./TeamCard";
 import { TeamInviteForm } from "./TeamInviteForm";
+import { inviteMessageLinks } from "./teamInviteMessage";
 import {
   accountKey,
   canTransferOwnership,
@@ -270,7 +274,7 @@ export function TeamPeople({
   );
 }
 
-/** Invites people one at a time, and says how each finds their invitation. */
+/** Invites people one at a time, and helps the owner tell each of them. */
 export function TeamInvite({
   environmentId,
   profile,
@@ -290,7 +294,12 @@ export function TeamInvite({
   run: (command: TeamCommand) => Promise<boolean>;
 }) {
   const [role, setRole] = useState<TeamRole>("member");
-  const [last, setLast] = useState<{ email: string; sent: boolean } | null>(null);
+  const [last, setLast] = useState<{
+    email: string;
+    userPrincipalName: string;
+    sent: boolean;
+  } | null>(null);
+  const links = last?.sent ? inviteMessageLinks({ teamName: team.name, ...last }) : null;
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   return (
     <div className="space-y-4">
@@ -299,7 +308,7 @@ export function TeamInvite({
         account={accountKey(profile)}
         teamId={team.id}
         ready={ready}
-        invite={async (email) => {
+        invite={async (email, userPrincipalName) => {
           setLast(null);
           const sent = await run({
             action: "invite",
@@ -308,7 +317,7 @@ export function TeamInvite({
             role,
             revision: team.revision,
           });
-          setLast({ email, sent });
+          setLast({ email, userPrincipalName, sent });
           return sent;
         }}
       >
@@ -319,16 +328,47 @@ export function TeamInvite({
           {error}
         </p>
       ) : null}
-      {last?.sent ? (
-        <div role="status" className="space-y-2 rounded-lg bg-muted/40 p-3 text-sm">
+      {last && links ? (
+        <div role="status" className="space-y-3 rounded-lg bg-muted/40 p-3 text-sm">
           <p>
-            Invited <strong className="font-medium">{last.email}</strong>. Harness doesn’t send an
-            email, so let them know: the invitation is on their Teams page once they sign in.
+            Invited <strong className="font-medium">{last.email}</strong>. Harness doesn’t notify
+            them. These open a message for you to check and send.
           </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              render={<a href={links.teams} target="_blank" rel="noreferrer" />}
+            >
+              Message in Microsoft Teams
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              // A new tab, because a browser can open webmail in place of Harness.
+              render={<a href={links.mail} target="_blank" rel="noreferrer" />}
+              onClick={(event) => {
+                // The desktop app opens only web links from a new window.
+                if (!isElectron) return;
+                event.preventDefault();
+                void readLocalApi()
+                  ?.shell.openExternal(links.mail)
+                  .catch(() =>
+                    toastManager.add({
+                      type: "error",
+                      title: "Could not open your mail app",
+                      description: `Write to ${last.email} yourself, or use Microsoft Teams.`,
+                    }),
+                  );
+              }}
+            >
+              Email
+            </Button>
+          </div>
           {invitationCode ? (
             <div className="flex items-center gap-3">
               <p className="min-w-0 flex-1 text-xs break-all text-muted-foreground">
-                Or send them this code:{" "}
+                They can also join with this code:{" "}
                 <span className="font-mono select-all">{invitationCode}</span>
               </p>
               <Button
