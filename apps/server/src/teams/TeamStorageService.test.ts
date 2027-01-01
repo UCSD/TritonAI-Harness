@@ -22,7 +22,7 @@ function fixture() {
   let member = true;
   let revokeDuringList = false;
   let continuation = false;
-  let moveFolder = false;
+  let moveFolder: "after-listing" | "while-listing" | "refused" | null = null;
   let folderListed = false;
   let microsoftUnavailable = false;
   let demoteOnGraph = false;
@@ -173,12 +173,15 @@ function fixture() {
         if (path.endsWith("/items/root:/Nested"))
           return HttpClientResponse.fromWeb(
             request,
-            Response.json({
-              id: folderListed ? "replacement" : "nested",
-              name: "Nested",
-              parentReference: { id: "root" },
-              folder: {},
-            }),
+            Response.json(
+              {
+                id: folderListed || moveFolder === "while-listing" ? "replacement" : "nested",
+                name: "Nested",
+                parentReference: { id: "root" },
+                folder: {},
+              },
+              { status: moveFolder === "refused" ? 403 : 200 },
+            ),
           );
       }
       const folder = folders.find((name) => path.includes(`/items/root:/${name}`));
@@ -349,8 +352,8 @@ function fixture() {
     setMicrosoftUnavailable: (value: boolean) => {
       microsoftUnavailable = value;
     },
-    moveFolderDuringList: () => {
-      moveFolder = true;
+    moveFolder: (when: NonNullable<typeof moveFolder>) => {
+      moveFolder = when;
     },
     revoke: () => {
       member = false;
@@ -495,17 +498,25 @@ describe("Teams storage service boundary", () => {
   );
 });
 
-it.effect("anchors nested listings and discards metadata when a folder moves before return", () =>
+it.effect.each([
+  { when: "after-listing", checks: 2 },
+  // Its check goes out with its listing, which still answers.
+  { when: "while-listing", checks: 1 },
+  { when: "refused", checks: 1 },
+] as const)("anchors nested listings and discards metadata when a folder moves: $when", (change) =>
   Effect.gen(function* () {
     const f = fixture();
     const service = yield* f.make;
     yield* f.connect(service);
-    f.moveFolderDuringList();
+    f.moveFolder(change.when);
     expect(
       (yield* Effect.flip(service.execute("a", { action: "list-files", teamId }))).message,
     ).toContain("folder moved");
     expect(f.graphRequests.some((url) => url.includes("/items/nested/children"))).toBe(false);
     expect(f.graphRequests.some((url) => url.includes("/items/root:/Nested:/children"))).toBe(true);
+    expect(f.graphRequests.filter((url) => url.includes("/items/root:/Nested?"))).toHaveLength(
+      change.checks,
+    );
   }),
 );
 
