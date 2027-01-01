@@ -32,6 +32,14 @@ const isAppLaunchUrl = (url: URL) =>
   url.hash.length === 0 &&
   [...url.searchParams.keys()].join() === "text";
 
+// The mail drafts the app writes (apps/web/src/components/teams/teamInviteMessage.ts): one address,
+// a subject, and a body. Some mail apps honor other fields, such as attachments, so refuse the rest.
+const isMailDraftUrl = (url: URL) =>
+  url.protocol === "mailto:" &&
+  /^[^\s@,;]+@[^\s@,;]+$/u.test(decodeURIComponent(url.pathname)) &&
+  url.hash.length === 0 &&
+  [...url.searchParams.keys()].join() === "subject,body";
+
 // Zed embeds [user@]host in the path; reject passwords and ports there.
 const ZED_SSH_PATHNAME = /^\/(?:[^/@:]+@)?[^/@:]+\/.*$/;
 
@@ -58,6 +66,7 @@ export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
     const url = new URL(rawUrl);
     return SAFE_WEB_PROTOCOLS.has(url.protocol) ||
       isAppLaunchUrl(url) ||
+      isMailDraftUrl(url) ||
       isRemoteEditorUrl(url) ||
       isLocalEditorFileUrl(url)
       ? Option.some(url.href)
