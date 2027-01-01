@@ -35,6 +35,8 @@ export function createTeamsController(
   let workspaces = 0;
   let pendingAction: TeamCommand["action"] | null = null;
   let listedAt = -Infinity;
+  /** Kept after the page closes and its team's details are dropped, so returning opens it again. */
+  let openedId: string | null = null;
   let pendingCreation: {
     command: Extract<TeamCommand, { action: "create" }>;
     teamId: string | null;
@@ -43,6 +45,7 @@ export function createTeamsController(
   const listeners = new Set<() => void>();
   const publish = (value: Partial<TeamsState>) => {
     state = { ...state, ...value };
+    openedId = value.result?.team?.id ?? openedId;
     for (const listener of listeners) listener();
   };
   const failed = (error: unknown) => {
@@ -116,11 +119,11 @@ export function createTeamsController(
     }
     return false;
   };
-  /** The workspace always shows a team: the one that was open while it is there, or the first. */
-  const openTeam = (previous: string | null = null) => {
+  /** The workspace always shows a team: the last one open while it is there, or the first. */
+  const openTeam = () => {
     if (workspaces === 0 || !state.result || state.result.team) return;
     const ready = state.result.teams.filter((team) => team.state === "ready");
-    const next = ready.find((team) => team.id === previous) ?? ready[0];
+    const next = ready.find((team) => team.id === openedId) ?? ready[0];
     if (next) void run({ action: "get", teamId: next.id });
   };
   const run = async (command: TeamCommand): Promise<boolean> => {
@@ -143,14 +146,13 @@ export function createTeamsController(
       return checkCreation(request);
     }
     if (command.action === "list") listedAt = now();
-    const opened = state.result?.team?.id ?? null;
     publish({ busy: true, error: null });
     try {
       const result = await execute(command);
       if (!active || generation !== request) return false;
       pendingAction = null;
       publish({ result, busy: false });
-      if (LISTS.has(command.action)) openTeam(opened);
+      if (LISTS.has(command.action)) openTeam();
       return true;
     } catch (error) {
       if (active && generation === request) failed(error);
@@ -207,6 +209,7 @@ export function createTeamsController(
         pendingAction = null;
         cancelCheck?.();
         active = false;
+        openedId = null;
         pendingCreation = null;
         publish({ result: null, busy: false, error: null, creation: null });
       };

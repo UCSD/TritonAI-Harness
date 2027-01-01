@@ -1,5 +1,6 @@
 import { EnvironmentId, type TeamMemoryMirror } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 const mocks = vi.hoisted(() => ({ run: vi.fn() }));
@@ -7,7 +8,7 @@ vi.mock("./TeamProjects", () => ({
   useTeamProjectRequest: () => ({ run: mocks.run, busy: false, error: null }),
 }));
 
-import { TeamMemoryCopyRow, useTeamMemoryCopies } from "./TeamMemoryCopies";
+import { LeftoverTeamCopies, TeamMemoryCopyRow, useTeamMemoryCopies } from "./TeamMemoryCopies";
 
 const mirror: TeamMemoryMirror = {
   teamId: "11111111-2222-4333-8444-555555555555",
@@ -40,4 +41,24 @@ it("notices the first copy arriving, then stops looking", async () => {
   const calls = mocks.run.mock.calls.length;
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(mocks.run).toHaveBeenCalledTimes(calls);
+});
+
+it("says when a copy from a team that is gone couldn't be dismissed", async () => {
+  const dismissed = vi.fn(async () => {});
+  await using screen = await render(
+    <LeftoverTeamCopies
+      copies={{
+        mirrors: [{ ...mirror, state: "detached", message: "The team was archived." }],
+        busy: false,
+        error: "Teams could not be reached.",
+        apply: dismissed,
+      }}
+      readyTeamIds={new Set([mirror.teamId])}
+    />,
+    { router: false },
+  );
+  await expect.element(page.getByRole("alert")).toMatchTextContent("could not be reached");
+  await page.getByRole("button", { name: "Dismiss the copy of Alpha" }).click();
+  expect(dismissed).toHaveBeenCalledWith({ action: "mirror-off", teamId: mirror.teamId });
+  expect(screen.container.textContent).toContain("The team was archived.");
 });

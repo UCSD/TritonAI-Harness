@@ -53,23 +53,24 @@ function describeTeamCopy(mirror: TeamMemoryMirror): string {
 }
 
 /**
- * Local copies of teams that are no longer listed, each with a way to remove it. A team's own page
- * has the copy of a team that still is.
+ * Local copies of teams that can't be opened now, each with a way to remove it. A ready team's own
+ * page has its copy.
  */
 export function LeftoverTeamCopies({
-  copies: { mirrors, busy, apply },
-  teamIds,
+  copies: { mirrors, busy, error, apply },
+  readyTeamIds,
 }: {
   copies: TeamMemoryCopies;
-  teamIds: ReadonlySet<string>;
+  readyTeamIds: ReadonlySet<string>;
 }) {
   const leftover = mirrors?.filter(
-    (mirror) => mirror.state === "detached" || !teamIds.has(mirror.teamId),
+    (mirror) => mirror.state === "detached" || !readyTeamIds.has(mirror.teamId),
   );
   if (!leftover?.length) return null;
   return (
     <TeamCard.Root>
       <TeamCard.Header title="Copies from teams you can’t open" />
+      {error ? <TeamCard.Problem>{error}</TeamCard.Problem> : null}
       <TeamCard.List>
         {leftover.map((mirror) => (
           <TeamCard.Row

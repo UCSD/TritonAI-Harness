@@ -7,6 +7,7 @@ import {
   TeamsError,
   type TeamsResult,
   type TeamMemberRole,
+  type TeamStorageCommand,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { type Locator, page, userEvent } from "vite-plus/test/browser";
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   removed: null as TeamsError | null,
   permission: "allowed" as "allowed" | "pending" | "refused",
   teamsEnabled: true,
+  listing: null as Promise<TeamsError> | null,
   serverConfigs: new Map<string, unknown>(),
   reply: (_command: TeamCommand): Reply => {
     throw new Error("No reply configured");
@@ -49,7 +51,13 @@ vi.mock("../../state/use-atom-command", async () => {
   const answers: Record<string, unknown> = {
     teams,
     projects,
-    storage: async () => ({ _tag: "Success", value: { status: "disconnected", files: [] } }),
+    storage: async ({ input }: { input: TeamStorageCommand }) =>
+      mocks.listing && input.action === "list-files"
+        ? { _tag: "Failure", cause: Cause.fail(await mocks.listing) }
+        : {
+            _tag: "Success",
+            value: { status: mocks.listing ? "connected" : "disconnected", files: [] },
+          },
     "create-new": async () => ({ _tag: "Success", value: { projectId: "made" } }),
   };
   return { useAtomCommand: (tag: string) => answers[tag] };
@@ -161,6 +169,7 @@ function setup() {
   mocks.calls = [];
   mocks.copyCommands = [];
   mocks.removed = null;
+  mocks.listing = null;
   mocks.reply = () => teamResult(3);
 }
 
@@ -626,6 +635,18 @@ it("keeps the page and each open team in step with the team chosen from the list
   expect(mocks.calls).toEqual([{ action: "get", teamId: INVITE_ID }]);
   await act(async () => finish(both({ ...teamResult(3).team!, ...beta })));
   await expect.element(page.getByRole("heading", { name: "Beta" })).toBeVisible();
+});
+
+it("stops saying it is opening the team's files once reading them has failed", async () => {
+  setup();
+  let fail: (error: TeamsError) => void = () => {};
+  mocks.listing = new Promise((resolve) => (fail = resolve));
+  await using _screen = await renderWorkspace();
+  const opening = page.getByText("Opening the team’s files…");
+  await expect.element(opening).toBeVisible();
+  await act(async () => fail(new TeamsError({ code: "unavailable", message: "Timed out." })));
+  await expect.element(page.getByRole("alert")).toMatchTextContent("Timed out.");
+  await expect.element(opening).not.toBeInTheDocument();
 });
 
 it("says whether Teams is missing from the release or turned off on the environment", async () => {

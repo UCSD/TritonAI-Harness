@@ -91,7 +91,7 @@ export function AddTeamDocumentDialog({
       open
       onOpenChange={(open) => {
         if (open) return;
-        if (!title.trim() && !text.trim()) return onClose();
+        if (![title, description, text].some((value) => value.trim())) return onClose();
         void ensureLocalApi()
           .dialogs.confirm("Discard what you wrote?\n\nIt hasn’t been added to the team.")
           .then((ok) => {

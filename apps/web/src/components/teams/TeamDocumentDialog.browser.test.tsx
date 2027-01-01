@@ -8,7 +8,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
-import { type Locator, page } from "vite-plus/test/browser";
+import { type Locator, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 const mocks = vi.hoisted(() => ({
@@ -183,6 +183,8 @@ it("can edit and save a formatted document accepted at the publishing body limit
   expect(saved.length).toBeGreaterThan(60_000);
   setup({ ...current, text: saved });
   await using _screen = await render(<View />);
+  // The list may have been read before the title was, or before it changed.
+  await expect.element(dialog.getByRole("heading", { name: "Pilot findings" })).toBeVisible();
   const edited = `${saved}\nReviewed.`;
   await startEdit(edited);
   const text = field("Document text").element() as HTMLTextAreaElement;
@@ -280,6 +282,21 @@ it("adds a document once however often a lost answer is retried, and keeps what 
   const onClose = vi.fn();
   await using _screen = await render(<View adding onClose={onClose} />);
   await expect.element(button("Add to team")).toBeDisabled();
+  const kind = dialog.getByRole("combobox", { name: "Document type" });
+  const choose = async (label: string) => {
+    (kind.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("option", { name: label })).toBeVisible();
+    await userEvent.keyboard(`${label}{Enter}`);
+    await expect.element(kind).toHaveTextContent(label);
+  };
+  await choose("Skill");
+  await type(field("Skill description"), "When closing a month");
+  mocks.confirm.mockResolvedValue(false);
+  await press("Close");
+  expect(mocks.confirm).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
+  await choose("Note");
   await type(field("Document title"), "Cutoffs");
   await type(field("Document text"), "January 4");
   mocks.reply.publish = () => new TeamsError({ code: "unavailable", message: "Timed out." });

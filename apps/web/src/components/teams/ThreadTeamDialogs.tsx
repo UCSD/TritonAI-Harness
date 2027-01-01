@@ -25,7 +25,11 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useUcsdAccount } from "../../hooks/useUcsdAccount";
 import { useTeamsEnabled } from "./useTeamsEnabled";
-import { addDraftTeamMemory, MAX_DRAFT_TEAM_MEMORY } from "./teamMemoryDrafts";
+import {
+  addDraftTeamMemory,
+  draftTeamMemoryAccountRevision,
+  MAX_DRAFT_TEAM_MEMORY,
+} from "./teamMemoryDrafts";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -452,8 +456,10 @@ export function UseTeamSkillDialog({
     reference: TeamMemoryReference,
     identity: string,
   ): Promise<TeamSkillInsert> => {
+    const revision = draftTeamMemoryAccountRevision(environmentId);
     const draft = await startThread(scopeProjectRef(environmentId, projectId));
-    if (!draft) return "not-inserted";
+    // The skill belongs to the account it was read for, which may have signed out meanwhile.
+    if (!draft || draftTeamMemoryAccountRevision(environmentId) !== revision) return "not-inserted";
     const result = addDraftTeamMemory(
       { ...reference, thread: draft.draftId, environmentId, identity },
       () => {

@@ -521,9 +521,13 @@ describe("pending invitation count", () => {
     await controller.run({ action: "get", teamId: "other" });
     await controller.run({ action: "list" });
     await vi.waitFor(() => expect(openId()).toBe("other"));
+    stopPage();
+    expect(openId()).toBeUndefined();
+    const stopReturned = controller.activate();
+    await vi.waitFor(() => expect(openId()).toBe("other"));
     await controller.run({ action: "leave", teamId: "other", revision: 1 });
     await vi.waitFor(() => expect(openId()).toBe("team"));
-    stopPage();
+    stopReturned();
     stopIndicator();
   });
 

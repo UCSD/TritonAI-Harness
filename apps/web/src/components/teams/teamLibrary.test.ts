@@ -36,7 +36,8 @@ it("sorts a folder into days, documents, skills, and files it can't open", () =>
         summary: { title: "", description: "Audit prep", hidden: false },
       }),
       file(`Daily/${folder("a")}/2026-12/2026-12-31 device.md`),
-      file(`Daily/${folder("a")}/.changes.json`),
+      file(`Daily/${folder("a")}/device.changes.json`),
+      file("Daily/readme.md"),
       file("Budget.xlsx"),
     ],
     [member("a", "Alice"), member("b", "Bob")],
@@ -57,7 +58,7 @@ it("sorts a folder into days, documents, skills, and files it can't open", () =>
   expect(library.skills).toEqual([
     expect.objectContaining({ author: "Bob", warning: expect.stringContaining("won’t use it") }),
   ]);
-  expect(library.others.map((other) => other.path)).toEqual(["Budget.xlsx"]);
+  expect(library.others.map((other) => other.path)).toEqual(["Budget.xlsx", "Daily/readme.md"]);
 });
 
 it("names days by the reader's calendar, across a month and a year", () => {

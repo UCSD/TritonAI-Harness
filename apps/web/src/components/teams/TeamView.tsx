@@ -161,7 +161,7 @@ export function ReadyTeam({
   const connected = status === "connected";
   const { listing } = storage;
   const library = listing ? teamLibrary(listing.files, team.members, profile.email) : null;
-  const loading = library === null && (storage.busy || connected);
+  const loading = library === null && storage.busy && (status === undefined || connected);
   const count = library ? library.documents.length + library.skills.length : null;
   const counts: Partial<Record<Tab, number | null>> = {
     library: count,

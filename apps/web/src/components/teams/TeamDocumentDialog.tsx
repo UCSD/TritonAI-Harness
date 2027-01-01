@@ -1,6 +1,7 @@
 import {
   hasHiddenTeamText,
   MAX_TEAM_DOCUMENT_BYTES,
+  summarizeTeamNote,
   type EnvironmentId,
   type TeamDocument,
   type TeamStorageCommand,
@@ -67,7 +68,7 @@ function ExactText({ label, children }: { label: string; children: string }) {
 export function TeamDocumentDialog({
   environmentId,
   teamId,
-  opened: { path, title, kind, author },
+  opened: { path, title: listedTitle, kind, author },
   canWrite,
   storage,
   skillAction,
@@ -89,6 +90,8 @@ export function TeamDocumentDialog({
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [history, setHistory] = useState<TeamStorageStatus["history"] | null>(null);
   const [prior, setPrior] = useState<TeamStorageStatus["priorVersion"] | null>(null);
+  const title =
+    (document && kind !== "daily" && summarizeTeamNote(document.text).title) || listedTitle;
   const connected = storage.state?.status === "connected";
   const blocked = busy || !connected;
   const unsaved = document !== null && edit !== null && edit !== document.text;

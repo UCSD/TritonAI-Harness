@@ -10,6 +10,7 @@ export type TeamDocumentKind = "memory" | "sop" | "skill";
 
 const documentPath = /^(Memory|SOPs|Skills)\/([^/]+)\/.+\.md$/u;
 const dailyPath = /^Daily\/([^/]+)\/\d{4}-\d{2}\/(\d{4}-\d{2}-\d{2}) [^/]+\.md$/u;
+const dailyRecordPath = /^Daily\/[^/]+\/[^/]+\.changes\.json$/u;
 const kinds: Readonly<Record<string, TeamDocumentKind>> = {
   Memory: "memory",
   SOPs: "sop",
@@ -102,7 +103,7 @@ export function teamLibrary(
       continue;
     }
     // Harness's own records beside the daily files aren't anything to read.
-    if (!file.path.startsWith("Daily/")) others.push(file);
+    if (!dailyRecordPath.test(file.path)) others.push(file);
   }
   documents.sort(
     (a, b) =>

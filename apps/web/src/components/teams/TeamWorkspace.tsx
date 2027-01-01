@@ -672,7 +672,9 @@ export function TeamWorkspace({
             <div className="max-w-5xl">
               <LeftoverTeamCopies
                 copies={copies}
-                teamIds={new Set(teams.map((entry) => entry.id))}
+                readyTeamIds={
+                  new Set(teams.filter(({ state }) => state === "ready").map(({ id }) => id))
+                }
               />
             </div>
           </div>

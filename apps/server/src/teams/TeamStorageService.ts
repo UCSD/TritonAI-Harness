@@ -759,6 +759,7 @@ export const make = Effect.fn("TeamStorageService.make")(function* (
             if (summaries.size <= MAX_KEPT_SUMMARIES) break;
             summaries.delete(key);
           }
+          // Access is checked once more on `action` below, before any of this is returned.
           return {
             ...connected,
             files: files.map((file) => {
