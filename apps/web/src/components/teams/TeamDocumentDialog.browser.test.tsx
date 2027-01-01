@@ -14,10 +14,13 @@ import { act, fakeTimers, render } from "../../../test/render";
 const mocks = vi.hoisted(() => ({
   calls: [] as TeamStorageCommand[],
   reply: {} as Partial<
-    Record<TeamStorageCommand["action"], () => Partial<TeamStorageStatus> | TeamsError>
+    Record<
+      TeamStorageCommand["action"],
+      () => Partial<TeamStorageStatus> | TeamsError | Promise<Partial<TeamStorageStatus>>
+    >
   >,
   connected: true,
-  confirm: vi.fn(async () => true),
+  confirm: vi.fn(async (_message: string) => true),
 }));
 vi.mock("../../localApi", () => ({
   ensureLocalApi: () => ({
@@ -32,7 +35,7 @@ vi.mock("../../state/use-atom-command", () => ({
     () =>
     async ({ input }: { input: TeamStorageCommand }) => {
       mocks.calls.push(input);
-      const answer = mocks.reply[input.action]?.() ?? {};
+      const answer = (await mocks.reply[input.action]?.()) ?? {};
       if ("_tag" in answer) return { _tag: "Failure", cause: Cause.fail(answer) };
       return {
         _tag: "Success",
@@ -275,6 +278,27 @@ it("removes a document for everyone only after a second choice", async () => {
   expect(sent("delete-file")).toEqual([{ action: "delete-file", teamId, path, etag: "e2" }]);
   await expect.poll(() => onClose).toHaveBeenCalledOnce();
   await expect.element(listed).toBeEmptyDOMElement();
+});
+
+it.each([
+  { adding: false, submit: "Save changes", asked: "still saving" },
+  { adding: true, submit: "Add to team", asked: "still being added" },
+])("closing during $submit says it's $asked", async ({ adding, submit, asked }) => {
+  setup();
+  const onClose = vi.fn();
+  await using _screen = await render(<View adding={adding} onClose={onClose} />);
+  if (adding) {
+    await type(field("Document title"), "Cutoffs");
+    await type(field("Document text"), "January 4");
+  } else await startEdit("My edit");
+  mocks.reply[adding ? "publish" : "update-file"] = () => new Promise(() => {});
+  await press(submit);
+  mocks.confirm.mockResolvedValueOnce(false);
+  await press("Close");
+  expect(mocks.confirm).toHaveBeenLastCalledWith(expect.stringContaining(asked));
+  expect(onClose).not.toHaveBeenCalled();
+  await press("Close");
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it("adds a document once however often a lost answer is retried, and keeps what was written", async () => {

@@ -128,7 +128,9 @@ export function TeamDocumentDialog({
   const discard = async () =>
     !unsaved ||
     (await ensureLocalApi().dialogs.confirm(
-      `Discard your unsaved edits?\n\nYou changed “${title}” and haven’t saved it.`,
+      running?.action === "update-file"
+        ? `Close while it’s still saving?\n\nIf “${title}” can’t be saved, your edits are lost.`
+        : `Discard your unsaved edits?\n\nYou changed “${title}” and haven’t saved it.`,
     ));
   const save = async () => {
     if (!document || edit === null) return;

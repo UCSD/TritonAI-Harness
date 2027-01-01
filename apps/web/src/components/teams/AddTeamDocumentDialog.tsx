@@ -93,7 +93,11 @@ export function AddTeamDocumentDialog({
         if (open) return;
         if (![title, description, text].some((value) => value.trim())) return onClose();
         void ensureLocalApi()
-          .dialogs.confirm("Discard what you wrote?\n\nIt hasn’t been added to the team.")
+          .dialogs.confirm(
+            busy
+              ? "Close while it’s still being added?\n\nIf it can’t be added, what you wrote is lost."
+              : "Discard what you wrote?\n\nIt hasn’t been added to the team.",
+          )
           .then((ok) => {
             if (ok) onClose();
           });
