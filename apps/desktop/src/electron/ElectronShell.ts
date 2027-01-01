@@ -32,6 +32,12 @@ const isAppLaunchUrl = (url: URL) =>
   url.hash.length === 0 &&
   [...url.searchParams.keys()].join() === "text";
 
+// The mail drafts the app writes (apps/web/src/components/teams/teamInviteMessage.ts): one address,
+// a subject, and a body. Linux's xdg-email passes these to Thunderbird half-parsed, where a stray
+// comma, quote or ampersand can attach a file, so all other punctuation has to arrive encoded.
+const MAIL_DRAFT_URL =
+  /^mailto:\w(?:[\w.+-]|%27)*@[\w-]+(?:\.[\w-]+)+\?subject=(?:[\w.~-]|%[2-9A-F][0-9A-F])*&body=(?:[\w.~-]|%0D%0A|%[2-9A-F][0-9A-F])*$/;
+
 // Zed embeds [user@]host in the path; reject passwords and ports there.
 const ZED_SSH_PATHNAME = /^\/(?:[^/@:]+@)?[^/@:]+\/.*$/;
 
@@ -58,6 +64,7 @@ export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
     const url = new URL(rawUrl);
     return SAFE_WEB_PROTOCOLS.has(url.protocol) ||
       isAppLaunchUrl(url) ||
+      MAIL_DRAFT_URL.test(url.href) ||
       isRemoteEditorUrl(url) ||
       isLocalEditorFileUrl(url)
       ? Option.some(url.href)

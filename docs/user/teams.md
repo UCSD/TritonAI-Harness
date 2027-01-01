@@ -35,23 +35,26 @@ background sharing, and team skills pause there. Teams, invitations, project
 links, and the team skills you turned on are kept for when it's back on.
 
 Owners choose **Invite** to add specific UCSD addresses; creating an invitation
-sends no email and grants no access. Enter an address and choose **Check
-address** first. Harness looks the address up in the UCSD directory and shows
-the name of the account that uses it, and you can invite only after it's found.
-Addresses with no account, more than one account, or a guest account can't be
-invited. Lookup uses your Microsoft 365 plugin, so connect it under **Settings →
-Plugins** with the same UCSD account you use for Teams. Where this Harness can't
-look addresses up, it says it hasn't confirmed the address and offers **Create
-unconfirmed invitation**: check the spelling, because whoever signs in as that
-address can accept. The recipient sees the invitation at the top of their own
-Teams page once they sign in with that account, and joins by choosing
-**Accept**. You can also send them the invitation code to paste under **Join
-with code**. Invitations belong to the team, not the owner who created them:
-they stay valid if that person stops being an owner or transfers ownership, and
-any owner can cancel one. If the person who created an invitation leaves the
-team or is removed, it is cancelled. To replace a lost invitation code, cancel
-the invitation and invite the person again. While you're signed in, the
-**Teams** button in the sidebar shows how many invitations are waiting for you.
+notifies nobody and grants no access by itself. Enter an address and choose
+**Check address** first. Harness looks the address up in the UCSD directory and
+shows the name of the account that uses it, and you can invite only after it's
+found. Addresses with no account, more than one account, or a guest account
+can't be invited. Lookup uses your Microsoft 365 plugin, so connect it under
+**Settings → Plugins** with the same UCSD account you use for Teams. Where this
+Harness can't look addresses up, it says it hasn't confirmed the address and
+offers **Create unconfirmed invitation**: check the spelling, because whoever
+signs in as that address can accept. The recipient sees the invitation at the
+top of their own Teams page once they sign in with that account, and joins by
+choosing **Accept**. To let them know, choose **Message in Microsoft Teams** or
+**Email** after you create the invitation: each opens a message with the steps
+filled in, and nothing goes out until you send it. You can also send them the
+invitation code to paste under **Join with code**. Invitations belong to the
+team, not the owner who created them: they stay valid if that person stops being
+an owner or transfers ownership, and any owner can cancel one. If the person who
+created an invitation leaves the team or is removed, it is cancelled. To replace
+a lost invitation code, cancel the invitation and invite the person again. While
+you're signed in, the **Teams** button in the sidebar shows how many invitations
+are waiting for you.
 
 Teams have two roles. Owners manage the name and membership, and owners and
 members can both add and edit the team's files. Someone recorded as a reader
