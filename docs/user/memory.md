@@ -12,6 +12,7 @@ Memory lives in a `memory` folder inside the TritonAI Harness home directory, su
 - `Projects/<project>/`: a note for each project with a line for every day it was worked on.
 - `Inbox/<code>/`: notes agents wrote during the day. The next daily note includes them and moves them to `processed/`.
 - `Notes/`: your own notes. Memory never changes them.
+- `teams/`: read-only copies of every team you belong to, including your teammates' daily team memory (see [Teams](teams.md#local-copy-in-memory)). Harness manages this folder, and these copies don't sync to OneDrive. Your own work in projects linked to a team is shared with it separately (see [Daily team memory](teams.md#daily-team-memory)).
 
 Every note Memory writes is named after the computer that wrote it, such as `Daily/2026/2026-09-29 MacBook Pro (3f2a).md`. The short code in parentheses tells two computers with the same name apart, and it is also the name of that computer's inbox folder. A folder that holds notes from more than one computer keeps each computer's notes separate.
 
@@ -47,6 +48,6 @@ Turning Memory off stops new summaries and removes this environment's memory ski
 
 ## Removing a detail
 
-Ask Codex to redact a specific detail from your own notes or a pending inbox entry. It should preserve unrelated text and tell you which files changed and where copies remain. It leaves generated notes, processed inbox entries, device records and sessions alone.
+Ask Codex to redact a specific detail from your own notes or a pending inbox entry. It should preserve unrelated text and tell you which files changed and where copies remain. It leaves generated notes, team copies, processed inbox entries, device records and sessions alone.
 
 Deleting a conversation does not clear finished daily or project notes. Use **Settings > Maintenance > Memory > Manage environments > Open folder** to review those files on the computer that wrote them. A partial day can be rewritten from its sources. The summarizer is instructed to omit details you asked it to forget, but this does not guarantee erasure. Check original conversations, recovered copies, other devices and OneDrive history separately.

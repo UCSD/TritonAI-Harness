@@ -1,3 +1,4 @@
+import { ThreadTeamControl } from "../teams/ThreadTeamControl";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -48,6 +49,15 @@ import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
+  /** Present for project threads; each opens a review dialog before anything is shared or added. */
+  teamActions?:
+    | {
+        onShare: () => void;
+        onUseSkill: () => void;
+        /** Present in a project linked to a team: whether this thread's work is shared. */
+        sharing?: { shared: boolean; onToggle: () => void };
+      }
+    | undefined;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -85,6 +95,7 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  teamActions,
 }: ChatHeaderProps) {
   const gt = useGT();
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
@@ -413,6 +424,14 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {teamActions ? (
+        <ThreadTeamControl
+          presentation="toolbar"
+          onShare={teamActions.onShare}
+          onUseSkill={teamActions.onUseSkill}
+          sharing={teamActions.sharing}
+        />
+      ) : null}
     </div>
   );
 });

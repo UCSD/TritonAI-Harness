@@ -1,3 +1,4 @@
+import * as TeamMessageGate from "../teams/TeamMessageGate.ts";
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
@@ -325,6 +326,7 @@ it.effect(
       );
       const layerSessionManager = layerSessions(oldSessionId, runtime);
       const layerControl = ProviderTurnControlService.layer.pipe(
+        Layer.provide(TeamMessageGate.layerMemory()),
         Layer.provide(
           Layer.mergeAll(
             layerProjection,
@@ -431,6 +433,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
           ),
           layerSessions(sessionId, runtime),
           Layer.mock(EventSink.EventSinkV2)({}),
+          TeamMessageGate.layerMemory(),
           Layer.mock(McpAppModelContext.McpAppModelContext)({
             forThread: () =>
               Effect.succeed([

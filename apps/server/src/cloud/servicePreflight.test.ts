@@ -98,6 +98,23 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
           .status,
       ).toBe("ready");
 
+      // Startup also moves an unreleased Teams build's migration off the id main later shipped.
+      const teams = path.join(path.dirname(databasePath), "teams.sqlite");
+      const teamsDb = new NodeSqlite.DatabaseSync(teams);
+      teamsDb.exec(
+        "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      const insertTeams = teamsDb.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
+      for (const [id, name] of migrationManifest.filter(([id]) => id < 78)) {
+        insertTeams.run(id, name);
+      }
+      insertTeams.run(78, "TeamSharing");
+      teamsDb.close();
+      expect(
+        runServicePreflight({ databasePath: teams, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
+          .status,
+      ).toBe("ready");
+
       const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
       insert.run(newerId, "FromNightly");
       db.close();

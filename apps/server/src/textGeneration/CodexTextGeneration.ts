@@ -47,6 +47,7 @@ import { withCodexHelpAuthOwner } from "./CodexHelpAuthOwner.ts";
 import { readCodexHelpTransport } from "./CodexHelpTransport.ts";
 import {
   buildDailyMemoryPrompt,
+  buildTeamDailyMemoryPrompt,
   buildIdeasPrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -158,7 +159,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
 
   const encodeJsonForOperation = (
-    operation: TextGenerationOperations.Operation | "generateDailyMemory" | "generateIdeas",
+    operation:
+      | TextGenerationOperations.Operation
+      | "generateDailyMemory"
+      | "generateIdeas"
+      | "generateTeamDailyMemory",
     value: unknown,
   ): Effect.Effect<string, TextGenerationError> =>
     encodeJsonString(value).pipe(
@@ -677,6 +682,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   const runCodexJson = Effect.fn("runCodexJson")(function* <S extends Schema.Top>({
     operation,
     cwd,
+    readOnlyWithin,
     prompt,
     outputSchema: outputSchemaJson,
     modelSelection,
@@ -686,7 +692,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     readonly operation:
       | TextGenerationOperations.Operation
       | "generateDailyMemory"
-      | "generateIdeas";
+      | "generateIdeas"
+      | "generateTeamDailyMemory";
+    /** Read nothing outside `cwd`. The read-only sandbox only stops writes. */
+    readonly readOnlyWithin?: "cwd";
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const imagePaths = yield* materializeImageAttachments(attachments, modelSelection);
     const schemaJson = yield* encodeJsonForOperation(
@@ -790,8 +799,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
           "--skip-git-repo-check",
-          "-s",
-          "read-only",
+          ...(readOnlyWithin === "cwd"
+            ? [
+                "--config",
+                'default_permissions="isolated"',
+                "--config",
+                `permissions.isolated.filesystem={":minimal"="read",${encodeCodexConfigString(cwd)}="read"}`,
+                "--config",
+                "permissions.isolated.network.enabled=false",
+              ]
+            : ["-s", "read-only"]),
           "--model",
           model,
           "--config",
@@ -866,7 +883,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         // The read-only sandbox already holds an investigation to reading; it only needs longer.
         Effect.timeoutOption(
           investigate?.timeoutMs ??
-            (operation === "generateDailyMemory"
+            (operation === "generateDailyMemory" || operation === "generateTeamDailyMemory"
               ? DAILY_MEMORY_TIMEOUT_MS
               : operation === "generateIdeas"
                 ? IDEAS_TIMEOUT_MS
@@ -939,6 +956,48 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     } satisfies TextGeneration.DailyMemoryGenerationResult;
   });
 
+  const generateTeamDailyMemory = Effect.fn("CodexTextGeneration.generateTeamDailyMemory")(
+    function* (input: TextGeneration.TeamDailyMemoryGenerationInput) {
+      const { prompt, outputSchema } = buildTeamDailyMemoryPrompt({
+        day: input.day,
+        teamName: input.teamName,
+        threads: input.threads,
+      });
+      // Threads can hold anyone's text, and what the model writes goes to a whole team, so it
+      // must not be able to read another team's summaries or any other file here.
+      const cwd = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "tritonai-team-memory-" })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({
+                operation: "generateTeamDailyMemory",
+                detail: "Could not prepare a folder for team memory.",
+                cause,
+              }),
+          ),
+        );
+      const generated = yield* runCodexJson({
+        operation: "generateTeamDailyMemory",
+        cwd,
+        readOnlyWithin: "cwd",
+        prompt,
+        outputSchema,
+        modelSelection: input.modelSelection,
+      });
+      return {
+        threads: generated.threads.map((thread) => ({
+          key: thread.key.trim(),
+          summary: thread.summary.trim(),
+          items: thread.items
+            .map((item) => ({ kind: item.kind, text: item.text.trim() }))
+            .filter((item) => item.text.length > 0),
+        })),
+      } satisfies TextGeneration.TeamDailyMemoryGenerationResult;
+    },
+    Effect.scoped,
+  );
+
   const generateIdeas = Effect.fn("CodexTextGeneration.generateIdeas")(function* (
     input: TextGeneration.IdeasGenerationInput,
   ) {
@@ -982,6 +1041,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       { help: { promptOnly: true } },
     ),
     generateDailyMemory,
+    generateTeamDailyMemory,
     generateIdeas,
   };
 });

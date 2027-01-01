@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
+import { AuthSettingsWriteScope } from "./auth.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
   ProviderDriverKind,
@@ -17,6 +18,7 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -42,6 +44,26 @@ const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSet
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+describe("Teams settings", () => {
+  it("keeps Teams on unless an environment turns it off", () => {
+    expect(decodeServerSettings({}).experimentalTeamsEnabled).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.experimentalTeamsEnabled).toBe(true);
+    expect(decodeServerSettingsPatch({})).not.toHaveProperty("experimentalTeamsEnabled");
+  });
+
+  it.each([true, false])("round-trips %s and requires settings permission", (enabled) => {
+    const patch = { experimentalTeamsEnabled: enabled };
+    expect(encodeServerSettings(decodeServerSettings(patch))).toMatchObject(patch);
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthSettingsWriteScope]);
+  });
+
+  it.each(["true", 1, null])("rejects the non-boolean value %s", (experimentalTeamsEnabled) => {
+    expect(() => decodeServerSettings({ experimentalTeamsEnabled })).toThrow();
+    expect(() => decodeServerSettingsPatch({ experimentalTeamsEnabled })).toThrow();
+  });
+});
 
 it("drops theme defaults from a client's settings patch", () => {
   expect(

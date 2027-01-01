@@ -245,6 +245,7 @@ interface MessagesTimelineProps {
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
+  onShareAssistantText?: ((text: string) => void) | undefined;
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
@@ -371,6 +372,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
   onReplyToResponse,
+  onShareAssistantText,
   isWorking,
   syncing = false,
   runlessWorkActive = false,
@@ -1490,6 +1492,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 onCite={onCiteAssistantText}
+                onShare={onShareAssistantText}
               />
             ) : null}
             <LegendList<MessagesTimelineRow>

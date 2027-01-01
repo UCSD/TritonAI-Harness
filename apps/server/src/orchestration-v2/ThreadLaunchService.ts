@@ -1,4 +1,5 @@
 import { credentialManagerSubmission } from "./CredentialProvenance.ts";
+import { TeamMessageGate } from "../teams/TeamMessageGate.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -92,6 +93,7 @@ export type ThreadLaunchWorkspaceStrategy =
     };
 
 export interface ThreadLaunchInitialMessage {
+  readonly teamReferences?: readonly string[];
   readonly [credentialManagerSubmission]?: true;
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -104,6 +106,13 @@ export interface ThreadLaunchInitialMessage {
 }
 
 export interface ThreadLaunchInput {
+  /** Transport-owned preparation for the authenticated caller; a refusal claims no thread. */
+  readonly prepareInitialCommand?: (
+    command: import("@t3tools/contracts").OrchestrationV2Command,
+  ) => Effect.Effect<
+    import("@t3tools/contracts").OrchestrationV2Command,
+    import("@t3tools/contracts").TeamsError
+  >;
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
@@ -296,6 +305,7 @@ const make = Effect.gen(function* () {
   const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const teams = yield* TeamMessageGate;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
@@ -658,6 +668,17 @@ const make = Effect.gen(function* () {
       const initialMessage = input.initialMessage;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
+          if (runId !== null) {
+            const persisted = yield* threads.getThreadRecords(threadId, ["messages"], {
+              messageRunIds: [runId],
+            });
+            for (const original of persisted.messages)
+              yield* teams.verifyBeforeSend({
+                messageId: original.id,
+                threadId,
+                text: original.text,
+              });
+          }
           const settings = resolveProjectSettings(
             yield* serverSettings.getSettings,
             input.projectId,
@@ -1537,7 +1558,7 @@ const make = Effect.gen(function* () {
         );
         const initialWorktreePath =
           workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
-        const initialMessage =
+        const requestedMessage =
           input.initialMessage === undefined
             ? undefined
             : {
@@ -1550,6 +1571,9 @@ const make = Effect.gen(function* () {
                   ? { [credentialManagerSubmission]: true }
                   : {}),
                 text: input.initialMessage.text,
+                ...(input.initialMessage.teamReferences === undefined
+                  ? {}
+                  : { teamReferences: input.initialMessage.teamReferences }),
                 ...(input.initialMessage.scheduledTaskId === undefined
                   ? {}
                   : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
@@ -1562,6 +1586,50 @@ const make = Effect.gen(function* () {
                   ? {}
                   : { outputSchema: input.initialMessage.outputSchema }),
                 ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
+              };
+        // A replay keeps the message it already accepted, whatever preparing it now would add.
+        const alreadyAccepted =
+          requestedMessage !== undefined &&
+          input.prepareInitialCommand !== undefined &&
+          Option.isSome(launchReceipt) &&
+          launchReceipt.value.status === "accepted" &&
+          (yield* threads.getThreadRecords(candidateThreadId, ["runs"]).pipe(
+            Effect.map((records) => records.runs.length > 0),
+            Effect.orElseSucceed(() => false),
+          ));
+        // The claim commits this message with its thread, so refuse it before either exists.
+        const prepared =
+          requestedMessage === undefined ||
+          input.prepareInitialCommand === undefined ||
+          alreadyAccepted
+            ? undefined
+            : yield* input
+                .prepareInitialCommand({
+                  ...requestedMessage,
+                  type: "message.dispatch",
+                  commandId: input.commandId,
+                  threadId: candidateThreadId,
+                  modelSelection: input.modelSelection,
+                  dispatchMode: { type: "defer_start", workspaceStrategy },
+                  createdBy: input.createdBy,
+                  creationSource: input.creationSource,
+                })
+                .pipe(
+                  Effect.mapError(mapError(input, "dispatch-message", candidateThreadId)),
+                  Effect.filterOrElse(
+                    (command) => command.type === "message.dispatch",
+                    () => Effect.die(new Error("Preparing a message returned another command.")),
+                  ),
+                );
+        const initialMessage =
+          requestedMessage === undefined || prepared === undefined
+            ? requestedMessage
+            : {
+                ...requestedMessage,
+                text: prepared.text,
+                ...(prepared.teamReferences === undefined
+                  ? {}
+                  : { teamReferences: prepared.teamReferences }),
               };
         const claimDispatch =
           input.reuseExistingThread === true

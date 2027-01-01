@@ -23,7 +23,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
   "text" | "attachments" | "context"
-> & { readonly titleSeed: string };
+> & { readonly titleSeed: string; readonly teamReferences?: readonly string[] };
 
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
@@ -99,11 +99,12 @@ export function useSideChat(input: {
     }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
-      const { titleSeed, ...content } = message;
+      const { titleSeed, teamReferences, ...content } = message;
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
           threadId: targetThreadId,
+          ...(teamReferences === undefined ? {} : { teamReferences }),
           message: { messageId: newMessageId(), role: "user", ...content },
           ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed,

@@ -20,7 +20,10 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
-import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
+import {
+  reconcileTeamsPreviewMigration,
+  reconcileV2PreviewMigration,
+} from "./reconcileV2PreviewMigration.ts";
 import V2Migration0055 from "./Migrations/055_OrchestrationV2.ts";
 import V2Migration0056 from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
 import V2Migration0057 from "./Migrations/057_ScheduledTaskWebhooks.ts";
@@ -88,6 +91,7 @@ import UpstreamMigration0052 from "./Migrations/052_ProjectionThreadTitleState.t
 import UpstreamMigration0053 from "./Migrations/053_PullRequestFilesViewed.ts";
 import UpstreamMigration0054 from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
 import Migration0058 from "./Migrations/058_Ideas.ts";
+import Migration0130 from "./Migrations/130_TeamSharing.ts";
 
 import UpstreamMigration0063 from "./Migrations/063_DropUnusedV1Projections.ts";
 import UpstreamMigration0064 from "./Migrations/064_CanonicalizeThreadPullRequestLinks.ts";
@@ -285,6 +289,7 @@ export const migrationEntries = [
   [127, "WorkflowMailSender", UpstreamMigration0117],
   [128, "WorkflowPools", UpstreamMigration0118],
   [129, "WorkflowRunSubject", UpstreamMigration0119],
+  [130, "TeamSharing", Migration0130],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -379,12 +384,18 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
-  // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
-  const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
-  if (includesV2) {
-    yield* assertV2MigrationsCanRun(toMigrationInclusive);
-  }
   const sql = yield* SqlClient.SqlClient;
+  const reconcilePreview = Effect.gen(function* () {
+    // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
+    const reconciled = hasPending ? yield* reconcileV2PreviewMigration() : [];
+    if (hasPending) yield* reconcileTeamsPreviewMigration();
+    yield* assertV2MigrationsCanRun(toMigrationInclusive);
+    return reconciled;
+  });
+  // A history this build rejects keeps the ledger its own build can still open.
+  const previewMigrations = !includesV2
+    ? []
+    : yield* hasPending ? sql.withTransaction(reconcilePreview) : reconcilePreview;
   const ledger = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;

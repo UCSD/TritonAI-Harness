@@ -182,6 +182,8 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
+import { folderTeamProject, TeamProjectBadge } from "./teams/TeamSharingMark";
+import { useTeamProjects } from "./teams/useTeamProjects";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
   buildDraftActionMenuItems,
@@ -956,6 +958,7 @@ function useSidebarLookups() {
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
+  const teamProjectByKey = useTeamProjects(environments);
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -987,6 +990,7 @@ function useSidebarLookups() {
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    teamProjectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems,
@@ -1060,6 +1064,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    teamProjectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems: lookupProjectScopeItems,
@@ -3714,6 +3719,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
+                          teamProject={
+                            teamProjectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                            null
+                          }
                           projectDisplayName={
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,
@@ -3848,6 +3857,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The project of the folder this row sorts and sits in, when folders are on.
                       folderProjectKey?: string,
+                      folderMarksTeam = false,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3933,6 +3943,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
+                          teamProject={
+                            teamProjectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                            null
+                          }
+                          folderMarksTeam={folderMarksTeam}
                           projectDisplayName={
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,
@@ -4055,6 +4070,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     {projectFolders.map((folder) => {
                                       const folderScope = sidebarFolderId(folder.group.projectKey);
                                       const threadKeys = folder.threads.map(threadShellKey);
+                                      const folderTeam = folderTeamProject(
+                                        folder.group.memberProjects.map((member) =>
+                                          teamProjectByKey.get(
+                                            `${member.environmentId}:${member.id}`,
+                                          ),
+                                        ),
+                                      );
                                       return (
                                         <SortableSidebarFolder
                                           key={folderScope}
@@ -4071,16 +4093,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                                 dragHandle={handle}
                                                 canReorder={optimisticDrop === null}
                                                 badge={
-                                                  showProjectEnvironments ? (
-                                                    <ProjectEnvironmentBadge
-                                                      group={folder.group}
-                                                      primaryEnvironmentId={primaryEnvironmentId}
-                                                      machineByEnvironmentId={
-                                                        environmentMachineById
-                                                      }
-                                                      className="ml-0 text-sidebar-muted-foreground"
-                                                    />
-                                                  ) : null
+                                                  <>
+                                                    <TeamProjectBadge link={folderTeam} />
+                                                    {showProjectEnvironments ? (
+                                                      <ProjectEnvironmentBadge
+                                                        group={folder.group}
+                                                        primaryEnvironmentId={primaryEnvironmentId}
+                                                        machineByEnvironmentId={
+                                                          environmentMachineById
+                                                        }
+                                                        className="ml-0 text-sidebar-muted-foreground"
+                                                      />
+                                                    ) : null}
+                                                  </>
                                                 }
                                                 onToggle={toggleProjectFolder}
                                                 onOpen={handleProjectFolderOpen}
@@ -4102,6 +4127,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                                         thread,
                                                         "active",
                                                         folder.group.projectKey,
+                                                        folderTeam !== null,
                                                       ),
                                                     )}
                                                   </SidebarMotionList>

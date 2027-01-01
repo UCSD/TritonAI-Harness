@@ -30,7 +30,8 @@ describe("feature environments", () => {
     ["nightly", true],
     ["preview", true],
     ["stable", false],
-  ] as const)("makes the tour available in %s: %s", (environment, available) => {
+  ] as const)("makes experiments available in %s: %s", (environment, available) => {
     expect(isFeatureAvailable("guidedTour", environment)).toBe(available);
+    expect(isFeatureAvailable("teams", environment)).toBe(available);
   });
 });

@@ -1,3 +1,4 @@
+import * as TeamProject from "./teams/TeamProjectService.ts";
 import { credentialManagerSubmission } from "./orchestration-v2/CredentialProvenance.ts";
 import { commandFeatureUsage } from "./telemetry/FeatureUsage.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
@@ -1585,6 +1586,7 @@ type WsRpcServices =
   | ResourceTelemetry.ResourceTelemetry
   | RelayClient.RelayClient
   | Account.AccountService
+  | TeamProject.TeamProjectService
   | MemorySync.MemorySync
   | Ideas.Ideas
   | Help.Help
@@ -2325,6 +2327,7 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      const teamProject = Context.get(requestServices, TeamProject.TeamProjectService);
       const account = Context.get(requestServices, Account.AccountService);
       const memorySync = Context.get(requestServices, MemorySync.MemorySync);
       const ideas = Context.get(requestServices, Ideas.Ideas);
@@ -2370,17 +2373,23 @@ export const layerWsRpc = (
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            "creationSource" in command ? command.creationSource : "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
+                    : teamProject
+                        .prepareOutgoingCommand(
+                          currentSessionId,
+                          ThreadManagementService.withCreationProvenance(command, {
+                            createdBy: "user",
+                            creationSource:
+                              "creationSource" in command ? command.creationSource : "web",
+                          }),
+                        )
+                        .pipe(
+                          Effect.flatMap((prepared) =>
+                            ThreadMessageIntake.dispatchCommand(prepared, {
+                              managesProviders:
+                                currentSession.scopes.includes(AuthProvidersManageScope),
+                            }),
+                          ),
+                        )
                   ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
@@ -2555,6 +2564,12 @@ export const layerWsRpc = (
                     .pipe(
                       Effect.andThen(
                         ThreadMessageIntake.launchThread({
+                          prepareInitialCommand: (command) =>
+                            teamProject.prepareOutgoingCommand(
+                              currentSessionId,
+                              command,
+                              input.projectId,
+                            ),
                           commandId: input.commandId,
                           ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
                           ...(input.reuseExistingThread === undefined
@@ -2580,6 +2595,9 @@ export const layerWsRpc = (
                                     ? { [credentialManagerSubmission]: true as const }
                                     : {}),
                                   text: input.initialMessage.text,
+                                  ...(input.initialMessage.teamReferences === undefined
+                                    ? {}
+                                    : { teamReferences: input.initialMessage.teamReferences }),
                                   attachments: input.initialMessage.attachments,
                                   ...(input.initialMessage.context === undefined
                                     ? {}
@@ -4114,11 +4132,15 @@ export const layerWsRpc = (
           ),
 
         [WS_METHODS.serverGetTritonAiUsage]: (_input) => fetchTritonAiUsage(),
+        [WS_METHODS.serverTeamStorage]: (input) =>
+          teamProject.executeStorage(currentSessionId, input),
+        [WS_METHODS.serverTeamProjects]: (input) => teamProject.execute(currentSessionId, input),
+        [WS_METHODS.serverTeams]: (input) => teamProject.teams(currentSessionId, input),
         [WS_METHODS.serverGetAccountStatus]: (_input) => account.getStatus(currentSessionId),
         [WS_METHODS.serverStartAccountLogin]: (input) =>
           account.startLogin(currentSessionId, input),
         [WS_METHODS.serverPollAccountLogin]: (input) => account.pollLogin(currentSessionId, input),
-        [WS_METHODS.serverSignOutAccount]: (_input) => account.signOut(currentSessionId),
+        [WS_METHODS.serverSignOutAccount]: (_input) => teamProject.signOutAccount(currentSessionId),
         [WS_METHODS.serverGetMemoryStatus]: (_input) => memorySync.getStatus,
         [WS_METHODS.serverGetProjectMemory]: (input) => dailyMemory.getProjectMemory(input),
         [WS_METHODS.serverStartMemorySync]: (_input) => memorySync.start,
@@ -4228,6 +4250,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const sql = yield* SqlClient.SqlClient;
     const account = yield* Account.AccountService;
+    const teamProject = yield* TeamProject.TeamProjectService;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4315,7 +4338,12 @@ export const layer = Layer.unwrap(
                   providerMaintenanceRunner,
                 ),
               ),
-              Layer.provide(Layer.succeed(Account.AccountService, account)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(Account.AccountService, account),
+                  Layer.succeed(TeamProject.TeamProjectService, teamProject),
+                ),
+              ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.

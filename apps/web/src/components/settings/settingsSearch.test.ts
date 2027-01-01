@@ -254,10 +254,31 @@ describe("searchSettings", () => {
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",
       "days-before-auto-settle",
+      "team-skills",
       "linked-environments",
       "agent-feedback",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
+  });
+
+  it("finds Team Skills only where Teams is configured", () => {
+    const availability = {
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    expect(searchSettings("team skills", filterAvailableSettingsSearchItems(availability))).toEqual(
+      [],
+    );
+    expect(
+      searchSettings(
+        "team skills",
+        filterAvailableSettingsSearchItems({ ...availability, hasTeams: true }),
+      )[0],
+    ).toMatchObject({ id: "team-skills", to: "/settings/skills" });
   });
 
   it("finds linked environments on a remote host without local maintenance access", () => {

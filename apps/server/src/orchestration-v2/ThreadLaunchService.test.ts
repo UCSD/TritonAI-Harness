@@ -1,5 +1,6 @@
 import { credentialManagerSubmission } from "./CredentialProvenance.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as TeamMessageGate from "../teams/TeamMessageGate.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -33,6 +34,7 @@ import {
   TextGenerationError,
   ServerSettingsError,
   VcsProcessExitError,
+  TeamsError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -285,6 +287,7 @@ function makeHarness(options: HarnessOptions = {}) {
           }),
         ).pipe(Layer.provide(layerThreadManagement));
   const layerLaunch = ThreadLaunch.layer.pipe(
+    Layer.provide(TeamMessageGate.layerMemory()),
     Layer.provide(
       Layer.mergeAll(
         layerExternalServices,
@@ -328,6 +331,7 @@ function makeHarness(options: HarnessOptions = {}) {
       ),
   });
   const layerTitleRegeneration = ThreadTitleRegeneration.layer.pipe(
+    Layer.provide(TeamMessageGate.layerMemory()),
     Layer.provide(
       Layer.mergeAll(
         layerThreadManagement,
@@ -1153,6 +1157,56 @@ it.effect("a rejected initial message leaves no title change and no new thread",
     }).pipe(Effect.provide(harness.layer));
   }),
 );
+
+it.effect("prepares the first message for its sender before claiming a thread", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const input = launchInput({
+      command: "command:launch:team-refused",
+      thread: "thread:launch:team-refused",
+      message: "Team request",
+    });
+    const refused = yield* launches
+      .launch({
+        ...input,
+        prepareInitialCommand: () =>
+          Effect.fail(new TeamsError({ code: "forbidden", message: "Membership removed" })),
+      })
+      .pipe(Effect.flip);
+    assert.equal(refused._tag, "ThreadLaunchError");
+    assert.isNull(yield* threads.getThreadShell(input.threadId));
+
+    // The refused command id stays free, so the sender can retry it.
+    const launched = yield* launches.launch({
+      ...input,
+      prepareInitialCommand: (command) =>
+        Effect.succeed(
+          command.type === "message.dispatch"
+            ? { ...command, text: `${command.text} with a skill`, teamReferences: ["reference-1"] }
+            : command,
+        ),
+    });
+    const { messages, turnItems } = yield* threads.getThreadProjection(launched.threadId);
+    assert.deepEqual(
+      messages.map((message) => message.text),
+      ["Team request with a skill"],
+    );
+    const sent = turnItems.find((item) => item.type === "user_message");
+    assert.deepEqual(sent?.type === "user_message" ? sent.teamReferences : undefined, [
+      "reference-1",
+    ]);
+
+    // Preparing the accepted message again could bind it to text the thread never got.
+    const replayed = yield* launches.launch({
+      ...input,
+      prepareInitialCommand: () =>
+        Effect.fail(new TeamsError({ code: "conflict", message: "Prepared twice" })),
+    });
+    assert.equal(replayed.threadId, launched.threadId);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 // Stands `projectId` in for a plain folder, not a Git repository, so Git fails
 // there with the error a real one raises. It is the Scratch project unless

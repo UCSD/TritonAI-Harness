@@ -1397,6 +1397,32 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       ),
   );
 
+  it.effect("lets a team summary read only its own empty folder", () =>
+    withFakeCodexEnv({ output: '{"threads":[]}' }, (generation, callsPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* generation.generateTeamDailyMemory!({
+          day: "2026-10-10",
+          teamName: "Team A",
+          threads: [],
+          modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+        });
+        const { args } = (yield* fs.readFileString(callsPath))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { args: string[] })
+          .findLast((call) => call.args[0] === "exec")!;
+        expect(args).not.toContain("read-only");
+        expect(args).toContain('default_permissions="isolated"');
+        expect(args).toContain("permissions.isolated.network.enabled=false");
+        const filesystem = args.find((arg) => arg.startsWith("permissions.isolated.filesystem="));
+        expect(filesystem).toMatch(
+          /^permissions\.isolated\.filesystem=\{":minimal"="read","[^"]*tritonai-team-memory-[^"]*"="read"\}$/u,
+        );
+      }),
+    ),
+  );
+
   it.effect("honors the last explicit selector across split and compact overrides", () =>
     withFakeCodexEnv(
       {

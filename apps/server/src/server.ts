@@ -1,5 +1,6 @@
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
 // @effect-diagnostics nodeBuiltinImport:off
+import * as TeamMessageGate from "./teams/TeamMessageGate.ts";
 import * as AnalyticsReactor from "./telemetry/AnalyticsReactor.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
@@ -25,6 +26,7 @@ import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts"
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -156,6 +158,8 @@ import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.t
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import { teamLocalSkillsLayer } from "./provider/ownProviderSkills.ts";
+import * as TeamSkillStore from "./teams/TeamSkillStore.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -194,6 +198,8 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as TeamStorage from "./teams/TeamStorageService.ts";
+import * as TeamProject from "./teams/TeamProjectService.ts";
 import * as Account from "./auth/AccountService.ts";
 import { IntegrationCredentialKeepaliveLive } from "./integrations/IntegrationCredentialKeepalive.ts";
 import * as IntegrationRegistry from "./integrations/IntegrationRegistry.ts";
@@ -837,7 +843,15 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(MilestoneHub.layer),
-  Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerTaskFolders,
+      LayoutCommandApprovalWrites.layer,
+      ProjectionStoreV2.layer,
+      RuntimeLayer.layerEventSink,
+      TeamMessageGate.layer,
+    ),
+  ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   Layer.provideMerge(Layer.merge(ProjectStore.layer, ThreadSearch.layer)),
   Layer.provideMerge(SecretCheck.layer),
@@ -930,6 +944,9 @@ const layerRuntimeDependencies = TritonAiCommonsAction.runtimeLayer
       ),
     ),
     // Memory sync takes the summarizer's lock while it touches the vault.
+    Layer.provideMerge(MemorySync.teamMirrorHostLayer),
+    Layer.provideMerge(DailyMemory.teamDailyHostLayer),
+    Layer.provideMerge(Layer.mergeAll(teamLocalSkillsLayer, TeamSkillStore.layer)),
     Layer.provideMerge(MemorySync.layer.pipe(Layer.provide(MicrosoftSignIn.layer))),
     // Ideas read threads, memory notes, and plugins, and call text generation.
     Layer.provideMerge(ProjectOverview.layer),
@@ -987,8 +1004,25 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+/** Campus account and Teams services; both transports share one instance of each. */
+export const teamServicesLayer = TeamProject.layer.pipe(
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provideMerge(TeamStorage.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(Account.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+);
+
+/**
+ * The Teams services the running server's routes use. Only the synthetic Teams content fixture
+ * (`apps/server/scripts/teams-content-fixture.ts`) provides another layer.
+ */
+export class ServerTeamServices extends Context.Reference<typeof teamServicesLayer>(
+  "t3/server/ServerTeamServices",
+  { defaultValue: () => teamServicesLayer },
+) {}
+
 const makeRoutesLayerFor = (
   loadIntegrationRegistry?: Parameters<typeof McpHttpServer.makeLayer>[0],
+  teamServices: typeof teamServicesLayer = teamServicesLayer,
 ) =>
   Layer.mergeAll(
     Layer.mergeAll(
@@ -1073,14 +1107,11 @@ const makeRoutesLayerFor = (
     Layer.provide(PreviewAutomationBroker.layer),
     Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
     Layer.provide(ProviderMaintenanceRunner.layer),
-    Layer.provide(Account.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+    Layer.provide(teamServices),
     Layer.provide(layerCommandReadiness),
     Layer.provide(ServerHttp.layerBrowserApiCors),
     Layer.provide(ServerHttp.layerHttpCompression),
   );
-
-const makeRoutesLayer = makeRoutesLayerFor();
-const layerMakeRoutes = makeRoutesLayer;
 
 const layerMakeServer = Layer.unwrap(
   Effect.gen(function* () {
@@ -1517,10 +1548,14 @@ const layerMakeServer = Layer.unwrap(
       ).pipe(Effect.asVoid),
     }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
 
-    const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
-      disableLogger: !config.logWebSocketEvents,
-      routerConfig: HTTP_ROUTER_CONFIG,
-    }).pipe(
+    const teamServices = yield* ServerTeamServices;
+    const layerRoutes = HttpRouter.serve(
+      makeRoutesLayerFor(undefined, teamServices).pipe(Layer.provide(layerLauncher)),
+      {
+        disableLogger: !config.logWebSocketEvents,
+        routerConfig: HTTP_ROUTER_CONFIG,
+      },
+    ).pipe(
       withUntracedRequests,
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),

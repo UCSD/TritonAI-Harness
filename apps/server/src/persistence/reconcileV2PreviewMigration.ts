@@ -30,10 +30,22 @@ function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" |
   return valid ? legacy.id : "invalid";
 }
 
+// Unreleased Teams builds recorded TeamSharing at 72, then 78, before main shipped those ids.
+function teamsPreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" | undefined {
+  const preview = history.find(
+    (row) => row.name === "TeamSharing" && (row.id === 72 || row.id === 78),
+  );
+  if (!preview) return undefined;
+  return history.some((row) => row.id > preview.id) ? "invalid" : preview.id;
+}
+
 /** The history as startup's preview reconciliation leaves it, or null when startup rejects it. */
 export function reconciledV2PreviewHistory(
-  history: ReadonlyArray<MigrationRow>,
+  recorded: ReadonlyArray<MigrationRow>,
 ): ReadonlyArray<MigrationRow> | null {
+  const teamsId = teamsPreviewId(recorded);
+  if (teamsId === "invalid") return null;
+  const history = recorded.filter((row) => row.id !== teamsId);
   const previewId = v2PreviewId(history);
   if (previewId === undefined) return history;
   if (previewId === "invalid") return null;
@@ -91,3 +103,33 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
     }),
   );
 });
+
+/**
+ * Frees the id a Teams preview used so the released migrations run. TeamSharing is idempotent and
+ * runs again at its own id, keeping the preview's sharing choices and references.
+ */
+export const reconcileTeamsPreviewMigration = Effect.fn("reconcileTeamsPreviewMigration")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const tables = yield* sql`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+        `;
+        if (tables.length === 0) return;
+        const history = yield* sql<MigrationRow>`
+          SELECT migration_id AS id, name FROM effect_sql_migrations WHERE migration_id >= 72
+        `;
+        const previewId = teamsPreviewId(history);
+        if (previewId === undefined) return;
+        if (previewId === "invalid") {
+          return yield* new Migrator.MigrationError({
+            kind: "BadState",
+            message: "Cannot upgrade this Teams preview: unexpected later migration history.",
+          });
+        }
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${previewId} AND name = 'TeamSharing'`;
+      }),
+    );
+  },
+);
