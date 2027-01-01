@@ -5,9 +5,8 @@ apps; Stable releases do not offer it. The team storage service must be
 configured by your administrator.
 
 Choose **Teams** at the bottom of the sidebar and sign in with UC San Diego.
-Your teams are listed on the left, and the one you choose opens beside them:
-**Overview** shows what people worked on each day with the newest documents and
-skills, and **Documents & skills**, **People**, and **Settings** hold the rest.
+Open a team to read what people worked on each day, find its documents and
+skills, or manage its people and settings.
 
 To start a team, choose **New team**, give it a name, and choose **Create
 team**. A setup window then walks through the rest:

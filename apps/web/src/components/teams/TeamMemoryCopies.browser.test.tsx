@@ -32,7 +32,7 @@ it("notices the first copy arriving, then stops looking", async () => {
   using _timers = fakeTimers();
   let lastSyncedAt: string | null = null;
   mocks.run.mockImplementation(async () => ({ mirrors: [{ ...mirror, lastSyncedAt }] }));
-  await using screen = await render(<Copies />, { router: false });
+  await using screen = await render(<Copies />);
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.container.textContent).toContain("Checking for updates…");
   lastSyncedAt = "2026-12-24T22:00:00.000Z";
@@ -55,7 +55,6 @@ it("says when a copy from a team that is gone couldn't be dismissed", async () =
       }}
       readyTeamIds={new Set([mirror.teamId])}
     />,
-    { router: false },
   );
   await expect.element(page.getByRole("alert")).toMatchTextContent("could not be reached");
   await page.getByRole("button", { name: "Dismiss the copy of Alpha" }).click();
