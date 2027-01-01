@@ -295,14 +295,15 @@ export function ReadyTeam({
               <RefreshIcon refreshing={busy || storage.reading} />
             </Button>
             {invite ? (
-              <Button
-                variant="outline"
-                className="max-sm:hidden"
-                disabled={!ready}
-                onClick={() => setDialog({ kind: "invite" })}
-              >
-                Invite
-              </Button>
+              <div className="max-sm:hidden">
+                <Button
+                  variant="outline"
+                  disabled={!ready}
+                  onClick={() => setDialog({ kind: "invite" })}
+                >
+                  Invite
+                </Button>
+              </div>
             ) : null}
             {canWrite && connected ? (
               <Menu>

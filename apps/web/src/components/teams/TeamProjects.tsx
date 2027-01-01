@@ -234,12 +234,13 @@ export function LinkProjectDialog({
                   </SelectPopup>
                 </Select>
                 <label className="flex items-start gap-2 text-sm">
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={acknowledged}
-                    disabled={busy || !chosen}
-                    onCheckedChange={(checked) => setAcknowledged(checked)}
-                  />
+                  <span className="mt-0.5 flex">
+                    <Checkbox
+                      checked={acknowledged}
+                      disabled={busy || !chosen}
+                      onCheckedChange={(checked) => setAcknowledged(checked)}
+                    />
+                  </span>
                   I understand that new work summaries will be shared with this team.
                 </label>
                 <p className="text-xs text-muted-foreground">
