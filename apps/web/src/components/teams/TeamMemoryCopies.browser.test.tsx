@@ -61,3 +61,18 @@ it("says when a copy from a team that is gone couldn't be dismissed", async () =
   expect(dismissed).toHaveBeenCalledWith({ action: "mirror-off", teamId: mirror.teamId });
   expect(screen.container.textContent).toContain("The team was archived.");
 });
+
+it("lists a copy of a team that can't be opened until it is stopped", async () => {
+  const copies = { busy: false, error: null, apply: async () => {} };
+  await using screen = await render(
+    <LeftoverTeamCopies copies={{ ...copies, mirrors: [mirror] }} readyTeamIds={new Set()} />,
+  );
+  await expect.element(page.getByRole("button", { name: "Stop the copy of Alpha" })).toBeVisible();
+  await screen.rerender(
+    <LeftoverTeamCopies
+      copies={{ ...copies, mirrors: [{ ...mirror, state: "off" }] }}
+      readyTeamIds={new Set()}
+    />,
+  );
+  expect(screen.container.textContent).toBe("");
+});

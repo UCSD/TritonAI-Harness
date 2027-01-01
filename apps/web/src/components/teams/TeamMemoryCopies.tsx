@@ -64,7 +64,9 @@ export function LeftoverTeamCopies({
   readyTeamIds: ReadonlySet<string>;
 }) {
   const leftover = mirrors?.filter(
-    (mirror) => mirror.state === "detached" || !readyTeamIds.has(mirror.teamId),
+    (mirror) =>
+      mirror.state === "detached" ||
+      (mirror.state === "mirrored" && !readyTeamIds.has(mirror.teamId)),
   );
   if (!leftover?.length) return null;
   return (
@@ -86,17 +88,15 @@ export function LeftoverTeamCopies({
               )
             }
           >
-            {mirror.state === "off" ? null : (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                aria-label={`${mirror.state === "detached" ? "Dismiss" : "Stop"} the copy of ${mirror.teamName}`}
-                onClick={() => void apply({ action: "mirror-off", teamId: mirror.teamId })}
-              >
-                {mirror.state === "detached" ? "Dismiss" : "Stop local copy"}
-              </Button>
-            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              aria-label={`${mirror.state === "detached" ? "Dismiss" : "Stop"} the copy of ${mirror.teamName}`}
+              onClick={() => void apply({ action: "mirror-off", teamId: mirror.teamId })}
+            >
+              {mirror.state === "detached" ? "Dismiss" : "Stop local copy"}
+            </Button>
           </TeamCard.Row>
         ))}
       </TeamCard.List>
